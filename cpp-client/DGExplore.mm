@@ -706,6 +706,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     BOOL _moreDiscovery,_refreshingDiscovery;
     NSString *_discoveryScope;
     DGSearchCreatorCard *_creatorCard;
+    UIView *_searchScene;
     UIImage *_initialProfileAvatar;
     DGSearchTab _searchTab;
     NSString *_searchRequestID,*_extrasQuery;
@@ -753,12 +754,16 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     if(@available(iOS 26.0,*))_table.topEdgeEffect.style=UIScrollEdgeEffectStyle.softStyle;
     [_table registerClass:DGExploreGridRow.class forCellReuseIdentifier:@"work"];[_table registerClass:DGExplorePersonCell.class forCellReuseIdentifier:@"person"];
     if(_mode==DGExploreSearch){
+        _searchScene=[[UIView alloc]initWithFrame:self.view.bounds];
+        _searchScene.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+        _searchScene.clipsToBounds=YES;
+        [self.view addSubview:_searchScene];
         [_table registerClass:DGExploreGridRow.class forCellReuseIdentifier:@"searchWork"];
         _table.autoresizingMask=UIViewAutoresizingNone;
         if(@available(iOS 26.0,*))_table.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentAlways;
         else _table.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
     }
-    [self.view addSubview:_table];
+    [(_searchScene?:self.view) addSubview:_table];
     [self setContentScrollView:_table forEdge:NSDirectionalRectEdgeTop];
     _empty=Label(14,UIFontWeightRegular);_empty.textColor=UIColor.secondaryLabelColor;_empty.textAlignment=NSTextAlignmentCenter;_empty.numberOfLines=0;_table.backgroundView=_empty;
     _footer=[UIButton buttonWithType:UIButtonTypeSystem];_footer.frame=CGRectMake(0,0,320,64);_footer.titleLabel.font=[UIFont systemFontOfSize:12];_footer.tintColor=UIColor.secondaryLabelColor;
@@ -778,9 +783,9 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
         _dismissSearchAssist.alpha=0;
         _dismissSearchAssist.hidden=YES;
         [_dismissSearchAssist addTarget:self action:@selector(dismissSearchSuggestions) forControlEvents:UIControlEventTouchUpInside];
-        [self.view insertSubview:_dismissSearchAssist belowSubview:_searchHeader];
+        [_searchScene insertSubview:_dismissSearchAssist belowSubview:_searchHeader];
         _assist=[[DGSearchAssist alloc]initWithBridge:_bridge];
-        [self.view insertSubview:_assist belowSubview:_searchHeader];
+        [_searchScene insertSubview:_assist belowSubview:_searchHeader];
         __weak DGExplore *weak=self;
         _assist.selected=^(NSString *word){[weak submitSearch:word];};
         _assist.fill=^(NSString *word){
@@ -891,11 +896,38 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
         [_table layoutIfNeeded];
     }
 }
+- (void)animateProfileBackground:(BOOL)opening {
+    if(_mode!=DGExploreProfile||UIAccessibilityIsReduceMotionEnabled())return;
+    id<UIViewControllerTransitionCoordinator> transition=self.transitionCoordinator;
+    if(!transition||!transition.isAnimated)return;
+    if(opening){
+        if(!self.isMovingToParentViewController&&!self.isBeingPresented&&!self.navigationController.isBeingPresented)return;
+    }else if(!self.isMovingFromParentViewController&&!self.isBeingDismissed&&!self.navigationController.isBeingDismissed)return;
+
+    UIViewController *origin=[transition viewControllerForKey:opening?UITransitionContextFromViewControllerKey:UITransitionContextToViewControllerKey];
+    if([origin isKindOfClass:UINavigationController.class])origin=((UINavigationController *)origin).topViewController;
+    UIView *scene=DGWorkPreviewScene(origin);
+    if([origin isKindOfClass:DGExplore.class])scene=((DGExplore *)origin)->_searchScene;
+    if(!scene)return;
+
+    // Animate the content behind the profile, leaving UIKit's zoom container
+    // and navigation bar in their own coordinate space.
+    const CGAffineTransform recessed=CGAffineTransformMakeScale(.90,.90);
+    if(!opening)[UIView performWithoutAnimation:^{scene.transform=recessed;}];
+    BOOL registered=[transition animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context){
+        scene.transform=opening?recessed:CGAffineTransformIdentity;
+    } completion:^(id<UIViewControllerTransitionCoordinatorContext> context){
+        // A covered page can be used again as the source of an interactive zoom.
+        [UIView performWithoutAnimation:^{scene.transform=CGAffineTransformIdentity;}];
+    }];
+    if(!registered)scene.transform=CGAffineTransformIdentity;
+}
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     if(_libraryQuery.length)[self updateLibraryProgress];
     [self.navigationController setNavigationBarHidden:_mode==DGExploreSearch animated:animated];
     [self layoutProfileInsets];
+    if(animated)[self animateProfileBackground:YES];
     if(_workCountsChanged&&!self.transitionCoordinator){_workCountsChanged=NO;[self reloadList];}
     id<UIViewControllerTransitionCoordinator> transition=self.transitionCoordinator;
     UIViewController *workPlayer=_zoomPlayer;
@@ -972,6 +1004,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 }
 - (void)viewWillDisappear:(BOOL)animated {
  [super viewWillDisappear:animated];
+ if(animated)[self animateProfileBackground:NO];
  [_libraryProgress.layer removeAnimationForKey:@"libraryScan"];
  id<UIViewControllerTransitionCoordinator> transition=self.transitionCoordinator;
  if(!animated||!_zoomPlayer||[transition viewControllerForKey:UITransitionContextToViewControllerKey]!=_zoomPlayer)return;
@@ -1004,7 +1037,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     };
     _searchResultsHeader=[UIView new];
     [_searchResultsHeader addSubview:_searchHeader.filters];
-    [self.view addSubview:_searchHeader];
+    [_searchScene addSubview:_searchHeader];
     if(@available(iOS 26.0,*)){
         UIScrollEdgeElementContainerInteraction *edge=[UIScrollEdgeElementContainerInteraction new];
         edge.edge=UIRectEdgeTop;

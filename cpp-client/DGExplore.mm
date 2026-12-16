@@ -730,6 +730,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     CAShapeLayer *_islandBridge;
     UIImpactFeedbackGenerator *_avatarFeedback;
     UIImageView *_blurredAvatar;
+    UIImage *_avatarBlurSource;
     CADisplayLink *_avatarSnapClock;
     CFTimeInterval _avatarSnapStartedAt;
     CGFloat _avatarSnapStart,_avatarSnapTarget;
@@ -980,8 +981,10 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     _empty.frame=CGRectMake(18,60,MAX(0,width-36),80);
 }
 - (void)prepareBlurredAvatar:(UIImage *)image {
+    if(_avatarBlurSource==image)return;
+    _avatarBlurSource=image;
     _blurredAvatar.image=nil;
-    if(!image.CGImage||UIAccessibilityIsReduceTransparencyEnabled())return;
+    if(!image.CGImage)return;
     // Blur a small copy once. Scrolling only changes the overlay's opacity.
     __weak DGExplore *weak=self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
@@ -992,14 +995,14 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
             CIImage *input=[CIImage imageWithCGImage:image.CGImage];
             CGFloat scale=MIN(1.,192./MAX(input.extent.size.width,input.extent.size.height));
             CIImage *small=[input imageByApplyingTransform:CGAffineTransformMakeScale(scale,scale)];
-            CIImage *blurred=[small.imageByClampingToExtent imageByApplyingGaussianBlurWithSigma:12.];
+            CIImage *blurred=[small.imageByClampingToExtent imageByApplyingGaussianBlurWithSigma:20.];
             CGImageRef result=[context createCGImage:blurred fromRect:small.extent];
             if(!result)return;
             UIImage *overlay=[UIImage imageWithCGImage:result scale:1 orientation:image.imageOrientation];
             CGImageRelease(result);
             dispatch_async(dispatch_get_main_queue(),^{
                 DGExplore *page=weak;
-                if(page&&page->_avatar.image==image)page->_blurredAvatar.image=overlay;
+                if(page&&page->_avatarBlurSource==image&&page->_avatar.image==image)page->_blurredAvatar.image=overlay;
             });
         }
     });
@@ -1026,13 +1029,14 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     }
     const CGFloat mid=width*.5;
     const CGRect photo=CGRectMake(mid-motion.width*.5,offset+motion.top,motion.width,motion.height);
-    const CGFloat fade=std::clamp((motion.merge-.65)/.35,0.,1.);
+    const CGFloat fade=std::clamp((motion.merge-.78)/.22,0.,1.);
+    if(motion.merge>0&&_avatar.image!=_avatarBlurSource)[self prepareBlurredAvatar:_avatar.image];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _avatar.frame=photo;
     _avatar.layer.cornerRadius=motion.corner;
     _blurredAvatar.frame=_avatar.bounds;
-    _blurredAvatar.alpha=UIAccessibilityIsReduceTransparencyEnabled()?0:motion.merge;
+    _blurredAvatar.alpha=UIAccessibilityIsReduceTransparencyEnabled()?0:MIN(1.,motion.merge*3.);
     if(!_avatarFlight)_avatar.alpha=1-fade;
     _avatar.hidden=motion.merge>=1;
     _profileShade.frame=photo;
@@ -1542,7 +1546,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
             [_header.layer insertSublayer:_profileShade above:_avatar.layer];
             _islandBridge=[CAShapeLayer layer];
             _islandBridge.fillColor=UIColor.blackColor.CGColor;
-            [_header.layer insertSublayer:_islandBridge above:_profileShade];
+            [_header.layer insertSublayer:_islandBridge below:_avatar.layer];
             _name.textColor=_stats.textColor=UIColor.whiteColor;
             _tabs=[[UISegmentedControl alloc] initWithItems:_own?@[@"作品",@"喜欢",@"收藏",@"收藏音乐"]:@[@"作品",@"喜欢"]];_tabs.apportionsSegmentWidthsByContent=YES;_tabs.selectedSegmentIndex=0;
             [_tabs addTarget:self action:@selector(tabChanged) forControlEvents:UIControlEventValueChanged];[_header addSubview:_tabs];
@@ -2570,7 +2574,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     const CGFloat top=self.view.window.safeAreaInsets.top;
     const auto layout=douglass::profileAvatarLayout(scrollView.bounds.size.width,_artworkHeight,top,released);
     const CGFloat scrollSpeed=-[scrollView.panGestureRecognizer velocityInView:scrollView].y;
-    _pendingAvatarSnap=layout.settleOffset(_avatarDragStart,released,scrollSpeed);
+    _pendingAvatarSnap=layout.settleOffset(_avatarDragStart,released,scrollSpeed,target->y);
     // Keep the system's momentum for the grid. At the header, a single
     // short, interruptible animation owns the offset after release.
     if(_pendingAvatarSnap)target->y=released;
@@ -2599,9 +2603,11 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
         [self cancelAvatarSnap];
         return;
     }
-    const double progress=std::clamp((clock.targetTimestamp-_avatarSnapStartedAt)/.13,0.,1.);
-    const double remaining=1.-progress;
-    const CGFloat offset=std::lerp(_avatarSnapTarget,_avatarSnapStart,remaining*remaining*remaining);
+    const double distance=fabs(_avatarSnapTarget-_avatarSnapStart);
+    const double duration=std::clamp(.14+distance*.00035,.16,.24);
+    const double progress=std::clamp((clock.targetTimestamp-_avatarSnapStartedAt)/duration,0.,1.);
+    const double eased=progress*progress*(3.-2.*progress);
+    const CGFloat offset=std::lerp(_avatarSnapStart,_avatarSnapTarget,eased);
     [_table setContentOffset:CGPointMake(_table.contentOffset.x,offset) animated:NO];
     if(progress>=1.){
         [self cancelAvatarSnap];

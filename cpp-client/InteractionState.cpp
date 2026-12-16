@@ -42,11 +42,12 @@ ProfileAvatarLayout profileAvatarLayout(double width,double artworkHeight,double
         return t*t*(3.-2.*t);
     };
     // Leave the name and counters just below the status area as the photo folds away.
-    const double travel=std::max(100.,artworkHeight-topInset-62.);
-    const double compactAt=travel*.63;
+    const double headerTravel=std::max(100.,artworkHeight-topInset-62.);
+    const double compactAt=headerTravel*.63;
+    const double travel=headerTravel+60.;
     const double shrink=ease(scroll/compactAt);
     const double merge=ease((scroll-compactAt)/(travel-compactAt));
-    const double diameter=std::min(82.,std::max(42.,travel*.26));
+    const double diameter=std::clamp(headerTravel*.26,42.,82.);
     const double size=std::lerp(diameter,10.,merge);
     const double w=std::lerp(width,size,shrink);
     const double h=std::lerp(artworkHeight,size,shrink);
@@ -55,14 +56,22 @@ ProfileAvatarLayout profileAvatarLayout(double width,double artworkHeight,double
     return {w,h,center-h*.5,shrink*std::min(w,h)*.5,shrink,merge,compactAt,travel};
 }
 
-std::optional<double> ProfileAvatarLayout::settleOffset(double start,double released,double velocity) const noexcept {
+std::optional<double> ProfileAvatarLayout::settleOffset(double start,double released,double velocity,double projected) const noexcept {
     if(released<=0.||released>=travel)return std::nullopt;
     constexpr double velocityThreshold=40.;
+    constexpr double flingSpeed=480.;
     // The release direction wins when the user reverses within the same drag.
     const bool expanding=velocity < -velocityThreshold||
         (velocity<=velocityThreshold&&released<start-4.);
-    if(released>compactAt+8.||(released>compactAt+1.&&start>compactAt+8.))return compactAt;
-    if(expanding)return 0.;
+    if(expanding)return released>compactAt+8.?compactAt:0.;
+    const bool enteringIsland=released>compactAt+1.;
+    const bool hasMomentum=velocity>=flingSpeed||projected-released>=80.;
+    const bool flingingPastAvatar=hasMomentum&&projected>compactAt+8.;
+    if(enteringIsland||flingingPastAvatar){
+        // Leave the table's projected stopping point intact when it reaches the grid.
+        if(projected>=travel)return std::nullopt;
+        return travel;
+    }
     const bool collapsing=released>=8.||velocity>velocityThreshold;
     return collapsing?compactAt:0.;
 }

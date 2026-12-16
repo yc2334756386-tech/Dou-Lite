@@ -128,6 +128,24 @@
 }
 @end
 
+static dispatch_queue_t DGRateEngineQueue() {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        queue=dispatch_queue_create("io.douglass.audio.engine",
+            dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_USER_INITIATED,0));
+    });
+    return queue;
+}
+
+static void DGStopRateEngine(AVAudioEngine *engine,AVAudioPlayerNode *node) {
+    if(!engine)return;
+    dispatch_async(DGRateEngineQueue(),^{
+        [node stop];
+        [engine stop];
+    });
+}
+
 @implementation DGRateAudio {
     __weak AVPlayer *_player;
     __weak AVPlayerItem *_item;
@@ -171,7 +189,7 @@
     return self;
 }
 - (BOOL)ready {return _ready&&!_stopped;}
-- (BOOL)startWithBuffer:(AVAudioPCMBuffer *)buffer time:(double)time {
+- (BOOL)alignBuffer:(AVAudioPCMBuffer *)buffer time:(double)time {
     AVPlayer *player=_player;
     if(!player||player.currentItem!=_item)return NO;
     const double now=CMTimeGetSeconds(player.currentTime);
@@ -188,20 +206,38 @@
         buffer.frameLength=frames;
     }
     _anchor=time+skip/rate;
-
-    _engine=[AVAudioEngine new];
-    _node=[AVAudioPlayerNode new];
-    _pitch=[AVAudioUnitTimePitch new];
-    _pitch.pitch=0;
-    [_engine attachNode:_node];
-    [_engine attachNode:_pitch];
-    [_engine connect:_node to:_pitch format:buffer.format];
-    [_engine connect:_pitch to:_engine.mainMixerNode format:buffer.format];
-    _engine.mainMixerNode.outputVolume=0;
-    [_engine prepare];
-    if(![_engine startAndReturnError:nil])return NO;
-    _outputLatency=_engine.outputNode.presentationLatency;
     return YES;
+}
+- (void)prepareEngineWithBuffer:(AVAudioPCMBuffer *)buffer atEnd:(BOOL)atEnd {
+    __weak DGRateAudio *weak=self;
+    dispatch_async(DGRateEngineQueue(),^{
+        if(!weak)return;
+        AVAudioEngine *engine=[AVAudioEngine new];
+        AVAudioPlayerNode *node=[AVAudioPlayerNode new];
+        AVAudioUnitTimePitch *pitch=[AVAudioUnitTimePitch new];
+        pitch.pitch=0;
+        [engine attachNode:node];
+        [engine attachNode:pitch];
+        [engine connect:node to:pitch format:buffer.format];
+        [engine connect:pitch to:engine.mainMixerNode format:buffer.format];
+        engine.mainMixerNode.outputVolume=0;
+        [engine prepare];
+        const BOOL started=[engine startAndReturnError:nil];
+        const double latency=started?engine.outputNode.presentationLatency:0;
+        dispatch_async(dispatch_get_main_queue(),^{
+            DGRateAudio *audio=weak;
+            if(!audio||audio->_stopped||!started){
+                DGStopRateEngine(engine,node);
+                [audio fail];
+                return;
+            }
+            audio->_engine=engine;
+            audio->_node=node;
+            audio->_pitch=pitch;
+            audio->_outputLatency=latency;
+            [audio enqueueBuffer:buffer atEnd:atEnd];
+        });
+    });
 }
 - (void)fail {
     if(_stopped)return;
@@ -209,39 +245,48 @@
     [self stop];
     if(callback)callback();
 }
+- (void)enqueueBuffer:(AVAudioPCMBuffer *)buffer atEnd:(BOOL)atEnd {
+    _reading=NO;
+    _readToEnd=atEnd;
+    if(atEnd)_stream=nil;
+    ++_queued;
+    __weak DGRateAudio *weak=self;
+    [_node scheduleBuffer:buffer completionCallbackType:AVAudioPlayerNodeCompletionDataPlayedBack
+        completionHandler:^(AVAudioPlayerNodeCompletionCallbackType type){
+            dispatch_async(dispatch_get_main_queue(),^{
+                DGRateAudio *audio=weak;
+                if(!audio||audio->_stopped)return;
+                --audio->_queued;
+                [audio refill];
+            });
+        }];
+    if(!_ready){
+        _preparedDuration+=buffer.frameLength/buffer.format.sampleRate;
+        if(_preparedDuration>=.35||atEnd){
+            _ready=YES;
+            dispatch_block_t callback=_prepared;
+            _prepared=nil;
+            if(callback)callback();
+        }
+    }
+    [self refill];
+}
 - (void)refill {
     // Keep a few seconds of decoded audio available for the highest speed tier.
     if(_stopped||_reading||_readToEnd||_queued>=6)return;
     _reading=YES;
     __weak DGRateAudio *weak=self;
     [_stream read:^(AVAudioPCMBuffer *buffer,double time,BOOL atEnd){
-        DGRateAudio *self=weak;
-        if(!self||self->_stopped)return;
-        self->_reading=NO;
-        if(!buffer||(!self->_engine&&![self startWithBuffer:buffer time:time])||!self->_engine.running){
-            [self fail];
+        DGRateAudio *audio=weak;
+        if(!audio||audio->_stopped)return;
+        if(!buffer){[audio fail];return;}
+        if(audio->_engine){
+            if(audio->_engine.running)[audio enqueueBuffer:buffer atEnd:atEnd];
+            else [audio fail];
             return;
         }
-        self->_readToEnd=atEnd;
-        if(atEnd)self->_stream=nil;
-        ++self->_queued;
-        [self->_node scheduleBuffer:buffer completionCallbackType:AVAudioPlayerNodeCompletionDataPlayedBack
-            completionHandler:^(AVAudioPlayerNodeCompletionCallbackType type){
-                dispatch_async(dispatch_get_main_queue(),^{
-                    DGRateAudio *audio=weak;
-                    if(!audio||audio->_stopped)return;
-                    --audio->_queued;
-                    [audio refill];
-                });
-            }];
-        self->_preparedDuration+=buffer.frameLength/buffer.format.sampleRate;
-        if(!self->_ready&&(self->_preparedDuration>=.35||atEnd)){
-            self->_ready=YES;
-            dispatch_block_t callback=self->_prepared;
-            self->_prepared=nil;
-            if(callback)callback();
-        }
-        [self refill];
+        if([audio alignBuffer:buffer time:time])[audio prepareEngineWithBuffer:buffer atEnd:atEnd];
+        else [audio fail];
     }];
 }
 - (void)checkPlayback {
@@ -315,8 +360,7 @@
     [_monitor invalidate];
     _monitor=nil;
     _engine.mainMixerNode.outputVolume=0;
-    [_node stop];
-    [_engine stop];
+    DGStopRateEngine(_engine,_node);
     if(_ownsOutput)_player.muted=NO;
     _ownsOutput=NO;
     _prepared=nil;

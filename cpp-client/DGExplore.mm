@@ -1060,14 +1060,16 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     _name.alpha=_stats.alpha=_followingButton.alpha=1-fade;
 
     const CGFloat islandRoot=offset+top*.61;
+    const CGFloat islandEdge=offset+top*.74;
     const CGFloat avatarCenter=CGRectGetMidY(photo);
-    const CGFloat gap=avatarCenter-islandRoot;
-    _islandBridge.hidden=!showIslandMotion||motion.merge<=0||gap<=0;
+    _islandBridge.hidden=!showIslandMotion||motion.merge<=0||avatarCenter<=islandRoot;
     if(!_islandBridge.hidden){
         const CGFloat radius=motion.width*.5;
-        const CGFloat meeting=islandRoot+gap*.5;
-        const CGFloat reach=std::clamp(motion.merge/.60,0.,1.);
-        const CGFloat join=std::clamp((motion.merge-.60)/.30,0.,1.);
+        const CGFloat avatarEdge=CGRectGetMinY(photo);
+        const CGFloat meeting=std::clamp((islandEdge+avatarEdge)*.5,islandRoot,avatarCenter);
+        const CGFloat emerge=std::clamp(motion.merge/.12,0.,1.);
+        const CGFloat reach=std::clamp((motion.merge-.12)/.29,0.,1.);
+        const CGFloat join=std::clamp((motion.merge-.41)/.23,0.,1.);
         const CGFloat islandShoulder=std::lerp(34.,MIN(34.,radius+14.),join);
         const CGFloat avatarShoulder=radius*.99;
         const CGFloat waist=MIN(16.,radius*.88)*join;
@@ -1086,8 +1088,8 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
                    controlPoint2:CGPointMake(mid+shoulder*.51,root)];
             [path closePath];
         };
-        extend(islandRoot,std::lerp(islandRoot,meeting,reach),islandShoulder);
-        extend(avatarCenter,std::lerp(avatarCenter,meeting,reach),avatarShoulder);
+        extend(islandRoot,std::lerp(std::lerp(islandRoot,islandEdge,emerge),meeting,reach),islandShoulder);
+        extend(avatarCenter,std::lerp(std::lerp(avatarCenter,avatarEdge,emerge),meeting,reach),avatarShoulder);
         _islandBridge.frame=_header.bounds;
         _islandBridge.path=path.CGPath;
         _islandBridge.opacity=MIN(1.,motion.merge*8.);

@@ -125,6 +125,7 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
   @{@"title":@"画面",@"rows":@[Switch(@"撑满画面",@"douglass.fillPortrait",@"仅对竖屏视频生效",NO),Range(@"撑满触发门槛",@"douglass.fillThreshold",0,100,72,1,@"原比例画面占播放区域达到此百分比才撑满"),Switch(@"一键清屏",@"douglass.clean.knob",@"显示可拖动的玻璃旋钮，点按清屏或恢复",NO),Segments(@"实时环境光",@"douglass.ambient",@[@"亮",@"中",@"暗",@"很暗",@"关"],1,@""),Segments(@"画质",DGPlaybackQualityKey,@[@"智能",@"高清",@"原画"],0,@"原画优先使用平台提供的作者原画，缺少原画时使用高清"),Switch(@"提高帧率",@"douglass.highFPS",@"优先平台实际提供的高帧率片源",NO)]},
   @{@"title":@"播放",@"rows":@[Switch(@"后台音频播放",@"douglass.backgroundAudio",@"退到后台只播放声音，返回后接续画面",NO),Switch(@"画中画",@"douglass.pip",@"关闭后台音频后，可在支持的设备上自动开启",NO),Switch(@"自动上滑",@"douglass.autoScroll",@"视频播完后播放下一条，评论打开时循环当前视频",NO),Range(@"加速到的最高倍速",@"douglass.holdMaximum",2,4,3,.1,@"识别长按即开始平滑加速，上滑可选更高档位")]},
   @{@"title":@"音效均衡器",@"rows":@[
+   Switch(@"优化音频效果",DGAudioEnhancementKey,@"轻微减少闷感，可与手动均衡器叠加",YES),
    Switch(@"启用均衡器",DGEqualizerEnabledKey,@"适用于独立音频引擎播放的视频，可边播边调",NO),
    Range(@"低音",DGEqualizerBassKey,-6,6,0,.5,@""),
    Range(@"人声",DGEqualizerVoiceKey,-6,6,0,.5,@""),

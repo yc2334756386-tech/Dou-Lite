@@ -2,6 +2,7 @@
 #import <AVFoundation/AVFoundation.h>
 
 extern NSString *const DGEqualizerEnabledKey;
+extern NSString *const DGAudioEnhancementKey;
 extern NSString *const DGEqualizerBassKey;
 extern NSString *const DGEqualizerVoiceKey;
 extern NSString *const DGEqualizerTrebleKey;

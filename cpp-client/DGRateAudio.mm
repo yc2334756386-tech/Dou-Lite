@@ -4,15 +4,21 @@
 #import <AVFoundation/AVSampleCursor.h>
 #import <QuartzCore/QuartzCore.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstring>
 
 NSString *const DGEqualizerEnabledKey=@"douglass.equalizer.enabled";
+NSString *const DGAudioEnhancementKey=@"douglass.equalizer.enhancement";
 NSString *const DGEqualizerBassKey=@"douglass.equalizer.bass";
 NSString *const DGEqualizerVoiceKey=@"douglass.equalizer.voice";
 NSString *const DGEqualizerTrebleKey=@"douglass.equalizer.treble";
 NSNotificationName const DGEqualizerPreferencesChanged=@"DGEqualizerPreferencesChanged";
+
+namespace {
+enum Band : NSUInteger { bass, voice, treble, lowMid, clarity, bandCount };
+}
 
 // Read compressed packets from the same asset the video uses. The cursor and
 // converter are confined to a serial queue, including after a batch completes.
@@ -222,16 +228,22 @@ static void DGStopRateEngine(AVAudioEngine *engine,AVAudioPlayerNode *node) {
         AVAudioEngine *engine=[AVAudioEngine new];
         AVAudioPlayerNode *node=[AVAudioPlayerNode new];
         AVAudioUnitTimePitch *pitch=[AVAudioUnitTimePitch new];
-        AVAudioUnitEQ *equalizer=[[AVAudioUnitEQ alloc]initWithNumberOfBands:3];
+        AVAudioUnitEQ *equalizer=[[AVAudioUnitEQ alloc]initWithNumberOfBands:bandCount];
         equalizer.bypass=YES;
         NSArray<AVAudioUnitEQFilterParameters *> *bands=equalizer.bands;
-        bands[0].filterType=AVAudioUnitEQFilterTypeLowShelf;
-        bands[0].frequency=140;
-        bands[1].filterType=AVAudioUnitEQFilterTypeParametric;
-        bands[1].frequency=1800;
-        bands[1].bandwidth=1.6;
-        bands[2].filterType=AVAudioUnitEQFilterTypeHighShelf;
-        bands[2].frequency=(float)std::min(5200.,buffer.format.sampleRate*.42);
+        const double upperFrequency=buffer.format.sampleRate*.42;
+        bands[bass].filterType=AVAudioUnitEQFilterTypeLowShelf;
+        bands[bass].frequency=140;
+        bands[voice].filterType=AVAudioUnitEQFilterTypeParametric;
+        bands[voice].frequency=1800;
+        bands[voice].bandwidth=1.6;
+        bands[treble].filterType=AVAudioUnitEQFilterTypeHighShelf;
+        bands[treble].frequency=(float)std::min(5200.,upperFrequency);
+        bands[lowMid].filterType=AVAudioUnitEQFilterTypeParametric;
+        bands[lowMid].frequency=280;
+        bands[lowMid].bandwidth=1.4;
+        bands[clarity].filterType=AVAudioUnitEQFilterTypeHighShelf;
+        bands[clarity].frequency=(float)std::min(4400.,upperFrequency);
         pitch.pitch=0;
         [engine attachNode:node];
         [engine attachNode:pitch];
@@ -264,17 +276,24 @@ static void DGStopRateEngine(AVAudioEngine *engine,AVAudioPlayerNode *node) {
 }
 - (void)updateEqualizer:(NSNotification *)notification {
     NSUserDefaults *preferences=NSUserDefaults.standardUserDefaults;
-    if(![preferences boolForKey:DGEqualizerEnabledKey]){
-        _equalizer.bypass=YES;
-        return;
+    std::array<float,bandCount> gains{};
+    if([preferences boolForKey:DGEqualizerEnabledKey]){
+        NSArray<NSString *> *keys=@[DGEqualizerBassKey,DGEqualizerVoiceKey,DGEqualizerTrebleKey];
+        for(NSUInteger index=0;index<keys.count;++index){
+            const float saved=[preferences floatForKey:keys[index]];
+            gains[index]=std::isfinite(saved)?std::clamp(saved,-6.f,6.f):0.f;
+        }
     }
-    NSArray<NSString *> *keys=@[DGEqualizerBassKey,DGEqualizerVoiceKey,DGEqualizerTrebleKey];
+    id enhancement=[preferences objectForKey:DGAudioEnhancementKey];
+    if(!enhancement||[enhancement boolValue]){
+        gains[lowMid]=-1.5f;
+        gains[clarity]=.8f;
+    }
     NSArray<AVAudioUnitEQFilterParameters *> *bands=_equalizer.bands;
     float headroom=0;
     BOOL flat=YES;
-    for(NSUInteger index=0;index<keys.count;++index){
-        const float saved=[preferences floatForKey:keys[index]];
-        const float gain=std::isfinite(saved)?std::clamp(saved,-6.f,6.f):0.f;
+    for(NSUInteger index=0;index<gains.size();++index){
+        const float gain=gains[index];
         AVAudioUnitEQFilterParameters *band=bands[index];
         const BOOL bypass=gain==0;
         if(band.gain!=gain)band.gain=gain;

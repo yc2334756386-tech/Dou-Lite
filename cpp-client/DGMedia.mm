@@ -303,7 +303,6 @@ void DGClearPlayers(){
 }
 static constexpr NSTimeInterval DGHoldRecognitionDelay=.30;
 static constexpr NSTimeInterval DGEdgeHoldRecognitionDelay=.18;
-static constexpr NSTimeInterval DGHoldRateDissolveDuration=.11;
 
 static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value=0;return [NSString stringWithFormat:@"%02ld:%02ld",(long)value/60,(long)value%60];}
 static double DGBufferedAhead(AVPlayerItem *item,double position) {
@@ -363,7 +362,6 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  DGRateAudio *_rateAudio;
  BOOL _rateAudioBypassed;
  CALayer *_backgroundStill;
- AVSampleBufferDisplayLayer *_rateDissolve;
  NSString *_pendingWorkID;
 }
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -670,7 +668,6 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  return CGRectGetMaxY([_danmaku convertRect:area toView:view])+12;
 }
 - (void)detach {
- [_rateDissolve removeFromSuperlayer];_rateDissolve=nil;
  [_player pause];
  [_rateAudio stop];_rateAudio=nil;
  _rateAudioBypassed=NO;
@@ -1199,10 +1196,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
 }
 - (void)pagingInMotion:(BOOL)inMotion {
  if(!_core.paging(inMotion))return;
- if(inMotion){
-  [_rateDissolve removeFromSuperlayer];_rateDissolve=nil;
-  [self finishHoldBoost:@"paging" restoreRate:YES];
- }
+ if(inMotion)[self finishHoldBoost:@"paging" restoreRate:YES];
  if(inMotion){DGReleaseVideoFrameCache(_observedItem);[self cancelLoadingIndicator];[_slider stopFollowing];[self stopWatchdog];[_ambient active:NO];}
  [self syncDanmakuPlayback];
 }
@@ -1391,53 +1385,6 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
   else DGHaptic();
  });
 }
-- (void)dissolvePlaybackRateChange {
- if(!_playerLayer.readyForDisplay||_core.state().pagingMotion||_core.state().appInactive||
-    _core.state().backgroundMode||UIAccessibilityIsReduceMotionEnabled())return;
- CVPixelBufferRef pixel=DGCopyVideoFrame(_observedItem,CACurrentMediaTime(),nullptr);
- if(!pixel)return;
- const CGSize source=_observedItem.presentationSize;
- const BOOL rotated=source.width>0&&source.height>0&&
-   (source.width>source.height)!=(CVPixelBufferGetWidth(pixel)>CVPixelBufferGetHeight(pixel));
- CMVideoFormatDescriptionRef format=nullptr;
- CMSampleBufferRef sample=nullptr;
- if(!rotated&&CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault,pixel,&format)==noErr){
-  const CMSampleTimingInfo timing={kCMTimeInvalid,kCMTimeZero,kCMTimeInvalid};
-  CMSampleBufferCreateReadyWithImageBuffer(kCFAllocatorDefault,pixel,format,&timing,&sample);
-  CFRelease(format);
- }
- CVPixelBufferRelease(pixel);
- if(!sample)return;
- CFArrayRef attachments=CMSampleBufferGetSampleAttachmentsArray(sample,true);
- if(attachments&&CFArrayGetCount(attachments)>0){
-  auto attachment=(CFMutableDictionaryRef)CFArrayGetValueAtIndex(attachments,0);
-  CFDictionarySetValue(attachment,kCMSampleAttachmentKey_DisplayImmediately,kCFBooleanTrue);
- }
- AVSampleBufferDisplayLayer *dissolve=[AVSampleBufferDisplayLayer layer];
- dissolve.bounds=_playerLayer.bounds;
- dissolve.position=_playerLayer.position;
- dissolve.transform=_playerLayer.transform;
- dissolve.videoGravity=_playerLayer.videoGravity;
- dissolve.masksToBounds=YES;
- dissolve.opacity=0;
- [dissolve.sampleBufferRenderer enqueueSampleBuffer:sample];
- CFRelease(sample);
- [_rateDissolve removeFromSuperlayer];
- _rateDissolve=dissolve;
- [self.contentView.layer insertSublayer:dissolve above:_playerLayer];
- CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];
- fade.fromValue=@1;
- fade.toValue=@0;
- fade.duration=DGHoldRateDissolveDuration;
- fade.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
- [dissolve addAnimation:fade forKey:@"hold-rate-dissolve"];
- __weak DGFeedCell *weak=self;
- dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)((DGHoldRateDissolveDuration+.01)*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-  [dissolve removeFromSuperlayer];
-  DGFeedCell *cell=weak;
-  if(cell&&cell->_rateDissolve==dissolve)cell->_rateDissolve=nil;
- });
-}
 - (void)updateHoldPlaybackRate:(BOOL)resumePaused requestedAt:(CFTimeInterval)requestedAt {
  const double desired=_core.desiredRate();
  if([_holdDiagnostics active])
@@ -1456,7 +1403,6 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
   [_holdDiagnostics event:@"skipped" detail:@"reason=rate_already_set"];
   return;
  }
- [self dissolvePlaybackRateChange];
  if(action==douglass::RateAction::start)[self playCurrentVideo];
  else {
   DGDeferPrerolls();

@@ -727,7 +727,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     CGFloat _avatarSourceRadius,_avatarSourceAlpha;
     BOOL _hasAppeared;
     CAGradientLayer *_profileShade;
-    CAShapeLayer *_islandBridge,*_avatarIslandMask;
+    CAShapeLayer *_islandBridge;
     UIImpactFeedbackGenerator *_avatarFeedback;
     UIImageView *_blurredAvatar;
     UIView *_avatarIslandTint;
@@ -996,7 +996,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
             CIImage *input=[CIImage imageWithCGImage:image.CGImage];
             CGFloat scale=MIN(1.,192./MAX(input.extent.size.width,input.extent.size.height));
             CIImage *small=[input imageByApplyingTransform:CGAffineTransformMakeScale(scale,scale)];
-            CIImage *blurred=[small.imageByClampingToExtent imageByApplyingGaussianBlurWithSigma:9.];
+            CIImage *blurred=[small.imageByClampingToExtent imageByApplyingGaussianBlurWithSigma:7.];
             CGImageRef result=[context createCGImage:blurred fromRect:small.extent];
             if(!result)return;
             UIImage *overlay=[UIImage imageWithCGImage:result scale:1 orientation:image.imageOrientation];
@@ -1011,12 +1011,10 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 - (void)updateProfileAvatar {
     if(!_profileShade||_artworkHeight<=0)return;
     const CGFloat width=CGRectGetWidth(_header.bounds);
-    UIWindow *window=self.view.window;
-    const CGFloat top=window.safeAreaInsets.top;
+    const CGFloat top=self.view.window.safeAreaInsets.top;
     const CGFloat offset=MAX(0,_table.contentOffset.y);
-    const BOOL islandMotion=top>=51&&self.traitCollection.userInterfaceIdiom==UIUserInterfaceIdiomPhone&&
-        UIInterfaceOrientationIsPortrait(window.windowScene.interfaceOrientation)&&!UIAccessibilityIsReduceMotionEnabled();
-    const auto motion=douglass::profileAvatarLayout(width,_artworkHeight,top,offset,islandMotion);
+    const BOOL island=top>=51&&self.traitCollection.userInterfaceIdiom==UIUserInterfaceIdiomPhone;
+    const auto motion=douglass::profileAvatarLayout(width,_artworkHeight,top,offset);
     const BOOL compact=offset>=motion.compactAt-(_avatarCompact?8:1);
     if(compact!=_avatarCompact){
         _avatarCompact=compact;
@@ -1031,44 +1029,21 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
         self.navigationItem.standardAppearance=titleVisible?nil:_transparentProfileBar;
     }
     const CGFloat mid=width*.5;
+    const CGRect photo=CGRectMake(mid-motion.width*.5,offset+motion.top,motion.width,motion.height);
     const CGFloat fade=std::clamp((motion.merge-.78)/.22,0.,1.);
-    const CGFloat blur=std::clamp((motion.merge-.03)/.22,0.,1.);
-    const CGFloat darken=std::clamp((motion.merge-.28)/.36,0.,1.);
-    const CGFloat flex=std::clamp((motion.merge-.08)/.83,0.,1.);
-    const CGFloat radius=motion.width*.5;
-    const CGFloat stretch=islandMotion?MIN(6.,radius*.25)*4.*flex*(1.-flex):0;
-    const CGRect photo=CGRectMake(mid-motion.width*.5,offset+motion.top-stretch,motion.width,motion.height+stretch);
+    const CGFloat blur=std::clamp((motion.merge-.06)/.40,0.,1.);
+    const CGFloat darken=std::clamp((motion.merge-.34)/.40,0.,1.);
+    const BOOL showIslandMotion=island&&!UIAccessibilityIsReduceMotionEnabled();
     if(motion.merge>0&&_avatar.image!=_avatarBlurSource)[self prepareBlurredAvatar:_avatar.image];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _avatar.frame=photo;
     _avatar.layer.cornerRadius=motion.corner;
-    if(stretch>0){
-        const CGFloat centerY=radius+stretch;
-        UIBezierPath *outline=[UIBezierPath bezierPathWithArcCenter:CGPointMake(radius,centerY)
-            radius:radius startAngle:0 endAngle:M_PI clockwise:YES];
-        [outline addCurveToPoint:CGPointMake(radius,0)
-                  controlPoint1:CGPointMake(0,centerY-radius*.55)
-                  controlPoint2:CGPointMake(radius*.45,stretch*.38)];
-        [outline addCurveToPoint:CGPointMake(radius*2,centerY)
-                  controlPoint1:CGPointMake(radius*1.55,stretch*.38)
-                  controlPoint2:CGPointMake(radius*2,centerY-radius*.55)];
-        [outline closePath];
-        _avatarIslandMask.frame=_avatar.bounds;
-        _avatarIslandMask.path=outline.CGPath;
-        if(_avatar.layer.mask!=_avatarIslandMask){
-            _avatar.clipsToBounds=NO;
-            _avatar.layer.mask=_avatarIslandMask;
-        }
-    }else if(_avatar.layer.mask==_avatarIslandMask){
-        _avatar.layer.mask=nil;
-        _avatar.clipsToBounds=YES;
-    }
     _blurredAvatar.frame=_avatar.bounds;
-    _blurredAvatar.alpha=islandMotion?blur:0;
+    _blurredAvatar.alpha=UIAccessibilityIsReduceTransparencyEnabled()?0:blur*.55;
     _avatarIslandTint.frame=_avatar.bounds;
-    _avatarIslandTint.alpha=islandMotion?darken*darken*(3.-2.*darken):0;
-    if(!_avatarFlight)_avatar.alpha=islandMotion?1:1-fade;
+    _avatarIslandTint.alpha=showIslandMotion?darken*darken*(3.-2.*darken):0;
+    if(!_avatarFlight)_avatar.alpha=showIslandMotion?1:1-fade;
     _avatar.hidden=motion.merge>=1;
     _profileShade.frame=photo;
     _profileShade.cornerRadius=motion.corner;
@@ -1087,7 +1062,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     const CGFloat islandRoot=offset+top*.61;
     const CGFloat islandEdge=offset+top*.74;
     const CGFloat avatarCenter=CGRectGetMidY(photo);
-    _islandBridge.hidden=!islandMotion||_avatarFlight||motion.merge<=0||avatarCenter<=islandRoot;
+    _islandBridge.hidden=!showIslandMotion||motion.merge<=0||avatarCenter<=islandRoot;
     if(!_islandBridge.hidden){
         const CGFloat radius=motion.width*.5;
         const CGFloat avatarEdge=CGRectGetMinY(photo);
@@ -1597,9 +1572,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
             _profileShade.locations=@[@0,@.28,@.59,@1];
             [_header.layer insertSublayer:_profileShade above:_avatar.layer];
             _islandBridge=[CAShapeLayer layer];
-            _avatarIslandMask=[CAShapeLayer layer];
             _islandBridge.fillColor=UIColor.blackColor.CGColor;
-            _islandBridge.hidden=YES;
             [_header.layer insertSublayer:_islandBridge below:_avatar.layer];
             _name.textColor=_stats.textColor=UIColor.whiteColor;
             _tabs=[[UISegmentedControl alloc] initWithItems:_own?@[@"作品",@"喜欢",@"收藏",@"收藏音乐"]:@[@"作品",@"喜欢"]];_tabs.apportionsSegmentWidthsByContent=YES;_tabs.selectedSegmentIndex=0;

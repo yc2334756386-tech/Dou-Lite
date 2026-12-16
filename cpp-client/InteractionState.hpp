@@ -19,7 +19,7 @@ struct ProfileAvatarLayout {
     double width,height,top,corner,shrink,merge,compactAt,travel;
     std::optional<double> settleOffset(double start,double released,double velocity,double projected) const noexcept;
 };
-ProfileAvatarLayout profileAvatarLayout(double width,double artworkHeight,double topInset,double scroll,bool connectsToIsland=false) noexcept;
+ProfileAvatarLayout profileAvatarLayout(double width,double artworkHeight,double topInset,double scroll) noexcept;
 
 class GalleryScrubber {
 public:

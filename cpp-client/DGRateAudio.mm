@@ -8,6 +8,12 @@
 #include <cmath>
 #include <cstring>
 
+NSString *const DGEqualizerEnabledKey=@"douglass.equalizer.enabled";
+NSString *const DGEqualizerBassKey=@"douglass.equalizer.bass";
+NSString *const DGEqualizerVoiceKey=@"douglass.equalizer.voice";
+NSString *const DGEqualizerTrebleKey=@"douglass.equalizer.treble";
+NSNotificationName const DGEqualizerPreferencesChanged=@"DGEqualizerPreferencesChanged";
+
 // Read compressed packets from the same asset the video uses. The cursor and
 // converter are confined to a serial queue, including after a batch completes.
 @interface DGRateStream : NSObject
@@ -152,6 +158,7 @@ static void DGStopRateEngine(AVAudioEngine *engine,AVAudioPlayerNode *node) {
     DGRateStream *_stream;
     AVAudioEngine *_engine;
     AVAudioUnitTimePitch *_pitch;
+    AVAudioUnitEQ *_equalizer;
     AVAudioPlayerNode *_node;
     NSTimer *_monitor;
     dispatch_block_t _prepared,_failed;
@@ -215,11 +222,23 @@ static void DGStopRateEngine(AVAudioEngine *engine,AVAudioPlayerNode *node) {
         AVAudioEngine *engine=[AVAudioEngine new];
         AVAudioPlayerNode *node=[AVAudioPlayerNode new];
         AVAudioUnitTimePitch *pitch=[AVAudioUnitTimePitch new];
+        AVAudioUnitEQ *equalizer=[[AVAudioUnitEQ alloc]initWithNumberOfBands:3];
+        equalizer.bypass=YES;
+        NSArray<AVAudioUnitEQFilterParameters *> *bands=equalizer.bands;
+        bands[0].filterType=AVAudioUnitEQFilterTypeLowShelf;
+        bands[0].frequency=140;
+        bands[1].filterType=AVAudioUnitEQFilterTypeParametric;
+        bands[1].frequency=1800;
+        bands[1].bandwidth=1.6;
+        bands[2].filterType=AVAudioUnitEQFilterTypeHighShelf;
+        bands[2].frequency=(float)std::min(5200.,buffer.format.sampleRate*.42);
         pitch.pitch=0;
         [engine attachNode:node];
         [engine attachNode:pitch];
+        [engine attachNode:equalizer];
         [engine connect:node to:pitch format:buffer.format];
-        [engine connect:pitch to:engine.mainMixerNode format:buffer.format];
+        [engine connect:pitch to:equalizer format:buffer.format];
+        [engine connect:equalizer to:engine.mainMixerNode format:buffer.format];
         engine.mainMixerNode.outputVolume=0;
         [engine prepare];
         const BOOL started=[engine startAndReturnError:nil];
@@ -234,10 +253,37 @@ static void DGStopRateEngine(AVAudioEngine *engine,AVAudioPlayerNode *node) {
             audio->_engine=engine;
             audio->_node=node;
             audio->_pitch=pitch;
+            audio->_equalizer=equalizer;
             audio->_outputLatency=latency;
+            [NSNotificationCenter.defaultCenter addObserver:audio selector:@selector(updateEqualizer:)
+                name:DGEqualizerPreferencesChanged object:nil];
+            [audio updateEqualizer:nil];
             [audio enqueueBuffer:buffer atEnd:atEnd];
         });
     });
+}
+- (void)updateEqualizer:(NSNotification *)notification {
+    NSUserDefaults *preferences=NSUserDefaults.standardUserDefaults;
+    if(![preferences boolForKey:DGEqualizerEnabledKey]){
+        _equalizer.bypass=YES;
+        return;
+    }
+    NSArray<NSString *> *keys=@[DGEqualizerBassKey,DGEqualizerVoiceKey,DGEqualizerTrebleKey];
+    NSArray<AVAudioUnitEQFilterParameters *> *bands=_equalizer.bands;
+    float headroom=0;
+    BOOL flat=YES;
+    for(NSUInteger index=0;index<keys.count;++index){
+        const float saved=[preferences floatForKey:keys[index]];
+        const float gain=std::isfinite(saved)?std::clamp(saved,-6.f,6.f):0.f;
+        AVAudioUnitEQFilterParameters *band=bands[index];
+        const BOOL bypass=gain==0;
+        if(band.gain!=gain)band.gain=gain;
+        if(band.bypass!=bypass)band.bypass=bypass;
+        headroom+=std::max(0.f,gain);
+        flat=flat&&bypass;
+    }
+    if(_equalizer.globalGain!=-headroom)_equalizer.globalGain=-headroom;
+    if(_equalizer.bypass!=flat)_equalizer.bypass=flat;
 }
 - (void)fail {
     if(_stopped)return;
@@ -357,6 +403,7 @@ static void DGStopRateEngine(AVAudioEngine *engine,AVAudioPlayerNode *node) {
     if(_stopped)return;
     _stopped=YES;
     [_stream cancel];
+    [NSNotificationCenter.defaultCenter removeObserver:self name:DGEqualizerPreferencesChanged object:nil];
     [_monitor invalidate];
     _monitor=nil;
     _engine.mainMixerNode.outputVolume=0;
@@ -368,6 +415,7 @@ static void DGStopRateEngine(AVAudioEngine *engine,AVAudioPlayerNode *node) {
     _stream=nil;
     _node=nil;
     _pitch=nil;
+    _equalizer=nil;
     _engine=nil;
 }
 - (void)dealloc {[self stop];}

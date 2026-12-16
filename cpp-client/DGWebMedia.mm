@@ -4,6 +4,8 @@
 #include "WebPayload.hpp"
 #import "DGDiagnostics.h"
 #include <atomic>
+#include <array>
+#include <unordered_set>
 #import <objc/runtime.h>
 
 @interface DGCommentPayload:NSObject{
@@ -127,13 +129,45 @@ NSDictionary *NativeWorkPage(NSDictionary *page){
     CFTimeInterval started=CACurrentMediaTime();FoundationWebReader reader;
     static NSDictionary *regions;static dispatch_once_t once;dispatch_once(&once,^{NSData *data=[NSData dataWithContentsOfFile:[NSBundle.mainBundle pathForResource:@"DouyinPublicationRegions" ofType:@"json"]];id value=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;regions=[value isKindOfClass:NSDictionary.class]?value:@{};});
     const bool preferPublishedCover=[page[@"ownWorkList"]boolValue]||[page[@"preferPublishedCover"]boolValue];
-    auto native=douglass::readWebWorkCards({&reader,(__bridge const void *)page[@"workCards"]},{&reader,(__bridge const void *)regions},preferPublishedCover,page[@"searchCursor"]!=nil);
-    NSMutableArray *items=[NSMutableArray arrayWithCapacity:native.works.size()];for(const auto &row:native.works)[items addObject:NativeWork(row)];
+    id payload=page[@"workCards"];
+    const BOOL search=page[@"searchCursor"]!=nil;
+    NSArray *cards=Array(payload);
+    NSMutableArray *items=[NSMutableArray arrayWithCapacity:cards.count];
+    std::size_t visited=0,rejected=0;
+    BOOL truncated=NO;
+    if(search&&cards.count>=12&&cards.count<=60&&NSProcessInfo.processInfo.activeProcessorCount>1&&
+       !NSProcessInfo.processInfo.lowPowerModeEnabled){
+        const NSUInteger midpoint=cards.count/2;
+        NSArray *slices=@[[cards subarrayWithRange:NSMakeRange(0,midpoint)],
+                          [cards subarrayWithRange:NSMakeRange(midpoint,cards.count-midpoint)]];
+        std::array<douglass::WebWorkPage,2> partitions;
+        auto *outputs=partitions.data();
+        dispatch_apply(2,dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^(size_t index){
+            @autoreleasepool {
+                FoundationWebReader worker;
+                outputs[index]=douglass::readWebWorkCards({&worker,(__bridge const void *)slices[index]},
+                    {&worker,(__bridge const void *)regions},preferPublishedCover,true);
+            }
+        });
+        std::unordered_set<std::string_view> ids;
+        for(const auto &partition:partitions){
+            visited+=partition.visited;
+            rejected+=partition.rejected;
+            truncated|=partition.truncated;
+            for(const auto &row:partition.works)
+                if(ids.insert(row.work.id).second)[items addObject:NativeWork(row)];
+        }
+    }else{
+        const auto native=douglass::readWebWorkCards({&reader,(__bridge const void *)payload},
+            {&reader,(__bridge const void *)regions},preferPublishedCover,search);
+        for(const auto &row:native.works)[items addObject:NativeWork(row)];
+        visited=native.visited;rejected=native.rejected;truncated=native.truncated;
+    }
     NSMutableDictionary *result=[page mutableCopy];[result removeObjectForKey:@"workCards"];[result removeObjectForKey:@"ownWorkList"];[result removeObjectForKey:@"preferPublishedCover"];result[@"items"]=items;
     if([page[@"searchCursor"]isKindOfClass:NSDictionary.class]){
         NSDictionary *paging=page[@"searchCursor"];auto cursor=douglass::webSearchCursor(String(paging[@"current"]),{&reader,(__bridge const void *)paging[@"proposed"]},Number(paging[@"rawRows"]),items.count,[page[@"more"]boolValue]);result[@"cursor"]=Text(cursor.next);result[@"more"]=@(cursor.more);[result removeObjectForKey:@"searchCursor"];
     }
-    DGDiagnostic(@"bridge.native_list",[NSString stringWithFormat:@"rows=%lu visited=%lu rejected=%lu truncated=%d ms=%.2f",(unsigned long)items.count,(unsigned long)native.visited,(unsigned long)native.rejected,native.truncated,(CACurrentMediaTime()-started)*1000]);
+    DGDiagnostic(@"bridge.native_list",[NSString stringWithFormat:@"rows=%lu visited=%lu rejected=%lu truncated=%d ms=%.2f",(unsigned long)items.count,(unsigned long)visited,(unsigned long)rejected,truncated,(CACurrentMediaTime()-started)*1000]);
     return result;
 }
 }

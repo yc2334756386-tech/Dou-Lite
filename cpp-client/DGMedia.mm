@@ -7,11 +7,9 @@
 #import "DGAnimation.h"
 #import "DGPhotoNavigator.h"
 #import <AVKit/AVKit.h>
-#import <VideoToolbox/VideoToolbox.h>
 #import "DGRefreshPiP.h"
 #import "DGAmbient.h"
 #import "DGVideoFrames.h"
-#import "DGVideoDecoder.h"
 #import "DGTimeline.h"
 #import "DGDanmaku.h"
 #import "DGImageMotion.h"
@@ -46,8 +44,7 @@ static BOOL DGPrewarmAllowed=NO;
 @property(nonatomic) uint64_t resourceID;
 @property(nonatomic) CFTimeInterval createdAt;
 @property(nonatomic,copy) NSString *sourceKind;
-@property(nonatomic,readonly) DGVideoDecodeMode decoderMode;
-- (instancetype)initWithURL:(NSString *)url pitchAlgorithm:(AVAudioTimePitchAlgorithm)algorithm decoder:(DGVideoDecodeMode)mode;
+- (instancetype)initWithURL:(NSString *)url pitchAlgorithm:(AVAudioTimePitchAlgorithm)algorithm;
 - (void)warm;
 - (void)requestWarm;
 - (void)suspendWarm;
@@ -65,9 +62,8 @@ static BOOL DGPrewarmAllowed=NO;
 - (BOOL)retired{return lifecycle->retired();}
 - (BOOL)needsBeginning{return lifecycle->rewindRequired();}
 - (void)setNeedsBeginning:(BOOL)value{lifecycle->rewindRequired(value);}
-- (instancetype)initWithURL:(NSString *)url pitchAlgorithm:(AVAudioTimePitchAlgorithm)algorithm decoder:(DGVideoDecodeMode)mode {
+- (instancetype)initWithURL:(NSString *)url pitchAlgorithm:(AVAudioTimePitchAlgorithm)algorithm {
  if((self=[super init])){
-  _decoderMode=mode;
   lifecycle=std::make_shared<douglass::PreparedPlaybackState>();
   _createdAt=CACurrentMediaTime();NSURL *address=[NSURL URLWithString:url];_sourceKind=address.fileURL?@"local":([address.path containsString:@"/aweme/v1/play/"]?@"redirect":@"direct");
   _item=[AVPlayerItem playerItemWithAsset:Asset(url)];
@@ -77,7 +73,7 @@ static BOOL DGPrewarmAllowed=NO;
   [_player addObserver:self forKeyPath:@"status" options:NSKeyValueObservingOptionNew context:NULL];[_item addObserver:self forKeyPath:@"status" options:NSKeyValueObservingOptionNew context:NULL];
   _observing=YES;
   // Fix the decoder output topology before binding or prerolling this item.
-  if(mode==DGVideoDecodeMode::automatic)DGPrepareVideoFrameOutput(_item);
+  DGPrepareVideoFrameOutput(_item);
   [_player replaceCurrentItemWithPlayerItem:_item];
   DGDiagnostic(@"playback.pipeline.bound",[NSString stringWithFormat:@"ms=%.0f",(CACurrentMediaTime()-_createdAt)*1000]);
  }return self;
@@ -198,9 +194,6 @@ static NSString *PlayerURL(const Work &work){
  return file.absoluteString?:Text(work.play);
 }
 static NSString *PoolKey(const Work &work){return [NSString stringWithFormat:@"%@|%@",Text(work.id),PlayerURL(work)];}
-static DGVideoDecodeMode DecoderForWork(const Work &work){
- return work.isLive?DGVideoDecodeMode::automatic:DGVideoDecodePreference();
-}
 static BOOL MatchesPreparation(DGPrepared *prepared,AVAudioTimePitchAlgorithm algorithm){
  return prepared&&!prepared.retired&&prepared.item.status!=AVPlayerItemStatusFailed
      &&[prepared.item.audioTimePitchAlgorithm isEqualToString:algorithm];
@@ -216,17 +209,14 @@ static DGPrepared *PreparedForWork(const Work &work,AVAudioTimePitchAlgorithm al
 }
 static DGPrepared *Obtain(const Work &work,bool exclusive=false){
  if(work.play.empty())return nil;
- AVAudioTimePitchAlgorithm algorithm=AVAudioTimePitchAlgorithmTimeDomain;
- const auto mode=DecoderForWork(work);
- if(mode!=DGVideoDecodeMode::automatic)
-  return [[DGPrepared alloc]initWithURL:PlayerURL(work) pitchAlgorithm:algorithm decoder:mode];
  NSString *key=PoolKey(work);
+ AVAudioTimePitchAlgorithm algorithm=AVAudioTimePitchAlgorithmTimeDomain;
  DGPrepared *prepared=PreparedForWork(work,algorithm);
  BOOL occupied=exclusive&&prepared.leases>0;
  if(occupied)prepared=nil;
  BOOL reused=prepared!=nil;
  if(!prepared){
-  prepared=[[DGPrepared alloc]initWithURL:PlayerURL(work) pitchAlgorithm:algorithm decoder:mode];
+  prepared=[[DGPrepared alloc]initWithURL:PlayerURL(work) pitchAlgorithm:algorithm];
   TrackResource(prepared,key,work);
   if(occupied)DGDiagnostic(@"playback.pool.isolated",@"reason=existing_reader_lease");
  }
@@ -246,8 +236,7 @@ void DGWarmWorks(const std::vector<Work>&works,NSInteger index){
  // Retain the previous prepared item without starting another download behind the user.
  for(NSInteger i=MAX(0,index-1);i<=MIN((NSInteger)works.size()-1,index+1);++i)nearby.push_back(works[i].id);
  NSInteger next=index+1;
- if(next<(NSInteger)works.size()&&!works[next].photo()&&!works[next].play.empty()&&
-    DecoderForWork(works[next])==DGVideoDecodeMode::automatic)[Obtain(works[next]) requestWarm];
+ if(next<(NSInteger)works.size()&&!works[next].photo()&&!works[next].play.empty())[Obtain(works[next]) requestWarm];
  ReleaseResources(ResourcePolicy.retainWindow(nearby));
  TraceResources();
 }
@@ -296,6 +285,10 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  DGAmbient *_ambient;UIPanGestureRecognizer *_railShield,*_moreShield;NSCache *_frameCache;
  UIActivityIndicatorView *_loadingSpinner;UILabel *_elapsed,*_totalTime;UIButton *_expandCaption;BOOL _captionExpanded;BOOL _backgroundSoundState;UITapGestureRecognizer *_danmakuTap,*_commentCloseTap;NSString *_tappedDanmaku;
  DGPhotoNavigator *_photoNavigator;Work _work;DGImage *_cover,*_avatar,*_musicAvatar;UIImageView *_photoBrowse;UIScrollView *_photos;NSMutableArray<DGImage*> *_images;
+ UIView *_musicAvatarAnchor;
+ UIPinchGestureRecognizer *_workPinch;
+ CGFloat _workZoom,_pinchStartZoom;
+ CGPoint _workZoomOffset,_pinchStartOffset,_pinchAnchor;
  UIView *_shade,*_captionDim,*_danmakuViewport;DGDanmakuOverlay *_danmaku;CAGradientLayer *_gradient;UILabel *_author,*_following,*_caption,*_metadata,*_photoCount,*_likeCount,*_commentCount,*_collectCount,*_pause,*_message,*_speedText,*_previewTime;
  long _shownElapsed,_shownDuration;
  UIVisualEffectView *_speedBadge;
@@ -307,10 +300,6 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  UILongPressGestureRecognizer *_cleanShortcutHold,*_edgeHold,*_actionHold;
  UIAccessibilityCustomAction *_openMoreAccessibilityAction;
  AVPlayer *_player,*_musicPlayer;AVPlayerLayer *_playerLayer;DGPrepared *_prepared;AVPlayerItem *_observedItem;AVAssetImageGenerator *_generator,*_frameExport;id _loopToken,_musicLoopToken,_clock,_stallToken,_accessToken,_failureToken;DGTimeline *_slider;
- DGVideoDecoder *_videoDecoder;
- BOOL _decoderFellBack;
- BOOL _decoderFirstFrameVisible;
- CGSize _decoderVideoSize;
  NSMutableArray<UIScrollView*> *_locked;BOOL _compact,_fill,_busy;NSInteger _photoIndex;NSUInteger _generation;NSArray<NSDictionary*> *_danmakuItems;
  AVPictureInPictureController *_pip;BOOL _cleanScreen;CGFloat _mediaHeight;BOOL _watchdogScheduled;NSUInteger _watchdogToken,_spinnerToken,_restartToken;BOOL _spinnerPending;
  douglass::PlayerCore _core;
@@ -327,6 +316,10 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
 }
 - (instancetype)initWithFrame:(CGRect)frame {
  if((self=[super initWithFrame:frame])){
+ _workZoom=1;
+ _workPinch=[[UIPinchGestureRecognizer alloc]initWithTarget:self action:@selector(pinchWork:)];
+ _workPinch.delegate=self;
+ [self.contentView addGestureRecognizer:_workPinch];
  [MediaCells()addObject:self];
  self.contentView.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;self.contentView.backgroundColor=UIColor.blackColor;_loadingSpinner=[[UIActivityIndicatorView alloc]initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];_loadingSpinner.color=UIColor.whiteColor;_loadingSpinner.hidesWhenStopped=YES;_ambient=[DGAmbient new];[self.contentView addSubview:_ambient];_frameCache=[NSCache new];_frameCache.countLimit=32;_frameCache.totalCostLimit=4*1024*1024;_images=[NSMutableArray array];_locked=[NSMutableArray array];
  _cover=[DGImage new];_cover.contentMode=UIViewContentModeScaleAspectFit;_cover.clipsToBounds=YES;[self.contentView addSubview:_cover];_playerLayer=[AVPlayerLayer playerLayerWithPlayer:nil];_playerLayer.videoGravity=AVLayerVideoGravityResizeAspect;_playerLayer.masksToBounds=YES;[self.contentView.layer addSublayer:_playerLayer];[_playerLayer addObserver:self forKeyPath:@"readyForDisplay" options:NSKeyValueObservingOptionNew context:NULL];
@@ -346,7 +339,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  _caption=Label(14,UIFontWeightRegular);_caption.numberOfLines=3;_caption.userInteractionEnabled=YES;[_caption addGestureRecognizer:[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(copyCaption:)]];
  _expandCaption=[UIButton buttonWithType:UIButtonTypeSystem];_expandCaption.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];_expandCaption.tintColor=UIColor.whiteColor;[_expandCaption setTitle:@"展开 ﹀" forState:UIControlStateNormal];[_expandCaption addTarget:self action:@selector(expandCaption) forControlEvents:UIControlEventTouchUpInside];[self.contentView addSubview:_expandCaption];_elapsed=Label(10,UIFontWeightRegular);_totalTime=Label(10,UIFontWeightRegular);_totalTime.textAlignment=NSTextAlignmentRight;[self.contentView addSubview:_elapsed];[self.contentView addSubview:_totalTime];_metadata=Label(11,UIFontWeightRegular);_metadata.textColor=[UIColor colorWithWhite:1 alpha:.64];for(UIView *v in @[_author,_caption,_metadata])[self.contentView addSubview:v];
  _musicButton=[UIButton buttonWithType:UIButtonTypeSystem];_musicButton.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeft;_musicButton.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightMedium];_musicButton.tintColor=[UIColor colorWithWhite:1 alpha:.78];_musicButton.titleLabel.lineBreakMode=NSLineBreakByTruncatingTail;[_musicButton addTarget:self action:@selector(music) forControlEvents:UIControlEventTouchUpInside];[self.contentView addSubview:_musicButton];
- _musicAvatar=[DGImage new];_musicAvatar.maximumPixelSize=128;_musicAvatar.placeholderImage=[UIImage systemImageNamed:@"opticaldisc"];_musicAvatar.tintColor=[UIColor colorWithWhite:1 alpha:.75];_musicAvatar.contentMode=UIViewContentModeScaleAspectFill;_musicAvatar.layer.cornerRadius=11;_musicAvatar.clipsToBounds=YES;_musicAvatar.userInteractionEnabled=YES;[_musicAvatar addGestureRecognizer:[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(music)]];[self.contentView addSubview:_musicAvatar];
+ _musicAvatar=[DGImage new];_musicAvatar.maximumPixelSize=128;_musicAvatar.placeholderImage=[UIImage systemImageNamed:@"opticaldisc"];_musicAvatar.tintColor=[UIColor colorWithWhite:1 alpha:.75];_musicAvatar.contentMode=UIViewContentModeScaleAspectFill;_musicAvatar.layer.cornerRadius=11;_musicAvatar.clipsToBounds=YES;_musicAvatar.userInteractionEnabled=YES;[_musicAvatar addGestureRecognizer:[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(music)]];_musicAvatarAnchor=[UIView new];_musicAvatarAnchor.clipsToBounds=YES;[_musicAvatarAnchor addSubview:_musicAvatar];[self.contentView addSubview:_musicAvatarAnchor];
  _rail=Glass(27);[self.contentView addSubview:_rail];_avatarButton=[UIButton buttonWithType:UIButtonTypeCustom];[_avatarButton addTarget:self action:@selector(profile) forControlEvents:UIControlEventTouchUpInside];_avatar=[DGImage new];_avatar.contentMode=UIViewContentModeScaleAspectFill;_avatar.layer.cornerRadius=20;_avatar.clipsToBounds=YES;[_avatarButton addSubview:_avatar];[_rail.contentView addSubview:_avatarButton];
  _likeButton=Symbol(@"heart",self,@selector(like));_commentButton=Symbol(@"text.bubble",self,@selector(comments));_collectButton=Symbol(@"star",self,@selector(collect));_fillButton=Symbol(@"headphones",self,@selector(fill));_likeButton.accessibilityLabel=@"点赞";_commentButton.accessibilityLabel=@"评论";_collectButton.accessibilityLabel=@"收藏";_fillButton.accessibilityLabel=@"后台音频播放";
  UIImageSymbolConfiguration *railSymbols=[UIImageSymbolConfiguration configurationWithPointSize:21 weight:UIImageSymbolWeightMedium];for(UIButton *button in @[_likeButton,_commentButton,_collectButton])[button setPreferredSymbolConfiguration:railSymbols forImageInState:UIControlStateNormal];_likeCount=Label(11,UIFontWeightMedium);_commentCount=Label(11,UIFontWeightMedium);_collectCount=Label(11,UIFontWeightMedium);for(UILabel *l in @[_likeCount,_commentCount,_collectCount])l.textAlignment=NSTextAlignmentCenter;for(UIView *v in @[_likeButton,_likeCount,_commentButton,_commentCount,_collectButton,_collectCount,_fillButton])[_rail.contentView addSubview:v];
@@ -400,9 +393,9 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
 }
 - (void)layoutSubviews {
  [super layoutSubviews];CGRect b=self.contentView.bounds;if(_mediaHeight>0)b.size.height=_mediaHeight;CGFloat w=b.size.width,h=b.size.height,bottom=_compact?4:MAX(self.safeAreaInsets.bottom,14),top=MAX(self.safeAreaInsets.top,18)+65;
- [CATransaction begin];[CATransaction setDisableActions:YES];CGRect media=b;if(_compact){media.origin.y=MAX(self.safeAreaInsets.top,18)+45;media.size.height=MAX(80,b.size.height-media.origin.y-6);}_playerLayer.frame=media;_backgroundStill.frame=media;[self applyVideoGravity];[CATransaction commit];_loadingSpinner.center=CGPointMake(CGRectGetMidX(media),CGRectGetMidY(media));_ambient.frame=b;_cover.frame=media;_photoBrowse.frame=media;_photos.frame=media;_photos.contentSize=CGSizeMake(w*_images.count,_photos.bounds.size.height);for(NSUInteger i=0;i<_images.count;++i)_images[i].frame=CGRectMake(i*w,0,w,_photos.bounds.size.height);if(_work.photo()&&w>0&&!_photoNavigator.browsing&&!_photos.tracking&&!_photos.dragging&&!_photos.decelerating&&fabs(_photos.contentOffset.x-_photoIndex*w)>.5)_photos.contentOffset=CGPointMake(_photoIndex*w,0);
+ [CATransaction begin];[CATransaction setDisableActions:YES];CGRect media=b;if(_compact){media.origin.y=MAX(self.safeAreaInsets.top,18)+45;media.size.height=MAX(80,b.size.height-media.origin.y-6);}_playerLayer.bounds=(CGRect){CGPointZero,media.size};_playerLayer.position=CGPointMake(CGRectGetMidX(media),CGRectGetMidY(media));_backgroundStill.bounds=_playerLayer.bounds;_backgroundStill.position=_playerLayer.position;[self applyVideoGravity];[CATransaction commit];_loadingSpinner.center=CGPointMake(CGRectGetMidX(media),CGRectGetMidY(media));_ambient.frame=b;_cover.bounds=(CGRect){CGPointZero,media.size};_cover.center=CGPointMake(CGRectGetMidX(media),CGRectGetMidY(media));_photoBrowse.frame=media;_photos.frame=media;_photos.contentSize=CGSizeMake(w*_images.count,_photos.bounds.size.height);for(NSUInteger i=0;i<_images.count;++i)_images[i].frame=CGRectMake(i*w,0,w,_photos.bounds.size.height);if(_work.photo()&&w>0&&!_photoNavigator.browsing&&!_photos.tracking&&!_photos.dragging&&!_photos.decelerating&&fabs(_photos.contentOffset.x-_photoIndex*w)>.5)_photos.contentOffset=CGPointMake(_photoIndex*w,0);
  _captionDim.alpha=_captionExpanded&&!_compact&&!_cleanScreen&&!_photoNavigator.browsing?.21:0;_shade.frame=CGRectMake(0,MAX(0,h-260),w,260);_gradient.frame=_shade.bounds;CGFloat tw=MAX(80,MIN(w-103,680));CGFloat line=_caption.font.lineHeight;BOOL hasCaption=douglass::hasVisibleCaption(_work.caption);CGFloat full=hasCaption?ceil([Text(_work.caption)boundingRectWithSize:CGSizeMake(tw,CGFLOAT_MAX) options:NSStringDrawingUsesLineFragmentOrigin attributes:@{NSFontAttributeName:_caption.font} context:nil].size.height):0;BOOL expandable=full>line*3+1;CGFloat ch=_captionExpanded?full:MIN(full,line*3);_caption.numberOfLines=_captionExpanded?0:3;CGFloat expansion=expandable?22:0;_expandCaption.hidden=!expandable||_compact||_cleanScreen;[_expandCaption setTitle:_captionExpanded?@"收起 ︿":@"展开 ﹀" forState:UIControlStateNormal];
- _musicAvatar.frame=CGRectMake(20,h-bottom-56,22,22);_musicButton.frame=CGRectMake(49,h-bottom-60,tw-29,30);_metadata.frame=CGRectMake(20,CGRectGetMinY(_musicAvatar.frame)-23,tw,18);_expandCaption.frame=CGRectMake(20,CGRectGetMinY(_metadata.frame)-expansion-4,64,expansion);_caption.frame=CGRectMake(20,CGRectGetMinY(_metadata.frame)-ch-expansion-7,tw,ch);_author.frame=CGRectMake(20,hasCaption?CGRectGetMinY(_caption.frame)-30:CGRectGetMinY(_metadata.frame)-33,tw,26);_following.frame=CGRectMake(20,MAX(0,CGRectGetMinY(_author.frame)-21),tw,17);_following.hidden=_compact||_cleanScreen||!douglass::isFollowing(_work.followStatus);
+ _musicAvatarAnchor.frame=CGRectMake(20,h-bottom-56,22,22);_musicAvatar.bounds=CGRectMake(0,0,22,22);_musicAvatar.center=CGPointMake(11,11);_musicButton.frame=CGRectMake(49,h-bottom-60,tw-29,30);_metadata.frame=CGRectMake(20,CGRectGetMinY(_musicAvatarAnchor.frame)-23,tw,18);_expandCaption.frame=CGRectMake(20,CGRectGetMinY(_metadata.frame)-expansion-4,64,expansion);_caption.frame=CGRectMake(20,CGRectGetMinY(_metadata.frame)-ch-expansion-7,tw,ch);_author.frame=CGRectMake(20,hasCaption?CGRectGetMinY(_caption.frame)-30:CGRectGetMinY(_metadata.frame)-33,tw,26);_following.frame=CGRectMake(20,MAX(0,CGRectGetMinY(_author.frame)-21),tw,17);_following.hidden=_compact||_cleanScreen||!douglass::isFollowing(_work.followStatus);
  CGFloat textTop=_following.hidden?CGRectGetMinY(_author.frame):CGRectGetMinY(_following.frame);
  _galleryLiveGlass.frame=CGRectMake(18,MAX(top+6,textTop-76),84,34);
  _galleryLive.frame=_galleryLiveGlass.bounds;
@@ -411,7 +404,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  if(font<12||font>28)font=14;
  const CGFloat laneHeight=font+12;
  CGFloat limit=MIN(CGRectGetMinY(_author.frame)+fullHeight-h-18,fullHeight*.36);
- const CGSize videoSize=[self videoPresentationSize];
+ const CGSize videoSize=_player.currentItem.presentationSize;
  if(videoSize.width>videoSize.height&&videoSize.height>0){
   const CGFloat regularVideoTop=(fullHeight-w*videoSize.height/videoSize.width)/2;
   limit=MIN(limit,regularVideoTop-12);
@@ -434,10 +427,12 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  [_ambient contrastInRect:_danmakuViewport.frame playerLayer:_playerLayer];
  _rail.frame=CGRectMake(w-73,MAX(top+42,h-bottom-436),53,310);_avatarButton.frame=CGRectMake(4,8,45,45);_avatar.frame=CGRectMake(2.5,2.5,40,40);NSArray<UIButton*> *buttons=@[_likeButton,_commentButton,_collectButton];NSArray<UILabel*> *counts=@[_likeCount,_commentCount,_collectCount];for(NSUInteger i=0;i<3;++i){buttons[i].frame=CGRectMake(1,59+i*65,51,40);counts[i].frame=CGRectMake(0,98+i*65,53,17);}_fillButton.frame=CGRectMake(1,257,51,45);_moreGlass.frame=CGRectMake(w-73,CGRectGetMaxY(_rail.frame)+12,53,49);_moreButton.frame=_moreGlass.bounds;
  _photoGlass.frame=CGRectMake(w-110,top+5,90,30);_photoCount.frame=_photoGlass.bounds;_pause.frame=CGRectMake((w-80)/2,(h-80)/2,80,80);_message.frame=CGRectMake(25,h/2+48,w-50,50);_slider.frame=CGRectMake(20,h-bottom-27,w-40,24);_elapsed.frame=CGRectMake(20,CGRectGetMaxY(_slider.frame),75,13);_totalTime.frame=CGRectMake(w-95,CGRectGetMaxY(_slider.frame),75,13);_elapsed.hidden=_cleanScreen||_compact||_work.photo();_totalTime.hidden=_cleanScreen||_compact||_work.photo();
- CGSize source=[self videoPresentationSize];if(source.width<1||source.height<1)source=CGSizeMake(9,16);CGFloat ratio=source.width/source.height;CGFloat imageW=MIN(272,w-48),imageH=imageW/ratio,maxH=MIN(330,MAX(100,h*.44));if(imageH>maxH){imageH=maxH;imageW=imageH*ratio;}CGFloat pw=imageW+12,ph=imageH+40;CGFloat px=MAX(12,MIN(w-pw-12,20+_slider.value*(w-40)-pw/2));_previewGlass.frame=CGRectMake(px,MAX(0,CGRectGetMinY(_slider.frame)-ph-12),pw,ph);_previewImage.frame=CGRectMake(6,6,imageW,imageH);_previewTime.frame=CGRectMake(6,imageH+12,imageW,22);_speedBadge.frame=CGRectMake((w-184)/2,top+8,184,38);_speedText.frame=_speedBadge.bounds;
- for(UIView *v in @[_author,_caption,_metadata,_musicAvatar,_musicButton,_rail,_shade])v.hidden=_compact||_cleanScreen;
+ CGSize source=_player.currentItem.presentationSize;if(source.width<1||source.height<1)source=CGSizeMake(9,16);CGFloat ratio=source.width/source.height;CGFloat imageW=MIN(272,w-48),imageH=imageW/ratio,maxH=MIN(330,MAX(100,h*.44));if(imageH>maxH){imageH=maxH;imageW=imageH*ratio;}CGFloat pw=imageW+12,ph=imageH+40;CGFloat px=MAX(12,MIN(w-pw-12,20+_slider.value*(w-40)-pw/2));_previewGlass.frame=CGRectMake(px,MAX(0,CGRectGetMinY(_slider.frame)-ph-12),pw,ph);_previewImage.frame=CGRectMake(6,6,imageW,imageH);_previewTime.frame=CGRectMake(6,imageH+12,imageW,22);_speedBadge.frame=CGRectMake((w-184)/2,top+8,184,38);_speedText.frame=_speedBadge.bounds;
+ [self applyWorkZoom];
+ const BOOL clean=_cleanScreen||self.isWorkZoomed;
+ for(UIView *v in @[_author,_caption,_metadata,_musicAvatarAnchor,_musicButton,_rail,_shade])v.hidden=_compact||_cleanScreen;
  _moreGlass.hidden=_compact||(_cleanScreen&&!_cleanShortcutHold.enabled);
- _caption.hidden=!hasCaption||_compact||_cleanScreen;_photoGlass.hidden=_cleanScreen||!_work.photo();_slider.hidden=_cleanScreen||_compact||_work.photo();_photoNavigator.hidden=_cleanScreen||_compact||!_work.photo();_photoNavigator.frame=CGRectMake(24,MAX(top+16,CGRectGetMinY(_author.frame)-40),MAX(80,w-48),30);CGFloat browsingAlpha=_photoNavigator.browsing?0:1;for(UIView *chrome in @[_author,_following,_caption,_metadata,_musicAvatar,_musicButton,_rail,_moreGlass,_expandCaption,_photoGlass,_pause,_danmaku])chrome.alpha=browsingAlpha;[self.contentView bringSubviewToFront:_photoNavigator];if(_compact)_previewGlass.hidden=YES;if(_work.photo())[self loadPhotos];
+ _caption.hidden=!hasCaption||_compact||clean;_following.hidden|=clean;_expandCaption.hidden|=clean;_elapsed.hidden|=clean;_totalTime.hidden|=clean;_photoGlass.hidden=clean||!_work.photo();_slider.hidden=clean||_compact||_work.photo();_photoNavigator.hidden=clean||_compact||!_work.photo();_photoNavigator.frame=CGRectMake(24,MAX(top+16,CGRectGetMinY(_author.frame)-40),MAX(80,w-48),30);CGFloat browsingAlpha=_photoNavigator.browsing?0:1;for(UIView *chrome in @[_author,_following,_caption,_metadata,_musicAvatarAnchor,_musicButton,_rail,_moreGlass,_expandCaption,_photoGlass,_pause,_danmaku])chrome.alpha=browsingAlpha;[self.contentView bringSubviewToFront:_photoNavigator];if(_compact)_previewGlass.hidden=YES;if(_work.photo())[self loadPhotos];
 }
 - (void)mediaHeight:(CGFloat)value {
  [self mediaHeight:value animationDuration:.30];
@@ -448,12 +443,8 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
 - (void)mediaHeight:(CGFloat)value animationDuration:(NSTimeInterval)duration alongsidePanel:(BOOL)alongsidePanel {
  if(fabs(_mediaHeight-value)<.1)return;
  CALayer *displayLayer=_playerLayer;
- CALayer *manualLayer=_videoDecoder.layer;
  CALayer *visible=displayLayer.presentationLayer?:displayLayer;
  const CGRect previous=visible.frame;
- CALayer *manualVisible=manualLayer.presentationLayer?:manualLayer;
- const CGPoint manualPosition=manualVisible.position;
- const CGRect manualBounds=manualVisible.bounds;
  _mediaHeight=value;
  [self setNeedsLayout];
  if(alongsidePanel)[self layoutIfNeeded];
@@ -471,20 +462,10 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  bounds.timingFunction=position.timingFunction;
  [displayLayer addAnimation:position forKey:@"comment-position"];
  [displayLayer addAnimation:bounds forKey:@"comment-bounds"];
- if(manualLayer==_videoDecoder.layer&&manualLayer){
-  position.fromValue=[NSValue valueWithCGPoint:manualPosition];
-  position.toValue=[NSValue valueWithCGPoint:manualLayer.position];
-  bounds.fromValue=[NSValue valueWithCGRect:manualBounds];
-  bounds.toValue=[NSValue valueWithCGRect:manualLayer.bounds];
-  [manualLayer addAnimation:position forKey:@"comment-position"];
-  [manualLayer addAnimation:bounds forKey:@"comment-bounds"];
- }
 }
 - (void)interactiveMediaHeight:(CGFloat)value{
  CALayer *displayLayer=_playerLayer;
  [displayLayer removeAnimationForKey:@"comment-position"];[displayLayer removeAnimationForKey:@"comment-bounds"];
- [_videoDecoder.layer removeAnimationForKey:@"comment-position"];
- [_videoDecoder.layer removeAnimationForKey:@"comment-bounds"];
  _mediaHeight=value;
  [UIView performWithoutAnimation:^{[self setNeedsLayout];[self layoutIfNeeded];}];
 }
@@ -496,7 +477,6 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  [self stopGalleryMotion];
  if([_holdDiagnostics active])[_holdDiagnostics event:@"background" detail:[NSString stringWithFormat:@"keep=%d audio_only=%d",keep,audioOnly]];
  [_holdDiagnostics finish:@"background"];
- [_videoDecoder active:NO];
  DGUpdateGalleryWake();[self syncDanmakuPlayback];[_slider stopFollowing];
  [self stopWatchdog];[_ambient active:NO];[_ambient item:nil imageView:nil];
  if(!keep)[self active:NO];
@@ -511,11 +491,11 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
 - (void)prepareBackgroundStill {
  if(!_core.state().active||!self.window||_work.photo())return;
  UIImage *still=nil;
- CVPixelBufferRef buffer=[self videoReadyForDisplay]?DGCopyVideoFrame(_observedItem,CACurrentMediaTime(),nullptr):nullptr;
+ CVPixelBufferRef buffer=_playerLayer.readyForDisplay?DGCopyVideoFrame(_observedItem,CACurrentMediaTime(),nullptr):nullptr;
  if(buffer){
   CIImage *frame=[CIImage imageWithCVPixelBuffer:buffer];
   CVPixelBufferRelease(buffer);
-  const CGSize source=[self videoPresentationSize],bitmap=frame.extent.size;
+  const CGSize source=_observedItem.presentationSize,bitmap=frame.extent.size;
   // If the decoded buffer differs from the display orientation, use the cover.
   if(source.width>0&&source.height>0&&bitmap.width>0&&bitmap.height>0&&
      (source.width>source.height)==(bitmap.width>bitmap.height)){
@@ -552,7 +532,6 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  [self prepareBackgroundStill];
  [self stopGalleryMotion];
  ++_galleryAudioWatch;
- [_videoDecoder active:NO];
  _core.suspend();DGUpdateGalleryWake();[_photoNavigator cancelBrowsing];[_slider stopFollowing];[self stopWatchdog];[self cancelLoadingIndicator];[_ambient active:NO];
  [self syncDanmakuPlayback];
 }
@@ -578,8 +557,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
   const auto policy=audioOnly?AVPlayerAudiovisualBackgroundPlaybackPolicyContinuesIfPossible:AVPlayerAudiovisualBackgroundPlaybackPolicyAutomatic;
   if(_player.audiovisualBackgroundPlaybackPolicy!=policy)_player.audiovisualBackgroundPlaybackPolicy=policy;
  }
- const BOOL nativeVideo=!_prepared||_prepared.decoderMode==DGVideoDecodeMode::automatic||_decoderFellBack;
- const BOOL enabled=DGAutomaticPiPAvailable()&&!_work.photo()&&nativeVideo;
+ const BOOL enabled=DGAutomaticPiPAvailable()&&!_work.photo();
  if(enabled&&_player&&!_pip){
   _pip=[[AVPictureInPictureController alloc]initWithPlayerLayer:_playerLayer];
   _pip.delegate=self;
@@ -603,12 +581,11 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  [self setNeedsLayout];[self layoutIfNeeded];
 }
 - (void)applyVideoGravity{
- CGSize size=[self videoPresentationSize],viewport=_playerLayer.bounds.size;
+ CGSize size=_player.currentItem.presentationSize,viewport=_playerLayer.bounds.size;
  NSNumber *saved=[NSUserDefaults.standardUserDefaults objectForKey:@"douglass.fillThreshold"];
  double threshold=douglass::fillCoverageThreshold(saved?saved.doubleValue:72.);
  BOOL fill=douglass::fillsPortrait(_fill,_compact,_work.photo(),size.width,size.height,viewport.width,viewport.height,threshold);
  NSString *gravity=fill?AVLayerVideoGravityResizeAspectFill:AVLayerVideoGravityResizeAspect;if(![_playerLayer.videoGravity isEqualToString:gravity])_playerLayer.videoGravity=gravity;
- [_videoDecoder layoutInBounds:_playerLayer.bounds gravity:gravity];
  _cover.contentMode=fill?UIViewContentModeScaleAspectFill:UIViewContentModeScaleAspectFit;
 }
 - (void)compact:(BOOL)value {if(_compact==value)return;_compact=value;[self applyVideoGravity];[self setNeedsLayout];}
@@ -626,8 +603,6 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  [self finishHoldBoost:@"player_detached" restoreRate:NO];
  [_holdDiagnostics finish:@"player_detached"];
  _holdDiagnostics=nil;
- [self stopVideoDecoder];
- _decoderFellBack=NO;
  _core.detach();
  _shownElapsed=_shownDuration=-1;
  _clockTraceUntil=_clockTraceLast=0;
@@ -645,6 +620,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  if(_failureToken){[NSNotificationCenter.defaultCenter removeObserver:_failureToken];_failureToken=nil;}if(_musicLoopToken){[NSNotificationCenter.defaultCenter removeObserver:_musicLoopToken];_musicLoopToken=nil;}if(_prepared){[_prepared releaseLease];_prepared=nil;}else[_player pause];[_musicPlayer pause];_musicPlayer=nil;_player=nil;_playerLayer.player=nil;
 }
 - (void)prepareForReuse {
+ [self resetWorkZoom];
  [self clearBackgroundStill];
  _playbackQualityPending=NO;
  _captionExpanded=NO;
@@ -656,7 +632,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  [_images removeAllObjects];[_cover remote:@""];[_avatar remote:@""];[_musicAvatar remote:@""];
  _photoBrowse.image=nil;_work=Work{};_danmakuItems=@[];_danmakuTimeline.reset();
  self.commentsAction=nil;self.profileAction=nil;self.musicAction=nil;self.moreAction=nil;self.actionMenuAction=nil;self.dismissCommentsAction=nil;self.advanceAction=nil;self.viewedAction=nil;self.checkpointAction=nil;
- self.cleanScreenAction=nil;
+ self.cleanScreenAction=nil;self.zoomChanged=nil;
  self.recommendationWatchAction=nil;
  [_danmaku.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
 }
@@ -681,8 +657,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  _playbackQualityPending=NO;
  if(!_player||_work.photo()||_work.isLive||_work.play.empty())return;
  AVURLAsset *asset=(AVURLAsset *)_observedItem.asset;
- if(_prepared.decoderMode==DecoderForWork(_work)&&[asset isKindOfClass:AVURLAsset.class]&&
-    [asset.URL isEqual:[NSURL URLWithString:PlayerURL(_work)]])return;
+ if([asset isKindOfClass:AVURLAsset.class]&&[asset.URL isEqual:[NSURL URLWithString:PlayerURL(_work)]])return;
 
  const double position=_core.start.hasPosition()?_core.start.targetPosition():[self currentPlaybackPosition];
  DGPrepared *prepared=Obtain(_work,true);
@@ -698,7 +673,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
 }
 - (void)display:(const Work&)work {
  const BOOL pendingPaused=[_pendingWorkID isEqualToString:Text(work.id)]&&_core.state().paused;_pendingWorkID=nil;
- if(work.id!=_work.id)_playbackQualityPending=NO;
+ if(work.id!=_work.id){_playbackQualityPending=NO;[self resetWorkZoom];}
  if(!_work.id.empty()&&work.id==_work.id&&(work.photo()!=_work.photo()||work.images!=_work.images))_work.id.clear();
  if(!_work.id.empty()&&work.id==_work.id){BOOL sourceChanged=work.play!=_work.play;double position=[self currentPlaybackPosition];_work=work;[_avatar remote:Text(work.avatar)];[_musicAvatar remote:Text(work.musicCover)];if(sourceChanged&&!work.photo()&&_player&&!_core.state().pagingMotion&&_core.start.mayReplaceSource(_observedItem.status==AVPlayerItemStatusFailed,_core.state().watchdogExhausted,_core.state().receivedFirstFrame,position)){_core.resetRecovery();[_frameCache removeAllObjects];_core.preview.clear();[self attach:Obtain(work,true) position:position];if(_core.state().active)[self active:YES];}[self labels];if(work.photo())[self loadPhotos];return;}++_generation;[self unlock];[self clearBackgroundStill];[self detach];_work=work;_core.resetWork(CACurrentMediaTime());_core.pause(pendingPaused,CACurrentMediaTime());DGDiagnostic(@"playback.core",@"event=bind owner=cpp");_photoIndex=0;_busy=NO;_captionExpanded=NO;_captionDim.alpha=0;_core.preview.released();[_frameCache removeAllObjects];_core.preview.clear();_pause.hidden=YES;_previewGlass.hidden=YES;_speedBadge.hidden=YES;_message.text=@"";_slider.value=0;_core.progressValue(-1);_core.touchProgress(CACurrentMediaTime());_danmakuItems=@[];_danmakuTimeline.reset();[_danmaku.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];for(DGImage *i in _images)[i removeFromSuperview];[_images removeAllObjects];_cover.hidden=work.photo();[_cover remote:work.photo()?@"":Text(work.cover)];[_avatar remote:Text(work.avatar)];[_musicAvatar remote:Text(work.musicCover)];NSMutableArray *photoURLs=[NSMutableArray array];for(const auto &url:work.images)[photoURLs addObject:Text(url)];[_photoNavigator images:photoURLs];_photos.contentOffset=CGPointZero;_photos.hidden=!work.photo();_photoGlass.hidden=!work.photo();[self settingsChanged];[self labels];
  if(work.photo()){__weak DGFeedCell *weak=self;NSUInteger generation=_generation,photo=0;for(const auto &url:work.images){DGImage *i=[DGImage new];i.contentMode=UIViewContentModeScaleAspectFit;NSUInteger index=photo++;i.imageReady=^(UIImage *image){DGFeedCell *cell=weak;if(cell&&generation==cell->_generation&&cell->_photoNavigator.browsing&&cell->_photoIndex==(NSInteger)index)cell->_photoBrowse.image=image;};[_photos addSubview:i];[_images addObject:i];}if(_core.state().active)[self attachPhotoSound:0];}
@@ -803,89 +778,15 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
 - (void)labels {
  _following.hidden=_compact||_cleanScreen||!douglass::isFollowing(_work.followStatus);_author.text=[@"@" stringByAppendingString:Text(_work.author)];_caption.text=Text(_work.caption);NSMutableArray *meta=[NSMutableArray array];NSString *published=DGPublicationDateText(_work.publishedAt);if(published.length)[meta addObject:published];if(_work.location.empty()||(_work.locationKind!="ip"&&_work.locationKind!="IP属地"))[meta addObject:@"IP属地：未提供"];if(!_work.location.empty())[meta addObject:[NSString stringWithFormat:@"%@%@",(_work.locationKind=="ip"||_work.locationKind=="IP属地")?@"IP属地 ":@"作品发布地 ",Text(_work.location)]];_metadata.text=[meta componentsJoinedByString:@" · "];NSString *music=_work.musicTitle.empty()?@"作品原声":Text(_work.musicTitle),*by=_work.musicAuthor.empty()?Text(_work.author):Text(_work.musicAuthor);[_musicButton setTitle:[NSString stringWithFormat:@"♫ %@ · %@",music,by] forState:UIControlStateNormal];_likeCount.text=Text(douglass::compact(_work.likes));_commentCount.text=Text(douglass::compact(_work.comments));_collectCount.text=Text(douglass::compact(_work.collects));[_likeButton setImage:[UIImage systemImageNamed:_work.liked?@"heart.fill":@"heart" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:21 weight:UIImageSymbolWeightMedium]] forState:UIControlStateNormal];_likeButton.tintColor=_work.liked?[UIColor colorWithRed:1 green:.25 blue:.38 alpha:1]:UIColor.whiteColor;[_collectButton setImage:[UIImage systemImageNamed:_work.collected?@"star.fill":@"star" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:21 weight:UIImageSymbolWeightMedium]] forState:UIControlStateNormal];_collectButton.tintColor=_work.collected?[UIColor colorWithRed:1 green:.83 blue:.32 alpha:1]:UIColor.whiteColor;
 }
-- (BOOL)videoReadyForDisplay {
- if(!_videoDecoder)return _playerLayer.readyForDisplay;
- if(!_videoDecoder.primed||!_videoDecoder.layer.readyForDisplay)return NO;
- if(_decoderFirstFrameVisible)return YES;
- CVPixelBufferRef frame=[_videoDecoder.layer.sampleBufferRenderer copyDisplayedPixelBuffer];
- if(!frame)return NO;
- CVPixelBufferRelease(frame);
- _decoderFirstFrameVisible=YES;
- return YES;
-}
-- (CGSize)videoPresentationSize {
- return _videoDecoder&&!CGSizeEqualToSize(_decoderVideoSize,CGSizeZero)?_decoderVideoSize:_player.currentItem.presentationSize;
-}
-- (void)stopVideoDecoder {
- if(!_videoDecoder)return;
- [_videoDecoder.layer removeObserver:self forKeyPath:@"readyForDisplay"];
- [_videoDecoder stop];
- _videoDecoder=nil;
- _decoderFirstFrameVisible=NO;
- _decoderVideoSize=CGSizeZero;
- DGSetVideoFrameRenderer(_observedItem,nil);
-}
-- (void)fallBackToAutomaticVideo:(OSStatus)status {
- DGDiagnostic(@"playback.decoder_fallback",[NSString stringWithFormat:@"status=%d",status]);
- [self stopVideoDecoder];
- _decoderFellBack=YES;
- DGPrepareVideoFrameOutput(_observedItem);
- _playerLayer.player=_player;
- [self configurePiP];
- if(_core.state().active&&self.window){
-  static CFTimeInterval previousNotice=0;
-  const CFTimeInterval now=CACurrentMediaTime();
-  if(previousNotice==0||now-previousNotice>12){
-   previousNotice=now;
-   DGToast(self.presenter.presentedViewController?:self.presenter,@"当前视频已切回自动解码");
-  }
- }
- [self playCurrentVideo];
-}
-- (BOOL)prepareVideoDecoder {
- if(!_prepared||_prepared.decoderMode==DGVideoDecodeMode::automatic||_decoderFellBack)return YES;
- const auto &state=_core.state();
- if(state.backgroundMode||state.appInactive)return YES; // Audio continues on AVPlayer.
- if(_observedItem.status!=AVPlayerItemStatusReadyToPlay||state.seeking||_core.start.hasPosition())return NO;
- if(!_videoDecoder){
-  _decoderVideoSize=_observedItem.presentationSize;
-  _videoDecoder=[[DGVideoDecoder alloc]initWithItem:_observedItem mode:_prepared.decoderMode];
-  if(!_videoDecoder){[self fallBackToAutomaticVideo:kVTVideoDecoderUnsupportedDataFormatErr];return YES;}
-  DGSetVideoFrameRenderer(_observedItem,_videoDecoder.layer.sampleBufferRenderer);
-  [_playerLayer addSublayer:_videoDecoder.layer];
-  [_videoDecoder.layer addObserver:self forKeyPath:@"readyForDisplay" options:NSKeyValueObservingOptionNew context:NULL];
-  [self applyVideoGravity];
-  __weak DGFeedCell *weak=self;
-  __weak DGVideoDecoder *decoder=_videoDecoder;
-  _videoDecoder.updated=^{
-   DGFeedCell *cell=weak;
-   if(!cell||decoder!=cell->_videoDecoder)return;
-   [cell applyVideoGravity];
-   [cell displayFirstFrame];
-   [cell playCurrentVideo];
-  };
-  _videoDecoder.failed=^(OSStatus status){
-   DGFeedCell *cell=weak;
-   if(cell&&decoder==cell->_videoDecoder)[cell fallBackToAutomaticVideo:status];
-  };
- }
- [_videoDecoder active:state.active&&!state.pagingMotion];
- return _videoDecoder.primed;
-}
 - (void)attach:(DGPrepared*)prepared position:(double)position {
  if(prepared&&![prepared acquireLease])return;
  [self detach];if(!prepared)return;_prepared=prepared;_player=prepared.player;_slider.userInteractionEnabled=!prepared.needsBeginning;_cover.hidden=NO;
- [CATransaction begin];[CATransaction setDisableActions:YES];
- if(prepared.decoderMode==DGVideoDecodeMode::automatic)
-  [self.contentView.layer insertSublayer:_playerLayer above:_cover.layer];
- else [self.contentView.layer insertSublayer:_playerLayer below:_cover.layer];
- [CATransaction commit];
  double current=CMTimeGetSeconds(_player.currentTime);
  _clockTraceUntil=CACurrentMediaTime()+5;_clockTraceLast=0;
  _core.attached(position,current,prepared.needsBeginning,CACurrentMediaTime());
  if(_core.start.hasPosition())[_player pause];
  _slider.userInteractionEnabled=!_core.start.hasPosition();
- _playerLayer.player=prepared.decoderMode==DGVideoDecodeMode::automatic?_player:nil;[self configurePiP];_observedItem=prepared.item;if(_core.state().active&&!_core.state().backgroundMode&&!_core.state().pagingMotion)[_ambient item:_observedItem imageView:nil];[_observedItem addObserver:self forKeyPath:@"status" options:NSKeyValueObservingOptionNew context:NULL];_core.touchProgress(CACurrentMediaTime());_core.frameClock(_core.state().progressAt);_core.progressValue(-1);__weak DGFeedCell *weak=self;
+ _playerLayer.player=_player;[self configurePiP];_observedItem=prepared.item;if(_core.state().active&&!_core.state().backgroundMode&&!_core.state().pagingMotion)[_ambient item:_observedItem imageView:nil];[_observedItem addObserver:self forKeyPath:@"status" options:NSKeyValueObservingOptionNew context:NULL];_core.touchProgress(CACurrentMediaTime());_core.frameClock(_core.state().progressAt);_core.progressValue(-1);__weak DGFeedCell *weak=self;
  if(DGDiagnosticEnabled())DGDiagnostic(@"playback.attach",[NSString stringWithFormat:@"active=%d during_swipe=%d preroll=%d source=%@ item_status=%ld prepared_age_ms=%.0f",_core.state().active,_core.state().pagingMotion,_prepared.warmed,_prepared.sourceKind,(long)_observedItem.status,(CACurrentMediaTime()-_prepared.createdAt)*1000]);
  NSNotificationCenter *notifications=NSNotificationCenter.defaultCenter;
  _stallToken=[notifications addObserverForName:AVPlayerItemPlaybackStalledNotification object:_observedItem queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *event){
@@ -915,7 +816,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
   DGFeedCell *cell=weak;AVPlayer *player=clockPlayer;if(cell&&player&&player==cell->_player)[cell tick:time];
  }];
  if(_core.state().active&&!_core.state().backgroundMode){
-  if(_core.state().paused){[self applyPendingPlaybackPosition];[self prepareVideoDecoder];}
+  if(_core.state().paused)[self applyPendingPlaybackPosition];
   else{[self playCurrentVideo];[self queueWatchdogAfter:3];}
  }
 }
@@ -951,7 +852,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
 - (douglass::PlayerObservation)playbackObservation {
  douglass::PlayerObservation observed;
  observed.hasPlayer=_player!=nil;observed.ready=_observedItem.status==AVPlayerItemStatusReadyToPlay;observed.failed=_observedItem.status==AVPlayerItemStatusFailed;
- observed.rendered=[self videoReadyForDisplay];observed.rewind=_prepared.needsBeginning;observed.photo=_work.photo();observed.live=_work.isLive;
+ observed.rendered=_playerLayer.readyForDisplay;observed.rewind=_prepared.needsBeginning;observed.photo=_work.photo();observed.live=_work.isLive;
  observed.backgroundAudio=DGBackgroundAudioEnabled();observed.applicationActive=UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
  observed.seconds=CMTimeGetSeconds(_player.currentTime);observed.duration=CMTimeGetSeconds(_observedItem.duration);if(!std::isfinite(observed.duration)||observed.duration<=0)observed.duration=_work.duration;
  observed.currentRate=_player.rate;observed.activity=_player.timeControlStatus==AVPlayerTimeControlStatusPlaying?douglass::PlaybackActivity::playing:_player.timeControlStatus==AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate?douglass::PlaybackActivity::waiting:douglass::PlaybackActivity::paused;return observed;
@@ -964,7 +865,6 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
   [self applyPendingPlaybackPosition];
   return;
  }
- if(![self prepareVideoDecoder])return;
  const double desired=_core.desiredRate();
  const auto activity=_player.timeControlStatus==AVPlayerTimeControlStatusPlaying?douglass::PlaybackActivity::playing:
     (_player.timeControlStatus==AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate?douglass::PlaybackActivity::waiting:douglass::PlaybackActivity::paused);
@@ -985,7 +885,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  const double target=_core.start.targetPosition();
  const BOOL rewinding=_prepared.needsBeginning;
  DGReleaseVideoFrameCache(_observedItem);
- _core.seek(YES);[_player pause];[_videoDecoder active:NO];NSUInteger request=++_restartToken;
+ _core.seek(YES);[_player pause];NSUInteger request=++_restartToken;
  _slider.userInteractionEnabled=NO;
  DGDiagnostic(@"playback.position.begin",[NSString stringWithFormat:@"target=%.3f rewind=%d",target,rewinding]);
  if([_holdDiagnostics active])[_holdDiagnostics event:@"seek_begin" detail:[NSString stringWithFormat:@"target=%.3f rewind=%d",target,rewinding]];
@@ -1002,14 +902,12 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
    if(rewinding)cell->_prepared.needsBeginning=NO;
    cell->_slider.userInteractionEnabled=YES;cell->_core.completedSeek(target,CACurrentMediaTime());
    [cell applyPendingPlaybackQuality];
-   [cell->_videoDecoder reset];
-   if(cell->_core.state().active)[cell prepareVideoDecoder];
    if(cell->_core.state().active&&!cell->_core.state().paused){[cell playCurrentVideo];[cell displayFirstFrame];[cell queueWatchdogAfter:3];}
   });
  }];
 }
 - (void)observeValueForKeyPath:(NSString*)key ofObject:(id)object change:(NSDictionary*)change context:(void*)context {
- if(object==_playerLayer||object==_videoDecoder.layer){__weak DGFeedCell *weak=self;dispatch_async(dispatch_get_main_queue(),^{[weak displayFirstFrame];});return;}
+ if(object==_playerLayer){__weak DGFeedCell *weak=self;dispatch_async(dispatch_get_main_queue(),^{[weak displayFirstFrame];});return;}
  __weak DGFeedCell *weak=self;__weak AVPlayerItem *observed=object;
  dispatch_async(dispatch_get_main_queue(),^{
   DGFeedCell *self=weak;AVPlayerItem *item=observed;
@@ -1017,7 +915,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
   if(item.status==AVPlayerItemStatusReadyToPlay){
    [self applyVideoGravity];self->_message.text=@"";
    if(self->_core.state().active){
-    if(self->_core.state().paused){[self applyPendingPlaybackPosition];[self prepareVideoDecoder];}
+    if(self->_core.state().paused)[self applyPendingPlaybackPosition];
     else[self playCurrentVideo];
    }
   }
@@ -1026,7 +924,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
 }
 
 - (void)displayFirstFrame {
- if(!_player||_prepared.needsBeginning||_core.start.hasPosition()||_core.state().seeking||![self videoReadyForDisplay])return;
+ if(!_player||_prepared.needsBeginning||_core.start.hasPosition()||_core.state().seeking||_playerLayer.player!=_player||!_playerLayer.readyForDisplay)return;
  [self applyVideoGravity];
  if(_core.state().active&&!_core.state().receivedFirstFrame)[self setNeedsLayout];
  if(!_core.state().appInactive&&!_core.state().backgroundMode)[self clearBackgroundStill];
@@ -1044,17 +942,16 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
 - (void)cancelLoadingIndicator {++_spinnerToken;_spinnerPending=NO;[_loadingSpinner stopAnimating];}
 - (void)showLoadingIndicatorIfNeeded {
  if(_spinnerPending||_loadingSpinner.isAnimating)return;
- if(!_core.allows(douglass::PlayerTask::animate,[self playbackObservation])||!_player||[self videoReadyForDisplay]||_message.text.length)return;
+ if(!_core.allows(douglass::PlayerTask::animate,[self playbackObservation])||!_player||_playerLayer.readyForDisplay||_message.text.length)return;
  _spinnerPending=YES;NSUInteger token=++_spinnerToken;__weak DGFeedCell *weak=self;
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,480*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
   DGFeedCell *self=weak;if(!self||token!=self->_spinnerToken)return;
   self->_spinnerPending=NO;
-  if(self->_core.state().active&&!self->_core.state().paused&&!self->_core.state().backgroundMode&&!self->_core.state().pagingMotion&&self->_player&&![self videoReadyForDisplay]&&!self->_message.text.length)[self->_loadingSpinner startAnimating];
+  if(self->_core.state().active&&!self->_core.state().paused&&!self->_core.state().backgroundMode&&!self->_core.state().pagingMotion&&self->_player&&!self->_playerLayer.readyForDisplay&&!self->_message.text.length)[self->_loadingSpinner startAnimating];
  });
 }
 - (void)stagePreparedVideo {
- if(_core.state().active||_player||_work.photo()||_work.play.empty()||_core.state().backgroundMode||
-    DecoderForWork(_work)!=DGVideoDecodeMode::automatic)return;
+ if(_core.state().active||_player||_work.photo()||_work.play.empty()||_core.state().backgroundMode)return;
  DGPrepared *prepared=PreparedForWork(_work,AVAudioTimePitchAlgorithmTimeDomain);
  if(!prepared||prepared.leases||prepared.retired||prepared.needsBeginning||!prepared.warmed)return;
  // Attach only a prepared source during the transition.
@@ -1069,7 +966,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
   return;
  }
  if(_core.state().active||_player||_work.photo()||_work.isLive||_work.play.empty()||_core.state().appInactive||_core.state().backgroundMode)return;
- if(DecoderForWork(_work)==DGVideoDecodeMode::automatic&&!PreparedForWork(_work,AVAudioTimePitchAlgorithmTimeDomain))Obtain(_work);
+ if(!PreparedForWork(_work,AVAudioTimePitchAlgorithmTimeDomain))Obtain(_work);
 }
 - (void)recover {
  if(!NSThread.isMainThread){__weak DGFeedCell *weak=self;dispatch_async(dispatch_get_main_queue(),^{[weak recover];});return;}
@@ -1082,11 +979,11 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  if([_holdDiagnostics active])[_holdDiagnostics event:@"retry" detail:[NSString stringWithFormat:@"attempt=%u",plan.attempt]];
  DGPrepared *old=_prepared;
  AVAudioTimePitchAlgorithm algorithm=old.item.audioTimePitchAlgorithm?:AVAudioTimePitchAlgorithmTimeDomain;
- DGPrepared *replacement=[[DGPrepared alloc]initWithURL:url pitchAlgorithm:algorithm decoder:DecoderForWork(_work)];
+ DGPrepared *replacement=[[DGPrepared alloc]initWithURL:url pitchAlgorithm:algorithm];
  [self attach:replacement position:pos];
  // A failed pooled item must never be offered to the next cell or prewarmed again.
  if(old){ReleaseResources(ResourcePolicy.remove(old.resourceID));[old retire];}
- if(replacement.decoderMode==DGVideoDecodeMode::automatic)TrackResource(replacement,PoolKey(_work),_work);
+ TrackResource(replacement,PoolKey(_work),_work);
 }
 - (void)stopWatchdog {++_watchdogToken;_watchdogScheduled=NO;}
 - (void)queueWatchdogAfter:(NSTimeInterval)delay {
@@ -1129,7 +1026,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  }
  if(std::isfinite(displaySeconds)&&displaySeconds>=0)_core.remember(displaySeconds);
  if(_core.state().active&&!_core.state().paused&&!_core.state().seeking&&!_core.state().backgroundMode&&std::isfinite(seconds)){
-  if(self.viewedAction&&_core.viewed(seconds,observed.rendered,false))self.viewedAction();
+  if(self.viewedAction&&_core.viewed(seconds,_playerLayer.readyForDisplay,false))self.viewedAction();
   if(_core.state().reportedView&&self.checkpointAction)self.checkpointAction();
 
   _core.observeProgress(seconds,now);
@@ -1162,12 +1059,11 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
 }
 - (BOOL)hasRenderedMedia {
  if(_work.photo())return _photoIndex>=0&&_photoIndex<(NSInteger)_images.count&&_images[_photoIndex].image!=nil;
- return !_prepared.needsBeginning&&!_core.start.hasPosition()&&[self videoReadyForDisplay];
+ return !_prepared.needsBeginning&&!_core.start.hasPosition()&&_playerLayer.player&&_playerLayer.readyForDisplay;
 }
 - (void)pagingInMotion:(BOOL)inMotion {
  if(!_core.paging(inMotion))return;
  if(inMotion)[self finishHoldBoost:@"paging" restoreRate:YES];
- if(inMotion)[_videoDecoder active:NO];
  if(inMotion){DGReleaseVideoFrameCache(_observedItem);[self cancelLoadingIndicator];[_slider stopFollowing];[self stopWatchdog];[_ambient active:NO];}
  [self syncDanmakuPlayback];
 }
@@ -1176,7 +1072,6 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  if(value)[self applyPendingPlaybackQuality];
  if(!value){if(_core.state().active)[self stopGalleryMotion];_galleryAutoMotionPage=NSNotFound;_galleryLiveGlass.hidden=YES;}
  BOOL changed=_core.state().active!=value;_core.activate(value);DGUpdateGalleryWake();if(value&&!_core.state().backgroundMode){if(!_work.photo()&&!_player&&!_work.id.empty())[self attach:Obtain(_work,true) position:_core.state().lastPlaybackTime];else if(_work.photo()&&!_musicPlayer)[self attachPhotoSound:_core.state().lastPlaybackTime];}if(value&&!_core.state().paused)[self showLoadingIndicatorIfNeeded];else [self cancelLoadingIndicator];if(!value||_core.state().backgroundMode||_core.state().pagingMotion)[_ambient item:nil imageView:nil];else if(!_work.photo())[_ambient item:_observedItem imageView:nil];[_ambient active:value&&!_core.state().paused&&!_core.state().backgroundMode&&!_core.state().pagingMotion];if(_work.photo()&&value&&!_core.state().backgroundMode)[self loadPhotos];if(_work.photo()&&value&&!_core.state().backgroundMode)[_ambient item:nil imageView:_images.count?_images[MIN((NSUInteger)MAX(0,_photoIndex),_images.count-1)]:_cover];[self syncDanmakuPlayback];if(![_musicAvatar.layer animationForKey:@"album-spin"]){CABasicAnimation *spin=[CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];spin.fromValue=@0;spin.toValue=@(M_PI*2);spin.duration=9;spin.repeatCount=HUGE_VALF;[_musicAvatar.layer addAnimation:spin forKey:@"album-spin"];}DGFreezeLayer(_musicAvatar.layer,!value||_core.state().paused||_core.state().backgroundMode);
- if(value)[self prepareVideoDecoder];else [_videoDecoder active:NO];
  if(value&&!_core.state().paused){
   if(_core.state().backgroundMode)return;
   if(_work.photo()&&self.viewedAction&&_core.viewed(0,true,true))self.viewedAction();
@@ -1198,6 +1093,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
 }
 - (void)toggle {if(self.dismissCommentsAction){self.dismissCommentsAction();return;}if(DGMusicPlayer()){DGMusicStop();_core.pause(NO,CACurrentMediaTime());[_galleryMotion setPlaybackPaused:NO];[self active:YES];return;}if(_observedItem.status==AVPlayerItemStatusFailed||_core.state().watchdogExhausted){_core.resetRecovery();[self recover];return;}_core.pause(!_core.state().paused,CACurrentMediaTime());[_galleryMotion setPlaybackPaused:_core.state().paused];_pause.hidden=!_core.state().paused;if(!_core.state().paused){_core.touchProgress(CACurrentMediaTime());_core.frameClock(_core.state().progressAt);}[self active:_core.state().active];}
 - (BOOL)gestureRecognizer:(UIGestureRecognizer*)gesture shouldReceiveTouch:(UITouch*)touch {
+ if(gesture==_workPinch)return !_compact&&!_core.state().pagingMotion;
  if(_cleanShortcutHold.enabled&&[touch.view isDescendantOfView:_moreGlass])return gesture==_cleanShortcutHold;
  if([touch.view isDescendantOfView:_galleryLiveGlass])return NO;
  if(gesture==_commentCloseTap)return self.dismissCommentsAction!=nil;
@@ -1390,7 +1286,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
    return;
   }
  }else{
-  if(!_player.currentItem||![self videoReadyForDisplay]){DGToast(host,@"视频画面尚未就绪");return;}
+  if(!_player.currentItem||!_playerLayer.readyForDisplay){DGToast(host,@"视频画面尚未就绪");return;}
   time=_player.currentTime;
   asset=_player.currentItem.asset;
  }
@@ -1442,11 +1338,74 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  if(url.length&&![_galleryMotion isPreparedForURL:url])[_adjacentGalleryMotion prepareURL:url];
 }
 - (void)comments {if(self.commentsAction)self.commentsAction();}
+- (UIView *)authorTransitionSource {return _avatar.hidden?nil:_avatar;}
+- (BOOL)isWorkZoomed {return _workZoom>1.01;}
+- (void)applyWorkZoom {
+ CGAffineTransform zoom=CGAffineTransformMake(_workZoom,0,0,_workZoom,_workZoomOffset.x,_workZoomOffset.y);
+ [CATransaction begin];
+ [CATransaction setDisableActions:YES];
+ [_playerLayer setAffineTransform:zoom];
+ [_backgroundStill setAffineTransform:zoom];
+ [_cover.layer setAffineTransform:zoom];
+ for(DGImage *image in _images)[image.layer setAffineTransform:zoom];
+ [CATransaction commit];
+}
+- (void)resetWorkZoom {
+ if(_workZoom==1&&CGPointEqualToPoint(_workZoomOffset,CGPointZero))return;
+ _workZoom=1;
+ _workZoomOffset=CGPointZero;
+ [self applyWorkZoom];
+ [self updateCleanShortcut];
+ [self setNeedsLayout];
+ if(self.zoomChanged)self.zoomChanged();
+}
+- (void)pinchWork:(UIPinchGestureRecognizer *)gesture {
+ switch(gesture.state){
+  case UIGestureRecognizerStateBegan:{
+   if(_work.id.empty()||_core.state().pagingMotion||_compact)return;
+   [self finishHoldBoost:@"zoom" restoreRate:YES];
+   _pinchStartZoom=_workZoom;
+   _pinchStartOffset=_workZoomOffset;
+   _pinchAnchor=[gesture locationInView:self.contentView];
+   break;
+  }
+  case UIGestureRecognizerStateChanged:{
+   if(_pinchStartZoom<=0)return;
+   const BOOL wasZoomed=self.isWorkZoomed;
+   const CGPoint point=[gesture locationInView:self.contentView],center=CGPointMake(CGRectGetMidX(self.contentView.bounds),CGRectGetMidY(self.contentView.bounds));
+   _workZoom=std::clamp(_pinchStartZoom*gesture.scale,1.,4.);
+   const CGFloat relative=_workZoom/_pinchStartZoom;
+   const CGFloat maxX=CGRectGetWidth(self.contentView.bounds)*(_workZoom-1)/2,maxY=CGRectGetHeight(self.contentView.bounds)*(_workZoom-1)/2;
+   _workZoomOffset=CGPointMake(std::clamp(point.x-center.x-relative*(_pinchAnchor.x-center.x-_pinchStartOffset.x),-maxX,maxX),
+                               std::clamp(point.y-center.y-relative*(_pinchAnchor.y-center.y-_pinchStartOffset.y),-maxY,maxY));
+   [self applyWorkZoom];
+   if(wasZoomed!=self.isWorkZoomed){
+    [self updateCleanShortcut];[self setNeedsLayout];
+    if(self.zoomChanged)self.zoomChanged();
+   }
+   break;
+  }
+  case UIGestureRecognizerStateEnded:
+  case UIGestureRecognizerStateCancelled:
+  case UIGestureRecognizerStateFailed:
+   _pinchStartZoom=0;
+   if(!self.isWorkZoomed)[self resetWorkZoom];
+   break;
+  default:break;
+ }
+}
 - (void)profile {if(self.profileAction)self.profileAction();}
 - (void)music {if(self.musicAction)self.musicAction();}
-- (UIView *)musicTransitionSource {return !_musicAvatar.hidden?_musicAvatar:_musicButton;}
 - (void)fill {DGHaptic();BOOL enabled=!DGBackgroundAudioEnabled();[NSUserDefaults.standardUserDefaults setBool:enabled forKey:@"douglass.backgroundAudio"];[NSNotificationCenter.defaultCenter postNotificationName:@"DouGlassSettingsChanged" object:nil];DGToast(self.presenter,enabled?@"已开启后台音频播放":@"已关闭后台音频播放");}
 - (void)updateCleanShortcut {
+ if(self.isWorkZoomed){
+  _cleanShortcutHold.enabled=NO;
+  [_moreButton setImage:[UIImage systemImageNamed:@"rectangle.expand.vertical"] forState:UIControlStateNormal];
+  _moreButton.accessibilityLabel=@"恢复原始大小";
+  _moreButton.accessibilityHint=nil;
+  _moreButton.accessibilityCustomActions=nil;
+  return;
+ }
  const BOOL enabled=[NSUserDefaults.standardUserDefaults boolForKey:DGCleanShortcutKey];
  if(_cleanShortcutHold.enabled!=enabled)_cleanShortcutHold.enabled=enabled;
  NSString *symbol=enabled?(_cleanScreen?@"rectangle.expand.vertical":@"circle.dotted.circle"):@"ellipsis";
@@ -1466,6 +1425,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  if(gesture.state==UIGestureRecognizerStateBegan)[self openMoreFromCleanShortcut];
 }
 - (void)more {
+ if(self.isWorkZoomed){[self resetWorkZoom];return;}
  if(_cleanShortcutHold.enabled){
   if(self.cleanScreenAction)self.cleanScreenAction();
   return;
@@ -1573,7 +1533,6 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  const BOOL seeking=_core.finishScrub(seconds,_player!=nil,CACurrentMediaTime());_previewGlass.hidden=YES;_core.preview.cancel();_core.preview.released();[_generator cancelAllCGImageGeneration];
  if(!seeking){[self playCurrentVideo];return;}
  [_player pause];
- [_videoDecoder active:NO];
  [_slider stopFollowing];
  _core.start.suspend();
  [self syncDanmakuPlayback];
@@ -1619,8 +1578,6 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  if(!finished&&_core.state().active&&!_core.state().appInactive&&!_core.state().backgroundMode&&
     !_core.state().pagingMotion&&self.window)DGToast(self.presenter,@"进度跳转失败，可再次拖动");
  [self applyPendingPlaybackQuality];
- [_videoDecoder reset];
- if(_core.state().active)[self prepareVideoDecoder];
  [self playCurrentVideo];
 }
 - (void)seekCancel{

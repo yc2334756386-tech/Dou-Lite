@@ -6,6 +6,7 @@
 @property(nonatomic,copy) void (^musicAction)(void);
 @property(nonatomic,copy) void (^moreAction)(void);
 @property(nonatomic,copy) void (^cleanScreenAction)(void);
+@property(nonatomic,copy) dispatch_block_t zoomChanged;
 @property(nonatomic,copy) void (^actionMenuAction)(CGPoint point);
 @property(nonatomic,copy) void (^dismissCommentsAction)(void);
 @property(nonatomic,copy) BOOL (^advanceAction)(void);
@@ -33,7 +34,9 @@
 - (void)saveCurrentFrame;
 - (void)releaseUnusedResources;
 - (void)discardInactiveMedia;
-- (UIView *)musicTransitionSource;
+- (BOOL)isWorkZoomed;
+- (void)resetWorkZoom;
+- (UIView *)authorTransitionSource;
 - (void)pagingInMotion:(BOOL)inMotion;
 - (BOOL)hasRenderedMedia;
 - (void)stagePreparedVideo;

@@ -28,9 +28,9 @@ bool hasVisibleCaption(std::string_view caption) noexcept{
 }
 ProfileHeaderLayout profileHeaderLayout(double signatureHeight,bool searchVisible) noexcept {
     const double signature=std::isfinite(signatureHeight)?std::max(20.,std::ceil(signatureHeight)):20.;
-    const double buttons=111+signature+8;
-    const double context=buttons+36;
-    const double tabs=context+42;
+    const double context=104+signature+5;
+    const double buttons=context+23;
+    const double tabs=buttons+37;
     const double search=tabs+38;
     return {signature,buttons,context,tabs,search,searchVisible?search+56:tabs+36};
 }

@@ -185,7 +185,7 @@
 }
 - (void)query:(NSString *)action{
  if(_busy||_sending)return;_busy=YES;_syncError=nil;[self updateSyncStatus];NSString *scope=DGCurrentFeedScope();__weak DGMessages *weak=self;
- [_service call:action parameters:@{@"id":self.conversation[@"id"]?:@"",@"uid":self.uid?:@""} completion:^(NSDictionary *result,NSString *error){
+ [_service call:action parameters:@{@"id":self.conversation[@"id"]?:@"",@"name":self.conversation[@"name"]?:@"",@"uid":self.uid?:@""} completion:^(NSDictionary *result,NSString *error){
   DGMessages *self=weak;if(!self)return;self->_busy=NO;[self->_refresh endRefreshing];if(![scope isEqual:DGCurrentFeedScope()]){[self updateSyncStatus];return;}
   if(error){self->_syncError=error;self->_waitingForInbox=NO;if(self.conversation&&self->_service.ready)self->_opened=NO;if(!self->_rows.count)self->_empty.text=error;[self updateSyncStatus];return;}
   self->_waitingForInbox=!self.conversation&&![result[@"ready"]boolValue];if(!self->_waitingForInbox)self->_lastSynced=NSDate.date;[self updateSyncStatus];
@@ -203,7 +203,7 @@
 }
 - (void)send{
  NSString *text=[_input.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];if(!text.length||_sending||!_opened)return;_sending=YES;_send.enabled=NO;__weak DGMessages *weak=self;
- [_service call:@"send" parameters:@{@"id":self.conversation[@"id"]?:@"",@"uid":self.uid?:@"",@"text":text} completion:^(NSDictionary *result,NSString *error){DGMessages *self=weak;if(!self)return;self->_sending=NO;self->_send.enabled=YES;if(error){DGToast(self,error);return;}if([result[@"sent"]boolValue])self->_input.text=@"";[self poll];}];
+ [_service call:@"send" parameters:@{@"id":self.conversation[@"id"]?:@"",@"name":self.conversation[@"name"]?:@"",@"uid":self.uid?:@"",@"text":text} completion:^(NSDictionary *result,NSString *error){DGMessages *self=weak;if(!self)return;self->_sending=NO;self->_send.enabled=YES;if(error){DGToast(self,error);return;}if([result[@"sent"]boolValue]&&[self->_input.text isEqualToString:text])self->_input.text=@"";[self poll];}];
 }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section{return _rows.count;}
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath{if(self.conversation){DGChatBubble *cell=[tableView dequeueReusableCellWithIdentifier:@"message" forIndexPath:indexPath];[cell record:_rows[indexPath.row]];return cell;}DGConversationCell *cell=[tableView dequeueReusableCellWithIdentifier:@"conversation" forIndexPath:indexPath];[cell record:_rows[indexPath.row]];return cell;}

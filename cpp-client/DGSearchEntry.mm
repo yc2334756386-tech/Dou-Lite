@@ -3,6 +3,7 @@
 
 @implementation DGSearchEntry {
     BOOL _compact;
+    CGFloat _collapse;
 }
 - (instancetype)initWithFrame:(CGRect)frame {
     if((self=[super initWithFrame:frame])){
@@ -38,17 +39,28 @@
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat width=MAX(44,CGRectGetWidth(self.bounds));
-    CGFloat visibleWidth=_compact?44:width;
+    CGFloat visibleWidth=width+(44-width)*_collapse;
     _glass.frame=CGRectMake(width-visibleWidth,0,visibleWidth,44);
     _icon.frame=CGRectMake(visibleWidth-44,0,44,44);
     _field.frame=CGRectMake(12,0,MAX(1,visibleWidth-74),44);
     _submit.frame=CGRectMake(visibleWidth-56,0,56,44);
-    _icon.alpha=_compact?1:0;
-    _field.alpha=_submit.alpha=_compact?0:1;
+    _icon.alpha=MAX(0,(_collapse-.45)/.55);
+    _field.alpha=_submit.alpha=MAX(0,1-_collapse/.70);
+}
+- (void)setCollapseProgress:(CGFloat)progress {
+    const CGFloat next=std::clamp(progress,0.,1.);
+    if(fabs(_collapse-next)<.001)return;
+    _collapse=next;
+    _compact=next>=.72;
+    _icon.userInteractionEnabled=_icon.isAccessibilityElement=_compact;
+    _field.userInteractionEnabled=_field.isAccessibilityElement=!_compact;
+    _submit.userInteractionEnabled=_submit.isAccessibilityElement=!_compact;
+    [UIView performWithoutAnimation:^{[self layoutSubviews];}];
 }
 - (void)setCompact:(BOOL)compact animated:(BOOL)animated {
-    if(compact==_compact)return;
+    if(_collapse==(compact?1:0))return;
     _compact=compact;
+    _collapse=compact?1:0;
     _icon.userInteractionEnabled=_icon.isAccessibilityElement=compact;
     _field.userInteractionEnabled=_field.isAccessibilityElement=!compact;
     _submit.userInteractionEnabled=_submit.isAccessibilityElement=!compact;

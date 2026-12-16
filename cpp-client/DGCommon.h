@@ -194,6 +194,9 @@ static inline AVURLAsset *Asset(NSString *url) {
 @end
 void DGConfigurePageTransition(UIViewController *controller);
 void DGConfigureSearchTransition(UIViewController *controller,UIView *source,UIView *destination);
+void DGConfigureAnchoredTransition(UIViewController *controller, UIView *source,
+                                  dispatch_block_t reveal, void (^finished)(BOOL));
+void DGApplyProfileZoom(UIViewController *page, UIView *source);
 double DGHoldSpeed(void);
 NSAttributedString *DGRichText(NSString *plain, NSArray *emoticons, UIFont *font, UIColor *color);
 void DGShowFullCaption(UIViewController *host, NSString *text);

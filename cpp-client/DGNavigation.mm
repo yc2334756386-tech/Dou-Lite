@@ -22,10 +22,15 @@
 @interface DGPageAnimator:NSObject<UIViewControllerAnimatedTransitioning>
 @property(nonatomic) BOOL presenting;
 @property(nonatomic) BOOL search;
+@property(nonatomic) BOOL anchored;
 @property(nonatomic,weak) UIView *searchSource,*searchDestination;
+@property(nonatomic,weak) UIView *anchor;
+@property(nonatomic,copy) dispatch_block_t reveal;
+@property(nonatomic,copy) void (^finished)(BOOL);
+@property(nonatomic,strong) UIViewPropertyAnimator *activeAnimator;
 @end
 @implementation DGPageAnimator
-- (NSTimeInterval)transitionDuration:(id<UIViewControllerContextTransitioning>)context{return DGDuration(.32);}
+- (NSTimeInterval)transitionDuration:(id<UIViewControllerContextTransitioning>)context{return DGDuration(self.anchored?.46:.32);}
 - (void)animateSearch:(id<UIViewControllerContextTransitioning>)context {
  UIView *container=context.containerView;
  UIView *from=[context viewForKey:UITransitionContextFromViewKey];
@@ -72,19 +77,87 @@
  DGAnimate(.32,^{to.transform=CGAffineTransformIdentity;from.transform=CGAffineTransformMakeTranslation(self.presenting?-width*.24:width,0);},^(BOOL done){BOOL completed=!context.transitionWasCancelled;from.transform=CGAffineTransformIdentity;to.transform=CGAffineTransformIdentity;[context completeTransition:completed];if(completed&&!self.presenting)[NSNotificationCenter.defaultCenter postNotificationName:@"DGResumePlayback" object:nil];});
 }
 @end
+@interface DGAnchoredPageAnimator:DGPageAnimator
+@end
+@implementation DGAnchoredPageAnimator
+- (id<UIViewImplicitlyAnimating>)interruptibleAnimatorForTransition:(id<UIViewControllerContextTransitioning>)context {
+ if(self.activeAnimator)return self.activeAnimator;
+ UIView *container=context.containerView;
+ UIView *front=[context viewForKey:self.presenting?UITransitionContextToViewKey:UITransitionContextFromViewKey];
+ UIViewController *destination=[context viewControllerForKey:UITransitionContextToViewControllerKey];
+ if(!front)front=[context viewControllerForKey:self.presenting?UITransitionContextToViewControllerKey:UITransitionContextFromViewControllerKey].view;
+ if(self.presenting){
+  const CGRect frame=[context finalFrameForViewController:destination];
+  front.frame=CGRectIsEmpty(frame)?container.bounds:frame;
+  [container addSubview:front];
+ }else{
+  UIView *under=[context viewForKey:UITransitionContextToViewKey];
+  if(under&&!under.superview)[container insertSubview:under belowSubview:front];
+  if(self.reveal)self.reveal();
+ }
+ UIVisualEffectView *blur=[[UIVisualEffectView alloc]initWithEffect:nil];
+ blur.frame=container.bounds;blur.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+ blur.userInteractionEnabled=NO;
+ [container insertSubview:blur belowSubview:front];
+ const BOOL animateMotion=!UIAccessibilityIsReduceMotionEnabled();
+ CGPoint center=front.center;
+ CGPoint anchor=self.anchor.window?[self.anchor convertPoint:CGPointMake(CGRectGetMidX(self.anchor.bounds),CGRectGetMidY(self.anchor.bounds)) toView:container]:center;
+ const CGFloat scale=animateMotion?(self.anchor?.83:.94):1;
+ CGAffineTransform folded=CGAffineTransformMake(scale,0,0,scale,(anchor.x-center.x)*.32,(anchor.y-center.y)*.32);
+ UIBlurEffect *effect=animateMotion?[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]:nil;
+ front.transform=self.presenting?folded:CGAffineTransformIdentity;
+ front.alpha=self.presenting?0:1;
+ blur.effect=self.presenting?nil:effect;
+ UIViewPropertyAnimator *animator=[[UIViewPropertyAnimator alloc]initWithDuration:[self transitionDuration:context] curve:UIViewAnimationCurveEaseInOut animations:^{
+  front.transform=self.presenting?CGAffineTransformIdentity:folded;
+  front.alpha=self.presenting?1:0;
+  blur.effect=self.presenting?effect:nil;
+ }];
+ animator.interruptible=YES;
+ animator.userInteractionEnabled=YES;
+ __weak DGPageAnimator *weak=self;
+ const BOOL presenting=self.presenting;
+ void (^finished)(BOOL)=[self.finished copy];
+ [animator addCompletion:^(UIViewAnimatingPosition position){
+  const BOOL complete=!context.transitionWasCancelled;
+  if((presenting&&!complete)||(!presenting&&complete))[front removeFromSuperview];
+  front.transform=CGAffineTransformIdentity;
+  front.alpha=1;
+  [blur removeFromSuperview];
+  [context completeTransition:complete];
+  weak.activeAnimator=nil;
+  if(!presenting&&finished)finished(complete);
+ }];
+ self.activeAnimator=animator;
+ return animator;
+}
+- (void)animateTransition:(id<UIViewControllerContextTransitioning>)context {
+ [[self interruptibleAnimatorForTransition:context] startAnimation];
+}
+@end
 @interface DGPageTransition:NSObject<UIViewControllerTransitioningDelegate>
 @property(nonatomic,strong) UIPercentDrivenInteractiveTransition *interaction;
 @property(nonatomic,weak) UIView *searchSource,*searchDestination;
+@property(nonatomic,weak) UIView *anchor;
+@property(nonatomic) BOOL anchored;
+@property(nonatomic,copy) dispatch_block_t reveal;
+@property(nonatomic,copy) void (^finished)(BOOL);
 @end
 @implementation DGPageTransition
 - (id<UIViewControllerAnimatedTransitioning>)animationControllerForPresentedController:(UIViewController *)presented presentingController:(UIViewController *)presenting sourceController:(UIViewController *)source{
- DGPageAnimator *animation=[DGPageAnimator new];animation.presenting=YES;
+ DGPageAnimator *animation=self.anchored?[DGAnchoredPageAnimator new]:[DGPageAnimator new];animation.presenting=YES;
+ animation.anchored=self.anchored;animation.anchor=self.anchor;
  animation.search=self.searchSource!=nil;
  animation.searchSource=self.searchSource;
  animation.searchDestination=self.searchDestination;
  return animation;
 }
-- (id<UIViewControllerAnimatedTransitioning>)animationControllerForDismissedController:(UIViewController *)dismissed{DGPageAnimator *animation=[DGPageAnimator new];return animation;}
+- (id<UIViewControllerAnimatedTransitioning>)animationControllerForDismissedController:(UIViewController *)dismissed{
+ DGPageAnimator *animation=self.anchored?[DGAnchoredPageAnimator new]:[DGPageAnimator new];
+ animation.anchored=self.anchored;animation.anchor=self.anchor;
+ animation.reveal=self.reveal;animation.finished=self.finished;
+ return animation;
+}
 - (id<UIViewControllerInteractiveTransitioning>)interactionControllerForDismissal:(id<UIViewControllerAnimatedTransitioning>)animator{return self.interaction;}
 - (UIPresentationController *)presentationControllerForPresentedViewController:(UIViewController *)presented presentingViewController:(UIViewController *)presenting sourceViewController:(UIViewController *)source{return [[DGPagePresentation alloc]initWithPresentedViewController:presented presentingViewController:presenting];}
 @end
@@ -95,6 +168,11 @@ void DGConfigureSearchTransition(UIViewController *controller,UIView *source,UIV
  DGPageTransition *transition=objc_getAssociatedObject(controller,DGPageKey);
  transition.searchSource=source;
  transition.searchDestination=destination;
+}
+void DGConfigureAnchoredTransition(UIViewController *controller,UIView *source,dispatch_block_t reveal,void (^finished)(BOOL)){
+ DGConfigurePageTransition(controller);
+ DGPageTransition *transition=objc_getAssociatedObject(controller,DGPageKey);
+ transition.anchored=YES;transition.anchor=source;transition.reveal=reveal;transition.finished=finished;
 }
 @interface DGNavigationController()<UIGestureRecognizerDelegate>
 @end

@@ -5,6 +5,7 @@
 @interface DGNotices:UIViewController<UITableViewDataSource,UITableViewDelegate>
 @property(nonatomic,strong) DGBridge *bridge;
 @property(nonatomic) NSInteger initialGroup;
+- (void)replyToNotice:(NSDictionary *)notice;
 @end
 @implementation DGNotices{UITableView *_table;UISegmentedControl *_filter;NSMutableArray *_items;douglass::CursorPage _page;UILabel *_empty;UIButton *_footer;BOOL _loading,_opening,_refreshTop;NSUInteger _generation;NSInteger _loadedGroup;}
 - (void)viewDidLoad{[super viewDidLoad];self.title=@"互动消息";DGStyleSurface(self.view,NO,1);_items=[NSMutableArray array];_filter=[[UISegmentedControl alloc]initWithItems:@[@"全部",@"评论",@"赞",@"@我",@"粉丝"]];_filter.selectedSegmentIndex=self.initialGroup;[_filter addTarget:self action:@selector(refresh) forControlEvents:UIControlEventValueChanged];[self.view addSubview:_filter];_table=[[UITableView alloc]initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];_table.backgroundColor=UIColor.clearColor;_table.dataSource=self;_table.delegate=self;_table.rowHeight=UITableViewAutomaticDimension;_table.estimatedRowHeight=104;[self.view addSubview:_table];_empty=Label(14,UIFontWeightRegular);_empty.textAlignment=NSTextAlignmentCenter;_empty.textColor=UIColor.secondaryLabelColor;_empty.numberOfLines=0;_table.backgroundView=_empty;_footer=[UIButton buttonWithType:UIButtonTypeSystem];_footer.frame=CGRectMake(0,0,320,60);[_footer addTarget:self action:@selector(load) forControlEvents:UIControlEventTouchUpInside];_table.tableFooterView=_footer;self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc]initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh target:self action:@selector(refresh)];[self restoreCache];[self load];}
@@ -29,7 +30,64 @@
  }];
 }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section{return _items.count;}
-- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path{NSDictionary *item=_items[path.row];UITableViewCell *cell=[[UITableViewCell alloc]initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];DGStyleSurface(cell,YES,1);cell.textLabel.numberOfLines=2;cell.textLabel.font=[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];cell.detailTextLabel.numberOfLines=0;cell.detailTextLabel.font=[UIFont systemFontOfSize:13];cell.detailTextLabel.textColor=UIColor.secondaryLabelColor;cell.textLabel.text=[NSString stringWithFormat:@"%@ · %@",Text(String(item[@"name"])),Text(String(item[@"action"]))];NSDateFormatter *format=[NSDateFormatter new];format.dateFormat=@"MM-dd HH:mm";NSString *date=Number(item[@"time"])>0?[format stringFromDate:[NSDate dateWithTimeIntervalSince1970:Number(item[@"time"])]]:@"";cell.detailTextLabel.text=[NSString stringWithFormat:@"%@\n%@",Text(String(item[@"detail"])),date];cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;return cell;}
+- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
+ NSDictionary *item=_items[path.row];
+ UITableViewCell *cell=[[UITableViewCell alloc]initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+ DGStyleSurface(cell,YES,1);
+ cell.textLabel.numberOfLines=2;cell.textLabel.font=[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+ cell.detailTextLabel.numberOfLines=0;cell.detailTextLabel.font=[UIFont systemFontOfSize:13];
+ cell.detailTextLabel.textColor=UIColor.secondaryLabelColor;
+ cell.textLabel.text=[NSString stringWithFormat:@"%@ · %@",Text(String(item[@"name"])),Text(String(item[@"action"]))];
+ static NSDateFormatter *format;
+ static dispatch_once_t once;
+ dispatch_once(&once,^{format=[NSDateFormatter new];format.dateFormat=@"yyyy-MM-dd HH:mm";});
+ NSMutableArray *lines=[NSMutableArray array];
+ NSString *detail=Text(String(item[@"detail"])),*quote=Text(String(item[@"quote"]));
+ if(detail.length)[lines addObject:detail];
+ if(quote.length)[lines addObject:[NSString stringWithFormat:@"原评论  %@",quote]];
+ if(Number(item[@"time"])>0)[lines addObject:[format stringFromDate:[NSDate dateWithTimeIntervalSince1970:Number(item[@"time"])]]];
+ cell.detailTextLabel.text=[lines componentsJoinedByString:@"\n"];
+ if(Number(item[@"type"])==31&&String(item[@"workID"]).size()&&String(item[@"commentID"]).size()){
+  UIButton *reply=[UIButton buttonWithType:UIButtonTypeSystem];
+  [reply setTitle:@"回复" forState:UIControlStateNormal];[reply sizeToFit];
+  __weak DGNotices *weak=self;
+  [reply addAction:[UIAction actionWithHandler:^(__kindof UIAction *action){[weak replyToNotice:item];}] forControlEvents:UIControlEventTouchUpInside];
+  cell.accessoryView=reply;
+ }else cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;
+ return cell;
+}
+- (void)replyToNotice:(NSDictionary *)notice { [self replyToNotice:notice draft:@""]; }
+- (void)replyToNotice:(NSDictionary *)notice draft:(NSString *)draft {
+ if(self.presentedViewController||![self.viewIfLoaded window])return;
+ NSString *work=Text(String(notice[@"workID"])),*comment=Text(String(notice[@"commentID"]));
+ NSString *thread=Text(String(notice[@"parentID"]));
+ if(!work.length||!comment.length)return;
+ if([thread isEqualToString:work]||[thread isEqualToString:comment])thread=@"";
+ NSString *scope=DGCurrentFeedScope();
+ NSString *title=[@"回复 " stringByAppendingString:Text(String(notice[@"name"]))];
+ UIAlertController *editor=[UIAlertController alertControllerWithTitle:title message:nil preferredStyle:UIAlertControllerStyleAlert];
+ [editor addTextFieldWithConfigurationHandler:^(UITextField *input){input.placeholder=@"输入回复内容";input.text=draft;}];
+ [editor addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+ __weak DGNotices *weak=self;__weak UIAlertController *weakEditor=editor;
+ [editor addAction:[UIAlertAction actionWithTitle:@"发送" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+  DGNotices *self=weak;
+  if(!self||![scope isEqualToString:DGCurrentFeedScope()])return;
+  NSString *text=[weakEditor.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  if(!text.length||text.length>500){DGToast(self,@"请输入 1～500 字");return;}
+  [self.bridge request:@"noticeReply" parameters:@{@"id":work,@"parent":thread.length?thread:comment,@"target":thread.length?comment:@"",@"text":text} completion:^(NSDictionary *result,NSString *error){
+   DGNotices *view=weak;
+   if(!view||![scope isEqualToString:DGCurrentFeedScope()])return;
+   if([result[@"ok"] boolValue]&&!error){DGToast(view,@"回复已发送");return;}
+   UIAlertController *status=[UIAlertController alertControllerWithTitle:@"回复未确认" message:error?:@"请查看评论区，避免重复发送。" preferredStyle:UIAlertControllerStyleAlert];
+   [status addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleCancel handler:nil]];
+   [status addAction:[UIAlertAction actionWithTitle:@"查看草稿" style:UIAlertActionStyleDefault handler:^(UIAlertAction *choice){
+    dispatch_async(dispatch_get_main_queue(),^{[weak replyToNotice:notice draft:text];});
+   }]];
+   if(view.viewIfLoaded.window&&!view.presentedViewController)[view presentViewController:status animated:YES completion:nil];
+  }];
+ }]];
+ [self presentViewController:editor animated:YES completion:nil];
+}
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
  [table deselectRowAtIndexPath:path animated:YES];if(_opening||path.row>=(NSInteger)_items.count)return;
  NSDictionary *item=_items[path.row];NSString *identifier=Text(String(item[@"workID"]));

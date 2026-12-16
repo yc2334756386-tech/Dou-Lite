@@ -451,6 +451,8 @@ static UIColor *DGReplyLinkColor(void) {
 - (void)setReplyTarget:(NSString *)name {
     _replyTarget.hidden=!name.length;
     [_replyTarget setTitle:name.length?[@"↳ 回复 " stringByAppendingString:name]:nil forState:UIControlStateNormal];
+    [_stack setCustomSpacing:name.length?1:UIStackViewSpacingUseDefault afterView:_stack.arrangedSubviews.firstObject];
+    [_stack setCustomSpacing:2 afterView:_replyTarget];
 }
 - (void)jumpToReplyTarget {if(self.replyTargetAction)self.replyTargetAction();}
 - (void)setWorkAuthor:(BOOL)workAuthor {
@@ -999,7 +1001,7 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
     const CGFloat distance=MAX(0,CGRectGetMinY([_table rectForRowAtIndexPath:path])-_replyRevealTop);
     CABasicAnimation *move=[CABasicAnimation animationWithKeyPath:@"position.y"];
     move.additive=YES;
-    move.fromValue=@(-MIN(64,14+distance*.30));
+    move.fromValue=@(-MIN(64,10+distance*.28));
     move.toValue=@0;
     move.duration=remaining;
     CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];
@@ -1018,7 +1020,7 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
     if(!inserted.count||!_table.window||UIAccessibilityIsReduceMotionEnabled())return;
     NSIndexPath *first=inserted.firstObject;
     const CGFloat top=CGRectGetMinY([_table rectForRowAtIndexPath:first]);
-    const NSTimeInterval duration=DGDuration(.37);
+    const NSTimeInterval duration=DGDuration(.48);
     const NSUInteger revision=++_replyDropRevision;
     _replyRevealUntil=CACurrentMediaTime()+duration;
     _revealingReplies=[NSSet setWithArray:inserted];
@@ -1250,7 +1252,8 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
     [cell display:comment nested:indexPath.row>0 expanded:state&&state->expanded loading:state&&state->loading&&!state->loaded workAuthor:workAuthor];
     [cell setThreadConnectionAbove:replyRow&&replyRow->connectedAbove below:replyRow&&replyRow->connectedBelow
         depth:replyRow?replyRow->depth:0];
-    const auto target=replyRow&&replyRow->depth?state->items.indexOf(comment.replyToID):std::nullopt;
+    const auto target=replyRow&&replyRow->depth&&comment.replyToID!=parent.id&&comment.replyToID!=comment.id
+        ?state->items.indexOf(comment.replyToID):std::nullopt;
     [cell setReplyTarget:target?Text(state->items[*target].author):nil];
     cell.replyTargetAction=nil;
     if(target){

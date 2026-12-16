@@ -9,7 +9,6 @@
     CMTime presentationTime;
 }
 @property(nonatomic,strong) AVPlayerItemVideoOutput *output;
-@property(nonatomic,weak) AVSampleBufferVideoRenderer *renderer;
 @end
 @implementation DGVideoFrameSource
 - (void)dealloc {
@@ -18,15 +17,6 @@
 @end
 
 static const void *DGVideoFrameSourceKey=&DGVideoFrameSourceKey;
-
-void DGSetVideoFrameRenderer(AVPlayerItem *item, AVSampleBufferVideoRenderer *renderer) {
-    if(!item)return;
-    DGVideoFrameSource *source=objc_getAssociatedObject(item,DGVideoFrameSourceKey);
-    if(source.output)[item removeOutput:source.output];
-    source=renderer?[DGVideoFrameSource new]:nil;
-    source.renderer=renderer;
-    objc_setAssociatedObject(item,DGVideoFrameSourceKey,source,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
 
 void DGPrepareVideoFrameOutput(AVPlayerItem *item) {
     if(!item||objc_getAssociatedObject(item,DGVideoFrameSourceKey))return;
@@ -44,10 +34,6 @@ CVPixelBufferRef DGCopyVideoFrame(AVPlayerItem *item,CFTimeInterval hostTime,CMT
     if(!item)return nullptr;
     DGVideoFrameSource *source=objc_getAssociatedObject(item,DGVideoFrameSourceKey);
     if(!source)return nullptr;
-    if(AVSampleBufferVideoRenderer *renderer=source.renderer){
-        if(presentationTime)*presentationTime=item.currentTime;
-        return [renderer copyDisplayedPixelBuffer];
-    }
     CMTime time=[source.output itemTimeForHostTime:hostTime];
     if(CMTIME_IS_NUMERIC(time)&&[source.output hasNewPixelBufferForItemTime:time]){
         CMTime actual=kCMTimeInvalid;

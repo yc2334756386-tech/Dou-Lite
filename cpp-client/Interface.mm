@@ -311,11 +311,14 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  BOOL shortcut=[prefs boolForKey:DGCleanShortcutKey];
  BOOL floating=[prefs boolForKey:@"douglass.clean.knob"];
  if(!floating&&!shortcut)_cleanScreen=NO;
+ DGFeedCell *selected=(DGFeedCell *)[_collection cellForItemAtIndexPath:[NSIndexPath indexPathForItem:MAX(0,_current) inSection:0]];
+ const BOOL clean=_cleanScreen||selected.isWorkZoomed;
  _cleanKnob.hidden=!floating||shortcut||_showingMessages||_comments||_feed.works.empty();
- _recommendRefreshGlass.hidden=!_manualRecommendationRefresh||_cleanScreen||_showingMessages;
- _bar.hidden=_staticFeed||_cleanScreen;_back.hidden=_cleanScreen;
- _account.hidden=_staticFeed||_showingMessages||_cleanScreen;
- _search.hidden=_showingMessages||_cleanScreen||(_staticFeed&&_comments!=nil);
+ if(selected.isWorkZoomed)_cleanKnob.hidden=YES;
+ _recommendRefreshGlass.hidden=!_manualRecommendationRefresh||clean||_showingMessages;
+ _bar.hidden=_staticFeed||clean;_back.hidden=clean;
+ _account.hidden=_staticFeed||_showingMessages||clean;
+ _search.hidden=_showingMessages||clean||(_staticFeed&&_comments!=nil);
  [_cleanKnobButton setImage:[UIImage systemImageNamed:_cleanScreen?@"rectangle.expand.vertical":@"circle.dotted.circle"] forState:UIControlStateNormal];
  _cleanKnobButton.accessibilityLabel=_cleanScreen?@"恢复界面":@"一键清屏";
  for(DGFeedCell *cell in _collection.visibleCells)[cell cleanScreen:_cleanScreen];
@@ -729,8 +732,13 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   NSDictionary *current=self->_records[visible.item];
   if([current[@"id"]isEqualToString:workID])DGLearnRecommendation(current,strength);
  };
- cell.advanceAction=^BOOL{return [weakSelf advanceWork];};cell.commentsAction=^{[weakSelf showComments:workID];};cell.profileAction=^{DGFeed *self=weakSelf;if(self)[self presentPage:DGMakeProfile(self->_bridge,sec,name,workID)];};
-    cell.musicAction=^{DGFeed *self=weakSelf;if(self)[self presentPage:DGMakeMusic(self->_bridge,@{@"id":record[@"musicID"]?:@"",@"url":record[@"music"]?:@"",@"title":record[@"musicTitle"]?:@"作品原声",@"author":record[@"musicAuthor"]?:@"",@"cover":DGMusicArtworkForRecord(record),@"collected":record[@"musicCollected"]?:@NO,@"shareURL":record[@"musicShareURL"]?:@"",@"contextWork":record}) zoomSource:[weakCell musicTransitionSource]];};
+ cell.zoomChanged=^{[weakSelf syncCleanScreen];};
+ cell.advanceAction=^BOOL{return [weakSelf advanceWork];};cell.commentsAction=^{[weakSelf showComments:workID];};cell.profileAction=^{DGFeed *self=weakSelf;if(self)[self presentPage:DGMakeProfile(self->_bridge,sec,name,workID) zoomSource:[weakCell authorTransitionSource]];};
+ cell.musicAction=^{
+  DGFeed *self=weakSelf;if(!self)return;
+  UIViewController *page=DGMakeMusic(self->_bridge,@{@"id":record[@"musicID"]?:@"",@"url":record[@"music"]?:@"",@"title":record[@"musicTitle"]?:@"作品原声",@"author":record[@"musicAuthor"]?:@"",@"cover":DGMusicArtworkForRecord(record),@"collected":record[@"musicCollected"]?:@NO,@"shareURL":record[@"musicShareURL"]?:@"",@"contextWork":record});
+  [self presentPage:page scaledFrom:nil anchored:YES searchSource:nil];
+ };
 }
 - (void)bindVisibleCell:(DGFeedCell *)cell atIndexPath:(NSIndexPath *)path{
  if(!path||path.item<0||path.item>=(NSInteger)_feed.works.size())return;
@@ -852,8 +860,14 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  if(_relayout||!_foreground||_inactive||_pagingMotion)return;
  [self applyResolvedDetails];
  CGFloat height=_collection.bounds.size.height;if(height<=0)return;
+ const NSInteger previous=_current;
  _current=std::clamp((NSInteger)llround(_collection.contentOffset.y/height),(NSInteger)0,
                      MAX(0,(NSInteger)_feed.works.size()-1));
+ if(previous!=_current&&previous>=0){
+  DGFeedCell *old=(DGFeedCell *)[_collection cellForItemAtIndexPath:[NSIndexPath indexPathForItem:previous inSection:0]];
+  [old resetWorkZoom];
+  [self syncCleanScreen];
+ }
  if(_ownsBridge&&_visible&&!_showingMessages&&!self.presentedViewController&&
     [_operation isEqualToString:@"feed"]&&_checkedSeenRevision!=DGSeenRevision()){
   _checkedSeenRevision=DGSeenRevision();
@@ -1238,9 +1252,9 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  [self presentPage:page zoomSource:nil];
 }
 - (void)presentPage:(UIViewController *)page zoomSource:(UIView *)source {
- [self presentPage:page zoomSource:source searchSource:nil];
+ [self presentPage:page scaledFrom:source anchored:source!=nil searchSource:nil];
 }
-- (void)presentPage:(UIViewController *)page zoomSource:(UIView *)source searchSource:(UIView *)searchSource {
+- (void)presentPage:(UIViewController *)page scaledFrom:(UIView *)source anchored:(BOOL)anchored searchSource:(UIView *)searchSource {
  if(!page)return;
  if(self.presentedViewController&&!(self.presentedViewController==_anchoredPage&&_anchoredPage.isBeingDismissed))return;
  if(_showingMessages){
@@ -1250,21 +1264,21 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  for(DGFeedCell *cell in _collection.visibleCells)[cell active:NO];
  _anchoredPageReturning=NO;
  UINavigationController *nav=[[DGNavigationController alloc]initWithRootViewController:page];
- if(source&&!UIAccessibilityIsReduceMotionEnabled()){
-  nav.modalPresentationStyle=UIModalPresentationFullScreen;
-  UIZoomTransitionOptions *options=[UIZoomTransitionOptions new];
-  options.dimmingVisualEffect=[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
-  __weak UIView *avatar=source;
+ if(anchored){
   __weak DGFeed *weak=self;
-  nav.preferredTransition=[UIViewControllerTransition zoomWithOptions:options sourceViewProvider:^UIView *(UIZoomTransitionSourceViewProviderContext *context){
+  _anchoredPage=nav;
+  DGConfigureAnchoredTransition(nav,source,^{
    DGFeed *feed=weak;
-   if(feed&&context.zoomedViewController.isBeingDismissed&&feed->_anchoredPage==context.zoomedViewController){
+   if(feed){
     feed->_anchoredPageReturning=YES;feed->_visible=YES;
     [feed activate];
    }
-   return avatar.window&&!avatar.hidden?avatar:nil;
-  }];
-  _anchoredPage=nav;
+  },^(BOOL completed){
+   DGFeed *feed=weak;if(!feed)return;
+   feed->_anchoredPageReturning=NO;
+   feed->_visible=completed;
+   [feed activate];
+  });
  }else if(searchSource){
   DGConfigureSearchTransition(nav,searchSource,DGSearchTransitionBar(page));
  }else DGConfigurePageTransition(nav);
@@ -1279,8 +1293,10 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  _homeSearchShade.hidden=NO;
  _homeSearchShade.alpha=0;
  [_search setCompact:NO animated:YES];
- [UIView animateWithDuration:.25 delay:0 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction
-                  animations:^{self->_homeSearchShade.alpha=1;} completion:nil];
+ [UIView animateWithDuration:.24 delay:0 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction
+                  animations:^{self->_homeSearchShade.alpha=1;} completion:^(BOOL finished){
+  if(self->_homeSearchExpanded)[self openSearchPage];
+ }];
 }
 - (void)collapseHomeSearch {
  if(!_homeSearchExpanded)return;
@@ -1294,7 +1310,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  [_search.field resignFirstResponder];
  UIViewController *page=DGMakeSearch(_bridge);
  DGFocusSearchOnArrival(page);
- [self presentPage:page zoomSource:nil searchSource:_search.glass];
+ [self presentPage:page scaledFrom:nil anchored:NO searchSource:_search.glass];
 }
 - (void)updateMessageBadge {
  _messageDot.hidden=!DGInboxBadgesEnabled()||!DGInboxHasUnread();

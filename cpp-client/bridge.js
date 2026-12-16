@@ -396,7 +396,10 @@
       if(operation==='notices'){
         const data=await get('/aweme/v1/web/notice/',{is_new_notice:'1',is_mark_read:params.markRead?'1':'0',count:'20',notice_group:String(params.group||700),min_time:String(params.since||0),max_time:cursor});
         const stable=value=>{const text=id(value);return /^\d+$/.test(text)&&text!=='0'?text:'';};
-        const items=(data.notice_list_v2||data.notice_list||[]).map(notice=>{
+        const list=data.notice_list_v2??data.notice_list;
+        if(!Array.isArray(list))throw new Error('平台未返回互动消息列表');
+        const items=list.flatMap(notice=>{
+          if(!notice||typeof notice!=='object')return [];
           const type=Number(notice.type||0),general=notice.general_notice||{},thread=notice.comment||{},digg=notice.digg||{},follow=notice.follow||{},at=notice.at||{},interactive=notice.interactive_notice||{};
           const comment=thread.comment||digg.comment||{};
           const person=comment.user||(digg.from_user||[])[0]||follow.from_user||at.user_info||(interactive.from_user||[])[0]||{};
@@ -406,9 +409,22 @@
           const commentID=stable(comment.cid)||(type===45&&Number(at.sub_type)===2?stable(schema.match(/(?:cid|comment_id)=(\d+)/)?.[1]):'');
           const parentID=[comment.reply_id,thread.level1_comment?.cid,thread.parent_id].map(stable).find(value=>value&&value!==workID&&value!==commentID)||'';
           const action=type===31?(parentID?'回复了你的评论':'评论了你'):type===41?(commentID?'赞了你的评论':'赞了你的作品'):type===45?'提到了你':type===33?'关注了你':type===98?'请求关注你':general.title||interactive.title||'互动消息';
-          return {id:id(notice.nid_str||notice.nid)||String(type)+'-'+String(notice.create_time||0),type,name:author.nickname||general.sender_name||'抖音通知',avatar:author.avatar,authorID:author.sec,action,detail:comment.text||at.content||digg.content||interactive.content||general.content||'',workID,commentID,parentID,time:Number(notice.create_time||0)};
+          const quote=thread.reply_comment?.text;
+          return [{id:id(notice.nid_str||notice.nid)||[type,notice.create_time||0,workID,commentID,author.sec].join('-'),type,name:author.nickname||general.sender_name||'抖音通知',avatar:author.avatar,authorID:author.sec,action,detail:comment.text||at.content||digg.content||interactive.content||general.content||'',quote:typeof quote==='string'?quote:'',workID,commentID,parentID,time:Number(notice.create_time||0)}];
         });
         return {items,cursor:String(data.max_time||0),more:!!data.has_more};
+      }
+      if(operation==='noticeReply'){
+        const valid=value=>typeof value==='string'&&/^[1-9]\d{0,31}$/.test(value);
+        const text=typeof params.text==='string'?params.text.trim():'';
+        if(!valid(params.id)||!valid(params.parent)||params.parent===params.id||!text||text.length>500||
+           (params.target&&(!valid(params.target)||[params.id,params.parent].includes(params.target))))
+          throw new Error('回复内容或评论标识无效');
+        await writeReady();
+        const body=new URLSearchParams({aweme_id:params.id,text,text_extra:'[]',reply_id:params.parent,
+          reply_to_reply_id:params.target||'0',comment_send_celltime:'0',comment_video_celltime:'0'});
+        const data=await post('/aweme/v1/web/comment/publish',{app_name:'aweme',enter_from:'video_detail',previous_page:'video_detail'},body.toString(),{strict:true});
+        return {ok:!!id(data.comment?.cid_str??data.comment?.cid)};
       }
       if(operation==='works'||operation==='likes'){
         const count=countFor(30);

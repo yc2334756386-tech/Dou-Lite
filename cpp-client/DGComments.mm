@@ -266,6 +266,7 @@ static UIColor *DGReplyLinkColor(void) {
 @interface DGCommentCell : UITableViewCell<UIGestureRecognizerDelegate>
 @property(nonatomic,copy) void (^replyAction)(void);
 @property(nonatomic,copy) void (^profileAction)(void);
+@property(nonatomic,copy) dispatch_block_t replyTargetAction;
 @property(nonatomic,copy) void (^mentionAction)(NSDictionary *);
 @property(nonatomic,copy) void (^openImageAction)(NSString *,UIImageView *);
 @property(nonatomic,copy) void (^saveImageAction)(DGCommentImage *);
@@ -273,6 +274,7 @@ static UIColor *DGReplyLinkColor(void) {
 @property(nonatomic,copy) dispatch_block_t mediaLayoutAction;
 - (void)display:(const Comment &)comment nested:(BOOL)nested expanded:(BOOL)expanded loading:(BOOL)loading workAuthor:(BOOL)workAuthor;
 - (void)setThreadConnectionAbove:(BOOL)above below:(BOOL)below depth:(NSUInteger)depth;
+- (void)setReplyTarget:(NSString *)name;
 - (void)displayMentions:(NSArray<NSDictionary *> *)mentions;
 - (void)setWorkAuthor:(BOOL)workAuthor;
 - (void)setAuthorReplied:(BOOL)authorReplied;
@@ -283,10 +285,12 @@ static UIColor *DGReplyLinkColor(void) {
     DGImage *_avatar;
     CAShapeLayer *_threadPath;
     BOOL _lineAbove,_lineBelow;
+    NSUInteger _replyDepth;
     NSLayoutConstraint *_avatarTop,*_stackTop,*_stackBottom;
     UILabel *_name,*_authorBadge,*_authorReplyBadge,*_meta;DGCommentText *_body;
     NSArray<NSDictionary *> *_bodyEmojis;
     UIButton *_reply;
+    UIButton *_replyTarget;
     UIActivityIndicatorView *_replySpinner;
     UIStackView *_stack,*_media,*_replyRow;
     NSLayoutConstraint *_leading,*_avatarWidth,*_avatarHeight,*_bodyLeading;
@@ -340,7 +344,14 @@ static UIColor *DGReplyLinkColor(void) {
         _replyRow=[[UIStackView alloc]initWithArrangedSubviews:@[_replySpinner,_reply,[UIView new]]];
         _replyRow.alignment=UIStackViewAlignmentCenter;
         _replyRow.spacing=6;
-        _stack=[[UIStackView alloc] initWithArrangedSubviews:@[nameRow,_body,_media,_meta,_replyRow]];
+        _replyTarget=[UIButton buttonWithType:UIButtonTypeSystem];
+        _replyTarget.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeft;
+        _replyTarget.titleLabel.font=[UIFont systemFontOfSize:10 weight:UIFontWeightMedium];
+        _replyTarget.titleLabel.lineBreakMode=NSLineBreakByTruncatingTail;
+        _replyTarget.tintColor=UIColor.secondaryLabelColor;
+        [_replyTarget addTarget:self action:@selector(jumpToReplyTarget) forControlEvents:UIControlEventTouchUpInside];
+        _replyTarget.hidden=YES;
+        _stack=[[UIStackView alloc] initWithArrangedSubviews:@[nameRow,_replyTarget,_body,_media,_meta,_replyRow]];
         _stack.axis=UILayoutConstraintAxisVertical; _stack.spacing=7;
         _avatar.translatesAutoresizingMaskIntoConstraints=NO; _stack.translatesAutoresizingMaskIntoConstraints=NO;
 
@@ -421,10 +432,10 @@ static UIColor *DGReplyLinkColor(void) {
 }
 - (void)setThreadConnectionAbove:(BOOL)above below:(BOOL)below depth:(NSUInteger)depth {
     _lineAbove=above;_lineBelow=below;
+    _replyDepth=depth;
     _threadPath.hidden=!above&&!below;
     const BOOL childReply=depth>0;
     if(childReply){
-        _leading.constant=120+(MIN(depth,3)-1)*12;
         _avatarWidth.constant=_avatarHeight.constant=22;
         _avatar.layer.cornerRadius=11;
     }
@@ -437,6 +448,11 @@ static UIColor *DGReplyLinkColor(void) {
     _meta.font=[UIFont systemFontOfSize:childReply?10:11];
     [self setNeedsLayout];
 }
+- (void)setReplyTarget:(NSString *)name {
+    _replyTarget.hidden=!name.length;
+    [_replyTarget setTitle:name.length?[@"↳ 回复 " stringByAppendingString:name]:nil forState:UIControlStateNormal];
+}
+- (void)jumpToReplyTarget {if(self.replyTargetAction)self.replyTargetAction();}
 - (void)setWorkAuthor:(BOOL)workAuthor {
     _authorBadge.hidden=!workAuthor;
 }
@@ -479,6 +495,12 @@ static UIColor *DGReplyLinkColor(void) {
     _threadPath.hidden=!_lineAbove&&!_lineBelow;
 }
 - (void)sizeContentForWidth:(CGFloat)width {
+    if(_replyDepth&&width>0){
+        // Keep room for the reply text as longer branches approach the right edge.
+        const CGFloat first=MIN(120,MAX(86,width*.30));
+        const CGFloat room=MAX(12,MIN(width*.24,width-first-174));
+        _leading.constant=first+room*(-std::expm1(-12.0*(_replyDepth-1)/room));
+    }
     CGFloat bodyWidth=width-_leading.constant-_avatarWidth.constant-_bodyLeading.constant-20;
     if(bodyWidth<1)return;
     if(fabs(_body.preferredMaxLayoutWidth-bodyWidth)>.5){
@@ -508,6 +530,7 @@ static UIColor *DGReplyLinkColor(void) {
     DGClearReplyDrop(self);
     [_replySpinner stopAnimating];
     _authorReplyBadge.hidden=YES;
+    self.replyTargetAction=nil;
     self.mediaLayoutAction=nil;self.copyAction=nil;self.replyAction=nil; self.profileAction=nil;self.mentionAction=nil; self.openImageAction=nil; self.saveImageAction=nil;[_body displayText:@"" emojis:@[]]; [self clearMedia];
 }
 @end
@@ -648,6 +671,9 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
     NSHashTable<UITableViewCell *> *_replyDropCells;
     UIView *_replyTailOverlay;
     NSUInteger _replyDropRevision;
+    NSSet<NSIndexPath *> *_revealingReplies;
+    NSHashTable<UITableViewCell *> *_revealedCells;
+    CGFloat _replyRevealTop;
     UIActivityIndicatorView *_loadSpinner;
     douglass::CommentList _comments;
     std::unordered_map<std::string,DGReplyState> _replyStates;
@@ -862,7 +888,7 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
  }
 }
 - (void)dgPreviewWillClose{if(_previewReturning)return;_previewReturning=YES;[self restorePreviewPosition];_table.scrollEnabled=YES;}
-- (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView{if(_previewReturning)_previewUserMoved=YES;[self finishReplyDrop];}
+- (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView{if(_previewReturning)_previewUserMoved=YES;}
 - (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate{if(!decelerate)[self schedulePreviewUpdates];}
 - (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView{[self schedulePreviewUpdates];}
 - (void)scrollViewDidEndScrollingAnimation:(UIScrollView *)scrollView{[self schedulePreviewUpdates];}
@@ -962,27 +988,52 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
     [_replyTailOverlay removeFromSuperview];
     _replyTailOverlay=nil;
     _replyRevealUntil=0;
+    _revealingReplies=nil;
+    [_revealedCells removeAllObjects];
+}
+- (void)animateReplyCell:(UITableViewCell *)cell atPath:(NSIndexPath *)path {
+    const CFTimeInterval remaining=_replyRevealUntil-CACurrentMediaTime();
+    if(![_revealingReplies containsObject:path]||[_revealedCells containsObject:cell]||remaining<=0)return;
+    if(!_revealedCells)_revealedCells=[NSHashTable weakObjectsHashTable];
+    [_revealedCells addObject:cell];
+    const CGFloat distance=MAX(0,CGRectGetMinY([_table rectForRowAtIndexPath:path])-_replyRevealTop);
+    CABasicAnimation *move=[CABasicAnimation animationWithKeyPath:@"position.y"];
+    move.additive=YES;
+    move.fromValue=@(-MIN(64,14+distance*.30));
+    move.toValue=@0;
+    move.duration=remaining;
+    CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];
+    fade.fromValue=@0;
+    fade.toValue=@1;
+    fade.duration=remaining;
+    CAAnimationGroup *open=[CAAnimationGroup animation];
+    open.animations=@[move,fade];
+    open.duration=remaining;
+    open.timingFunction=[CAMediaTimingFunction functionWithControlPoints:.20:.10:.25:1];
+    [cell.layer addAnimation:open forKey:DGReplyDropKey];
+    [_replyDropCells addObject:cell];
 }
 - (void)showReplyDrop:(NSArray<NSIndexPath *> *)inserted tailSnapshot:(UIView *)tail
               oldFrame:(CGRect)oldFrame following:(NSIndexPath *)following {
-    if(!inserted.count||!_table.window||_table.dragging||_table.decelerating)return;
+    if(!inserted.count||!_table.window||UIAccessibilityIsReduceMotionEnabled())return;
     NSIndexPath *first=inserted.firstObject;
     const CGFloat top=CGRectGetMinY([_table rectForRowAtIndexPath:first]);
-    if(top<_table.contentOffset.y-.5)return;
     const NSTimeInterval duration=DGDuration(.37);
     const NSUInteger revision=++_replyDropRevision;
     _replyRevealUntil=CACurrentMediaTime()+duration;
+    _revealingReplies=[NSSet setWithArray:inserted];
+    _replyRevealTop=top;
     if(!_replyDropCells)_replyDropCells=[NSHashTable weakObjectsHashTable];
     CAMediaTimingFunction *timing=[CAMediaTimingFunction functionWithControlPoints:.20:.10:.25:1];
     __weak DGComments *weak=self;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    [CATransaction setCompletionBlock:^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(duration*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
         DGComments *panel=weak;
         if(!panel||revision!=panel->_replyDropRevision)return;
         [panel finishReplyDrop];
         [panel flushMediaLayout];
-    }];
+    });
     const CGFloat tailY=following?CGRectGetMinY([_table rectForRowAtIndexPath:following]):top;
     if(tail&&tailY>_table.contentOffset.y+CGRectGetMinY(oldFrame)+.5){
         // Keep following comments visible even if the insertion moves their cells offscreen.
@@ -1005,7 +1056,7 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
     for(NSIndexPath *path in _table.indexPathsForVisibleRows){
         UITableViewCell *cell=[_table cellForRowAtIndexPath:path];
         if(!cell)continue;
-        const BOOL reply=path.section==first.section&&path.row>=first.row&&path.row<=inserted.lastObject.row;
+        const BOOL reply=[_revealingReplies containsObject:path];
         if(!reply){
             if(!_replyTailOverlay||path.section<=first.section)continue;
             CABasicAnimation *hold=[CABasicAnimation animationWithKeyPath:@"opacity"];
@@ -1015,27 +1066,12 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
             [_replyDropCells addObject:cell];
             continue;
         }
-        const CGFloat distance=MAX(0,CGRectGetMinY([_table rectForRowAtIndexPath:path])-top);
-        CABasicAnimation *move=[CABasicAnimation animationWithKeyPath:@"position.y"];
-        move.additive=YES;
-        move.fromValue=@(-MIN(72,distance*.44));
-        move.toValue=@0;
-        move.duration=duration;
-        CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];
-        fade.fromValue=@0;
-        fade.toValue=@1;
-        fade.duration=duration;
-        CAAnimationGroup *open=[CAAnimationGroup animation];
-        open.animations=@[move,fade];
-        open.duration=duration;
-        open.timingFunction=timing;
-        [cell.layer addAnimation:open forKey:DGReplyDropKey];
-        [_replyDropCells addObject:cell];
+        [self animateReplyCell:cell atPath:path];
     }
     [CATransaction commit];
 }
-- (void)reloadThread:(NSString *)identifier { [self reloadThread:identifier anchorKey:nil]; }
-- (void)reloadThread:(NSString *)identifier anchorKey:(NSString *)anchorKey {
+- (void)reloadThread:(NSString *)identifier { [self reloadThread:identifier anchorKey:nil firstNew:0]; }
+- (void)reloadThread:(NSString *)identifier anchorKey:(NSString *)anchorKey firstNew:(std::size_t)firstNew {
     NSInteger section=[self indexOfComment:identifier]; if(section==NSNotFound||section>=[_table numberOfSections])return;
     NSIndexPath *anchor=_table.indexPathsForVisibleRows.firstObject;NSString *anchorID=anchor&&anchor.section<(NSInteger)_comments.size()?Text(_comments[anchor.section].id):@"";CGFloat offset=anchor?_table.contentOffset.y-CGRectGetMinY([_table rectForRowAtIndexPath:anchor]):0;
     const NSInteger before=[_table numberOfRowsInSection:section];
@@ -1065,18 +1101,23 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
                 if(_remembered)_savedOffset=_table.contentOffset;
             }
         }
+        if(firstNew>0){
+            NSMutableArray<NSIndexPath *> *revealed=[NSMutableArray array];
+            for(std::size_t i=0;i<state->rows.size();++i)
+                if(state->rows[i].item>=firstNew)[revealed addObject:[NSIndexPath indexPathForRow:i+1 inSection:section]];
+            [self showReplyDrop:revealed tailSnapshot:nil oldFrame:CGRectZero following:nil];
+        }
         return;
     }
     const auto plan=douglass::planReplyRows(before,after);
     NSMutableArray<NSIndexPath *> *inserted=[NSMutableArray arrayWithCapacity:plan.inserted];
     if(plan.removed||plan.inserted){
         [self finishReplyDrop];
-        const BOOL expanding=after>before&&state&&state->expanded&&_table.window&&
-            !_table.dragging&&!_table.decelerating&&!UIAccessibilityIsReduceMotionEnabled();
+        const BOOL expanding=after>before&&state&&state->expanded&&_table.window&&!UIAccessibilityIsReduceMotionEnabled();
         UIView *tail=nil;
         CGRect oldFrame=CGRectZero;
         NSIndexPath *following=nil;
-        if(expanding&&section+1<[_table numberOfSections]){
+        if(expanding&&!_table.dragging&&!_table.decelerating&&section+1<[_table numberOfSections]){
             following=[NSIndexPath indexPathForRow:0 inSection:section+1];
             CGRect viewport=_table.bounds;
             const CGFloat top=MAX(CGRectGetMinY(viewport),CGRectGetMinY([_table rectForRowAtIndexPath:following]));
@@ -1151,7 +1192,7 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
         NSString *anchorKey=anchor?[self heightKey:anchor]:nil;
         state.arrange(key);
         state.page.accept(String(result[@"cursor"]),[result[@"more"] boolValue]);
-        [self reloadThread:identifier anchorKey:anchorKey];
+        [self reloadThread:identifier anchorKey:anchorKey firstNew:first];
         [self advanceFocus];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {return(NSInteger)_comments.size();}
@@ -1209,6 +1250,23 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
     [cell display:comment nested:indexPath.row>0 expanded:state&&state->expanded loading:state&&state->loading&&!state->loaded workAuthor:workAuthor];
     [cell setThreadConnectionAbove:replyRow&&replyRow->connectedAbove below:replyRow&&replyRow->connectedBelow
         depth:replyRow?replyRow->depth:0];
+    const auto target=replyRow&&replyRow->depth?state->items.indexOf(comment.replyToID):std::nullopt;
+    [cell setReplyTarget:target?Text(state->items[*target].author):nil];
+    cell.replyTargetAction=nil;
+    if(target){
+        NSString *targetID=Text(comment.replyToID);
+        cell.replyTargetAction=^{
+            DGComments *panel=weakSelf;
+            if(!panel)return;
+            const NSInteger section=[panel indexOfComment:parentID];
+            auto thread=panel->_replyStates.find(String(parentID));
+            if(section==NSNotFound||thread==panel->_replyStates.end())return;
+            const auto row=thread->second.rowOf(String(targetID));
+            if(row&&*row<(NSUInteger)[panel->_table numberOfRowsInSection:section])
+                [panel->_table scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:*row inSection:section]
+                                  atScrollPosition:UITableViewScrollPositionMiddle animated:YES];
+        };
+    }
     [cell displayMentions:DGCommentMentionLinks(comment)];
     cell.mentionAction=^(NSDictionary *mention){[weakSelf openMention:mention];};
     [cell sizeContentForWidth:tableView.bounds.size.width];
@@ -1230,6 +1288,7 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
     return cell;
 }
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
+    [self animateReplyCell:cell atPath:indexPath];
     DGCommentImagesVisible(cell,YES);
     NSString *key=[self heightKey:indexPath];if(key&&cell.bounds.size.height>1)_rowHeights[key]=@(cell.bounds.size.height);
     if(self.view.window&&!_failed&&_page.hasMore()&&!_loading&&(std::size_t)(indexPath.section+3)>=_comments.size())[self loadMore];

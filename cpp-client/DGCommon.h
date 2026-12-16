@@ -193,6 +193,7 @@ static inline AVURLAsset *Asset(NSString *url) {
 - (void)dgDidReturnToPreviousPage;
 @end
 void DGConfigurePageTransition(UIViewController *controller);
+void DGConfigureSearchTransition(UIViewController *controller,UIView *source,UIView *destination);
 double DGHoldSpeed(void);
 NSAttributedString *DGRichText(NSString *plain, NSArray *emoticons, UIFont *font, UIColor *color);
 void DGShowFullCaption(UIViewController *host, NSString *text);
@@ -252,6 +253,8 @@ void DGConfigureWorkContinuation(UIViewController *player, DGWorkPageLoader load
 NSString *DGCurrentWorkID(UIViewController *player);
 UIViewController *DGMakeProfile(DGBridge *bridge, NSString *sec, NSString *name, NSString *locate);
 UIViewController *DGMakeSearch(DGBridge *bridge);
+UIView *DGSearchTransitionBar(UIViewController *page);
+void DGFocusSearchOnArrival(UIViewController *page);
 UIViewController *DGMakeMusic(DGBridge *bridge, NSDictionary *music);
 UIViewController *DGMakeMessages(DGBridge *bridge);
 UIViewController *DGMakeNotices(DGBridge *bridge);

@@ -33,6 +33,7 @@
 - (void)saveCurrentFrame;
 - (void)releaseUnusedResources;
 - (void)discardInactiveMedia;
+- (UIView *)musicTransitionSource;
 - (void)pagingInMotion:(BOOL)inMotion;
 - (BOOL)hasRenderedMedia;
 - (void)stagePreparedVideo;

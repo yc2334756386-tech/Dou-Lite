@@ -140,8 +140,27 @@ NSDictionary *NativeWorkPage(NSDictionary *page){
 
 void DGNormalizeWebPage(NSDictionary *page,void (^completion)(NSDictionary *)){
     if(!page[@"workCards"]&&!page[@"peopleRows"]&&!page[@"danmakuRows"]&&!page[@"commentPayload"]&&!page[@"commentPages"]&&!page[@"commentBatches"]){NSMutableDictionary *result=[page mutableCopy];if([page[@"items"]isKindOfClass:NSArray.class])result[@"items"]=DGNormalizeWebItems(page[@"items"]);completion(result);return;}
-    static dispatch_queue_t queue;static dispatch_once_t once;dispatch_once(&once,^{queue=dispatch_queue_create("com.douglass.web-payload",dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_USER_INITIATED,0));});
-    dispatch_async(queue,^{@autoreleasepool{NSDictionary *result=(page[@"commentPayload"]||page[@"commentPages"]||page[@"commentBatches"])?NativeCommentPage(page):page[@"danmakuRows"]?NativeDanmakuPage(page):page[@"peopleRows"]?NativePeoplePage(page):NativeWorkPage(page);dispatch_async(dispatch_get_main_queue(),^{completion(result);});}});
+    static dispatch_queue_t sharedQueue,searchWorksQueue,peopleQueue;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        const auto attributes=dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_USER_INITIATED,0);
+        sharedQueue=dispatch_queue_create("com.douglass.web-payload",attributes);
+        searchWorksQueue=dispatch_queue_create("com.douglass.search-works",attributes);
+        peopleQueue=dispatch_queue_create("com.douglass.web-people",attributes);
+    });
+    const BOOL comments=page[@"commentPayload"]||page[@"commentPages"]||page[@"commentBatches"];
+    const BOOL danmaku=page[@"danmakuRows"]!=nil;
+    const BOOL people=page[@"peopleRows"]!=nil;
+    dispatch_queue_t queue=sharedQueue;
+    if(!comments&&!danmaku){
+        if(people)queue=peopleQueue;
+        else if(page[@"searchCursor"])queue=searchWorksQueue;
+    }
+    dispatch_async(queue,^{@autoreleasepool{
+        NSDictionary *result=comments?NativeCommentPage(page):danmaku?NativeDanmakuPage(page):
+            people?NativePeoplePage(page):NativeWorkPage(page);
+        dispatch_async(dispatch_get_main_queue(),^{completion(result);});
+    }});
 }
 BOOL DGWebEmojiCatalogKnown(void){return EmojiCatalogKnown.load(std::memory_order_relaxed);}
 NSString *DGWebScript(NSString *name){

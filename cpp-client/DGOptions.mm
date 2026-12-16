@@ -20,6 +20,7 @@
 - (UIView *)transitionPanel;
 - (CGPoint)transitionOrigin;
 - (BOOL)hasAccount;
+- (NSArray<NSDictionary *> *)sections;
 @end
 @interface DGOptionsPresentation:UIPresentationController
 @end
@@ -95,7 +96,7 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
    if(!options||error||!profile)return;
    options.account=profile;
    if(wasLoggedIn!=[options hasAccount])
-    [options->_table reloadSections:[NSIndexSet indexSetWithIndex:[options rows].count-1] withRowAnimation:UITableViewRowAnimationNone];
+    [options->_table reloadSections:[NSIndexSet indexSetWithIndex:[options sections].count-1] withRowAnimation:UITableViewRowAnimationNone];
   }];
  }
  [NSNotificationCenter.defaultCenter removeObserver:self name:DGRefreshPiPStatusChanged object:nil];[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshRateDetail) name:DGRefreshPiPStatusChanged object:nil];

@@ -662,6 +662,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 @interface DGExplore : UIViewController <UITableViewDataSource,UITableViewDelegate,UISearchBarDelegate,UITextFieldDelegate,DGPageResume>
 - (instancetype)initWithBridge:(DGBridge *)bridge mode:(DGExploreMode)mode;
 - (NSUInteger)workColumns;
+- (void)reloadListForWorkReturn:(BOOL)returning;
 @property(nonatomic,copy) NSString *sec;
 @property(nonatomic,copy) NSString *uid;
 @property(nonatomic,copy) NSString *displayName;
@@ -850,11 +851,23 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     [self.navigationController setNavigationBarHidden:_mode==DGExploreSearch animated:animated];
     if(_workCountsChanged&&!self.transitionCoordinator){_workCountsChanged=NO;[self reloadList];}
     id<UIViewControllerTransitionCoordinator> transition=self.transitionCoordinator;
-    if(animated&&_zoomPlayer&&[transition viewControllerForKey:UITransitionContextFromViewControllerKey]==_zoomPlayer){
-        [self sourceForReturningWork:DGCurrentWorkID(_zoomPlayer)];
-        __weak UIViewController *returning=_zoomPlayer;
-        [transition animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context){self->_table.transform=CGAffineTransformIdentity;}
-                                  completion:^(id<UIViewControllerTransitionCoordinatorContext> context){if(!context.isCancelled&&self->_zoomPlayer==returning)self->_zoomPlayer=nil;}];
+    UIViewController *workPlayer=_zoomPlayer;
+    BOOL returning=workPlayer&&([transition viewControllerForKey:UITransitionContextFromViewControllerKey]==workPlayer||
+                               (!transition&&![self.navigationController.viewControllers containsObject:workPlayer]));
+    if(returning){
+        if(_workCountsChanged)[self reloadListForWorkReturn:YES];
+        [self sourceForReturningWork:DGCurrentWorkID(workPlayer)];
+        if(transition){
+            __weak UIViewController *returningPlayer=workPlayer;
+            [transition animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context){
+                self->_table.transform=CGAffineTransformIdentity;
+            } completion:^(id<UIViewControllerTransitionCoordinatorContext> context){
+                if(!context.isCancelled&&self->_zoomPlayer==returningPlayer)self->_zoomPlayer=nil;
+            }];
+        }else{
+            _table.transform=CGAffineTransformIdentity;
+            _zoomPlayer=nil;
+        }
     }else _table.transform=CGAffineTransformIdentity;
     for(UITableViewCell *cell in _table.visibleCells){
         if([cell isKindOfClass:DGExploreGridRow.class])[(DGExploreGridRow *)cell refreshLiveBadges];
@@ -1583,7 +1596,10 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     [self cancelWorkPageRequest];
     self.resumeData=nil;_restoreListPosition=NO;_searchRequestID=nil;[_detailRequested removeAllObjects];
     _refreshingMusicID=NO;_loading=NO;[_pageSpinner stopAnimating];_page.reset();_failed=NO;_webImportMode=NO;_seekPages=0;_locateFound=NO;[_records removeAllObjects];_listIndex.clear();_indexChanges.reset();[self changedListRecords];[_ids removeAllObjects];[self reloadList];if(_mode==DGExploreMusic)[self seedKnownMusicWorks];[self loadPage];
-    if(_mode==DGExploreSearch)[self loadSearchSuggestions];
+    if(_mode==DGExploreSearch){
+        [self loadSearchSuggestions];
+        [self loadSearchCreator];
+    }
 }
 - (NSString *)operation {
     if(_mode==DGExploreSearch)return [self peopleRows]?@"searchUsers":@"search";if(_mode==DGExploreFollowing)return @"following";if(_mode==DGExploreMusic)return @"musicWorks";
@@ -1966,8 +1982,11 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
  if(_musicCollectBusy)return;NSString *identifier=DGValue(self.music[@"id"]);if(!identifier.length)return;_musicCollectBusy=YES;BOOL add=![self.music[@"collected"]boolValue];__weak DGExplore *weak=self;
  [_bridge request:@"musicCollect" parameters:@{@"id":identifier,@"add":@(add)} completion:^(NSDictionary *result,NSString *error){DGExplore *self=weak;if(!self)return;self->_musicCollectBusy=NO;if(error||![result[@"ok"]boolValue]){DGToast(self,error?:@"平台未确认原声收藏结果");return;}NSMutableDictionary *music=[self.music mutableCopy];music[@"collected"]=@(add);self.music=music;[self updateMusicHeader];[[[UIImpactFeedbackGenerator alloc]initWithStyle:UIImpactFeedbackStyleLight]impactOccurred];DGToast(self,add?@"原声已收藏":@"已取消原声收藏");}];
 }
-- (void)reloadList{
- if(self.navigationController.transitionCoordinator||DGAnimationPriorityActive()){
+- (void)reloadList {
+ [self reloadListForWorkReturn:NO];
+}
+- (void)reloadListForWorkReturn:(BOOL)returning {
+ if(!returning&&(self.navigationController.transitionCoordinator||DGAnimationPriorityActive())){
   _workCountsChanged=YES;
   if(_listReloadDeferred)return;
   _listReloadDeferred=YES;
@@ -2128,8 +2147,8 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
    DGExplore *self=weak;if(!self)return nil;
    NSString *current=DGCurrentWorkID(context.zoomedViewController);return [self sourceForReturningWork:current.length?current:identifier];
   }];
-  _zoomPlayer=player;
  }
+ _zoomPlayer=player;
  [navigation pushViewController:player animated:YES];
 }
 - (void)resolveWorkAtIndex:(NSUInteger)index{
@@ -2161,7 +2180,16 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 - (UIView *)sourceForReturningWork:(NSString *)identifier{
  if(!identifier.length)return nil;
  UIView *cached=_returnSource;if([_returnSourceID isEqualToString:identifier]&&[cached isKindOfClass:DGGridTile.class]&&[((DGGridTile *)cached).identifier isEqualToString:identifier]&&cached.superview&&!cached.hidden){[(DGGridTile *)cached refreshLiveBadge];return cached;}
- const auto position=_displayList.find(String(identifier));if(!position)return nil;NSUInteger current=*position;
+ const auto workID=String(identifier);
+ auto position=_displayList.find(workID);
+ if(!position&&_workCountsChanged&&!_displayPeople&&!_displayMusic){
+  // The player can load another page while the grid postpones drawing it.
+  // Publish that page before UIKit asks for the returning thumbnail.
+  [self reloadListForWorkReturn:YES];
+  position=_displayList.find(workID);
+ }
+ if(!position)return nil;
+ NSUInteger current=*position;
  NSIndexPath *path=[NSIndexPath indexPathForRow:current/[self workColumns] inSection:0];_aligningReturnSource=YES;
  if(path.row>=[_table numberOfRowsInSection:0]){_aligningReturnSource=NO;return nil;}if(![_table.indexPathsForVisibleRows containsObject:path]){[_table scrollToRowAtIndexPath:path atScrollPosition:UITableViewScrollPositionMiddle animated:NO];[_table layoutIfNeeded];}
  DGExploreGridRow *row=(DGExploreGridRow *)[_table cellForRowAtIndexPath:path];_aligningReturnSource=NO;

@@ -1200,7 +1200,26 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  [_history reindex];
  [_collection deleteItemsAtIndexPaths:deleted];
 }
-- (void)presentPage:(UIViewController *)page{if(!page||self.presentedViewController)return;if(_showingMessages){DGSetEmbeddedMessagesVisible(_messageChannel,NO);page.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc]initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(closeMessageDetail)];}for(DGFeedCell *cell in _collection.visibleCells)[cell active:NO];UINavigationController *nav=[[DGNavigationController alloc] initWithRootViewController:page];DGConfigurePageTransition(nav);[self presentViewController:nav animated:YES completion:nil];}
+- (void)presentPage:(UIViewController *)page {
+ [self presentPage:page zoomSource:nil];
+}
+- (void)presentPage:(UIViewController *)page zoomSource:(UIView *)source {
+ if(!page||self.presentedViewController)return;
+ if(_showingMessages){
+  DGSetEmbeddedMessagesVisible(_messageChannel,NO);
+  page.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc]initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(closeMessageDetail)];
+ }
+ for(DGFeedCell *cell in _collection.visibleCells)[cell active:NO];
+ UINavigationController *nav=[[DGNavigationController alloc]initWithRootViewController:page];
+ if(source&&!UIAccessibilityIsReduceMotionEnabled()){
+  nav.modalPresentationStyle=UIModalPresentationFullScreen;
+  __weak UIView *avatar=source;
+  nav.preferredTransition=[UIViewControllerTransition zoomWithOptions:nil sourceViewProvider:^UIView *(UIZoomTransitionSourceViewProviderContext *context){
+   return avatar;
+  }];
+ }else DGConfigurePageTransition(nav);
+ [self presentViewController:nav animated:YES completion:nil];
+}
 - (void)closeMessageDetail{[self dismissViewControllerAnimated:YES completion:^{DGSetEmbeddedMessagesVisible(self->_messageChannel,self->_showingMessages);[self activate];}];}
 - (void)search{[self presentPage:DGMakeSearch(_bridge)];}
 - (void)updateMessageBadge {
@@ -1244,7 +1263,12 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  _collection.hidden=NO;_empty.hidden=!_feed.works.empty();_account.hidden=NO;_search.hidden=NO;
  _navigationTabs.selectedSegmentIndex=[_operation isEqualToString:@"followFeed"]?0:1;[self syncCleanScreen];[self activate];
 }
-- (void)account{if(!_profile){[self loadProfile];DGToast(self,@"正在确认账号，请稍候");return;}if(![_profile[@"loggedIn"] boolValue]){[self openLogin];return;}[self presentPage:DGMakeProfile(_bridge,@"",_profile[@"nickname"]?:@"我的",@"")];}
+- (void)account {
+ if(!_profile){[self loadProfile];DGToast(self,@"正在确认账号，请稍候");return;}
+ if(![_profile[@"loggedIn"] boolValue]){[self openLogin];return;}
+ UIView *avatar=_accountImage.image&&!_accountImage.hidden?_accountImage:_account;
+ [self presentPage:DGMakeProfile(_bridge,@"",_profile[@"nickname"]?:@"我的",@"") zoomSource:avatar];
+}
 - (void)followList:(UILongPressGestureRecognizer *)gesture{if(gesture.state!=UIGestureRecognizerStateBegan)return;extern UIViewController *DGMakeFollowing(DGBridge *,NSString *,NSString *);[self presentPage:DGMakeFollowing(_bridge,_profile[@"sec"]?:@"",_profile[@"uid"]?:@"")];}
 - (void)emptySettings { [self presentMoreSettings]; }
 - (void)presentMoreSettings {

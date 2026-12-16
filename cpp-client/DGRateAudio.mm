@@ -138,6 +138,7 @@
     BOOL _reading,_stopped;
     NSUInteger _queued;
     double _anchor,_end,_lastAligned;
+    float _pendingRate;
 }
 - (instancetype)initWithPlayer:(AVPlayer *)player {
     AVPlayerItem *item=player.currentItem;
@@ -156,7 +157,7 @@
         _stream=[[DGRateStream alloc]initWithAsset:item.asset track:audio.assetTrack time:player.currentTime];
         [self refill];
         __weak DGRateAudio *weak=self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,650*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1200*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
             if(!weak.engaged)[weak stop];
         });
     }
@@ -193,7 +194,9 @@
     return YES;
 }
 - (void)refill {
-    if(_stopped||_reading||!_stream||_queued>=(_engaged?4:2))return;
+    // Keep more decoded audio ahead of rapid switches, including the 4x tier.
+    const NSUInteger capacity=_engaged?8:4;
+    if(_stopped||_reading||!_stream||_queued>=capacity)return;
     _reading=YES;
     __weak DGRateAudio *weak=self;
     [_stream read:^(AVAudioPCMBuffer *buffer,double time){
@@ -232,6 +235,11 @@
 }
 - (void)checkPlayback {
     AVPlayer *player=_player;
+    if(!_engaged){
+        if(!player||player.currentItem!=_item||player.muted||player.externalPlaybackActive){[self stop];return;}
+        if(fabs(player.rate-_pendingRate)<.01&&[self aligned])[self applyRate:_pendingRate];
+        return;
+    }
     if(!player||player.currentItem!=_item||!player.muted||player.externalPlaybackActive||
        !_engine.running||!_node.playing||player.timeControlStatus==AVPlayerTimeControlStatusPaused){
         [self stop];
@@ -246,7 +254,17 @@
     if(_stopped)return NO;
     const float target=std::clamp(rate,.25f,4.f);
     if(!_engaged){
-        // If the first command beat the warmup, keep preparing for the next tier.
+        _pendingRate=target;
+        if(!_monitor){
+            __weak DGRateAudio *weak=self;
+            _monitor=[NSTimer timerWithTimeInterval:.06 repeats:YES block:^(NSTimer *timer){
+                DGRateAudio *audio=weak;
+                if(!audio){[timer invalidate];return;}
+                [audio checkPlayback];
+            }];
+            [NSRunLoop.mainRunLoop addTimer:_monitor forMode:NSRunLoopCommonModes];
+        }
+        // Native sound continues until the warmed output catches the current tier.
         if(![self aligned]){
             _pitch.rate=target;
             return NO;
@@ -262,13 +280,6 @@
         _audioTrack.enabled=NO;
         _engine.mainMixerNode.outputVolume=player.volume;
         [self refill];
-        __weak DGRateAudio *weak=self;
-        _monitor=[NSTimer timerWithTimeInterval:.08 repeats:YES block:^(NSTimer *timer){
-            DGRateAudio *audio=weak;
-            if(!audio){[timer invalidate];return;}
-            [audio checkPlayback];
-        }];
-        [NSRunLoop.mainRunLoop addTimer:_monitor forMode:NSRunLoopCommonModes];
         DGDiagnostic(@"playback.boost.audio",@"path=independent");
     }
     if(fabs(_pitch.rate-target)>.001)_pitch.rate=target;

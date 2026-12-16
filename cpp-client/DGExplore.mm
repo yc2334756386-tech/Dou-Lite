@@ -67,6 +67,7 @@ static UIColor *DGSearchAccent() { return [UIColor colorWithRed:1 green:.14 blue
 @end
 
 @interface DGExplorePersonCell : UITableViewCell
+@property(nonatomic,readonly) UIImageView *profileTransitionSource;
 - (void)record:(NSDictionary *)record music:(BOOL)music;
 - (void)updateMusicState;
 @end
@@ -74,6 +75,7 @@ static UIColor *DGSearchAccent() { return [UIColor colorWithRed:1 green:.14 blue
     DGImage *_image;UILabel *_name,*_subtitle,*_chevron,*_newBadge;
     NSString *_musicID,*_musicSubtitle;
 }
+- (UIImageView *)profileTransitionSource {return _image;}
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)identifier {
     if((self=[super initWithStyle:style reuseIdentifier:identifier])) {
         self.backgroundColor=UIColor.clearColor;self.selectionStyle=UITableViewCellSelectionStyleNone;
@@ -677,6 +679,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 - (NSUInteger)workColumns;
 - (void)reloadListForWorkReturn:(BOOL)returning;
 - (UIView *)searchTransitionBar;
+- (void)prepareAvatarTransitionFrom:(UIView *)source;
 @property(nonatomic,copy) NSString *sec;
 @property(nonatomic,copy) NSString *uid;
 @property(nonatomic,copy) NSString *displayName;
@@ -708,6 +711,11 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     DGSearchCreatorCard *_creatorCard;
     UIView *_searchScene;
     UIImage *_initialProfileAvatar;
+    __weak UIView *_avatarSource;
+    __weak UIImageView *_avatarFlight;
+    CGRect _avatarSourceRect;
+    CGFloat _avatarSourceRadius;
+    CAGradientLayer *_profileShade;
     DGSearchTab _searchTab;
     NSString *_searchRequestID,*_extrasQuery;
     NSCache<NSArray *,NSDictionary *> *_searchFirstPages;
@@ -748,7 +756,13 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     self.title=_mode==DGExploreSearch?@"搜索":_mode==DGExploreMusic?@"原声":_mode==DGExploreFollowing?@"关注列表":_own?@"我的":self.displayName;
     self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
     _table=[[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];_table.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-    if(_mode==DGExploreProfile)_table.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
+    if(_mode==DGExploreProfile||_mode==DGExploreMusic)_table.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
+    if(_mode==DGExploreProfile){
+        UINavigationBarAppearance *edge=[UINavigationBarAppearance new];
+        [edge configureWithTransparentBackground];
+        edge.titleTextAttributes=@{NSForegroundColorAttributeName:UIColor.clearColor};
+        self.navigationItem.scrollEdgeAppearance=edge;
+    }
     _table.backgroundColor=UIColor.clearColor;_table.dataSource=self;_table.delegate=self;_table.separatorStyle=UITableViewCellSeparatorStyleNone;
     _table.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;_table.showsVerticalScrollIndicator=NO;_table.sectionHeaderTopPadding=0;
     if(@available(iOS 26.0,*))_table.topEdgeEffect.style=UIScrollEdgeEffectStyle.softStyle;
@@ -869,16 +883,15 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
  if(_mode==DGExploreProfile&&!_person)[self loadProfile];
 }
 - (void)layoutProfileInsets {
-    if(_mode!=DGExploreProfile||_refresh.refreshing)return;
+    if((_mode!=DGExploreProfile&&_mode!=DGExploreMusic)||_refresh.refreshing)return;
     UINavigationController *nav=self.navigationController;
     UIWindow *window=self.view.window?:nav.view.window;
     if(!window||nav.topViewController!=self)return;
-    // A push from search starts with a hidden navigation bar. Reserve its
-    // final height before UIKit takes the first frame of the zoom.
+    // The profile photo extends under the bar. Music artwork sits below it.
     UINavigationBar *bar=nav.navigationBar;
     const CGFloat height=MAX(CGRectGetHeight(bar.bounds),[bar sizeThatFits:nav.view.bounds.size].height);
     const UIEdgeInsets safe=self.view.safeAreaInsets;
-    const CGFloat top=MAX(safe.top,window.safeAreaInsets.top+height);
+    const CGFloat top=_mode==DGExploreProfile?0:MAX(safe.top,window.safeAreaInsets.top+height);
     const UIEdgeInsets insets=UIEdgeInsetsMake(top,0,safe.bottom+(_locateGlass?76:0),0);
     const UIEdgeInsets previous=_table.contentInset;
     if(UIEdgeInsetsEqualToEdgeInsets(insets,previous))return;
@@ -891,10 +904,91 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 }
 - (void)viewIsAppearing:(BOOL)animated {
     [super viewIsAppearing:animated];
-    if(_mode==DGExploreProfile){
+    if(_mode==DGExploreProfile||_mode==DGExploreMusic){
         [self layoutProfileInsets];
+        [self layoutHeader];
         [_table layoutIfNeeded];
+        if(animated)[self animateAvatarOpening:YES];
     }
+}
+- (void)prepareAvatarTransitionFrom:(UIView *)source {
+    if(!source.window||(_mode!=DGExploreProfile&&_mode!=DGExploreMusic))return;
+    // The spinning record has a stationary parent. Use that parent's geometry.
+    UIImageView *imageView=[source isKindOfClass:UIImageView.class]?(UIImageView *)source:nil;
+    if(!imageView&&_mode==DGExploreMusic){
+        for(UIView *child in source.subviews){
+            if([child isKindOfClass:UIImageView.class]){imageView=(UIImageView *)child;break;}
+        }
+    }
+    if(!imageView.image)return;
+    _avatarSource=source;
+    _avatarSourceRect=[source convertRect:source.bounds toView:source.window];
+    _avatarSourceRadius=imageView.layer.cornerRadius;
+    if(!_avatar)_initialProfileAvatar=imageView.image;
+    else if(!_avatar.image)_avatar.image=imageView.image;
+}
+- (void)animateAvatarOpening:(BOOL)opening {
+    UIView *source=_avatarSource;
+    UIWindow *window=self.view.window;
+    id<UIViewControllerTransitionCoordinator> transition=self.transitionCoordinator;
+    if(!source||!window||!transition.isAnimated||!_avatar.image||UIAccessibilityIsReduceMotionEnabled())return;
+    if(opening){
+        if(!self.isMovingToParentViewController&&!self.isBeingPresented&&!self.navigationController.isBeingPresented)return;
+    }else if(!self.isMovingFromParentViewController&&!self.isBeingDismissed&&!self.navigationController.isBeingDismissed)return;
+
+    // Measure the destination inside the finished page, outside the system's
+    // animated transform. Both pages fill the same window.
+    CGRect large=[_avatar convertRect:_avatar.bounds toView:self.view];
+    if(CGRectIsEmpty(large)||!CGRectIntersectsRect(large,self.view.bounds))return;
+    CGRect small=_avatarSourceRect;
+    if(!opening&&source.window==window){
+        CGRect visible=[source convertRect:source.bounds toView:window];
+        if(CGRectIntersectsRect(visible,window.bounds))small=visible;
+    }
+    if(CGRectIsEmpty(small))return;
+    UIImageView *prior=_avatarFlight;
+    CALayer *presentation=prior.layer.presentationLayer;
+    CGRect start=presentation?presentation.frame:(opening?small:large);
+    CGFloat radius=presentation?presentation.cornerRadius:(opening?_avatarSourceRadius:_avatar.layer.cornerRadius);
+    [prior removeFromSuperview];
+    UIImageView *flight=[[UIImageView alloc]initWithImage:_avatar.image];
+    flight.frame=start;
+    flight.contentMode=UIViewContentModeScaleAspectFill;
+    flight.clipsToBounds=YES;
+    flight.layer.cornerRadius=radius;
+    flight.userInteractionEnabled=NO;
+    flight.accessibilityElementsHidden=YES;
+    flight.alpha=opening?1:0;
+    _avatarFlight=flight;
+    [UIView performWithoutAnimation:^{
+        self->_avatar.alpha=opening?0:1;
+        source.alpha=0;
+        [window addSubview:flight];
+    }];
+    void (^finish)(void)=^{
+        [UIView performWithoutAnimation:^{
+            [flight removeFromSuperview];
+            if(self->_avatarFlight!=flight)return;
+            self->_avatarFlight=nil;
+            self->_avatar.alpha=1;
+            source.alpha=1;
+        }];
+    };
+    BOOL registered=[transition animateAlongsideTransitionInView:window animation:^(id<UIViewControllerTransitionCoordinatorContext> context){
+        flight.frame=opening?large:small;
+        flight.layer.cornerRadius=opening?self->_avatar.layer.cornerRadius:self->_avatarSourceRadius;
+        // Blend into the actual artwork near its endpoint so the title and
+        // navigation controls are revealed while the photo settles.
+        [UIView animateKeyframesWithDuration:context.transitionDuration delay:0 options:UIViewKeyframeAnimationOptionAllowUserInteraction animations:^{
+            [UIView addKeyframeWithRelativeStartTime:opening?.80:0 relativeDuration:.20 animations:^{
+                self->_avatar.alpha=opening?1:0;
+                flight.alpha=opening?0:1;
+            }];
+        } completion:nil];
+    } completion:^(id<UIViewControllerTransitionCoordinatorContext> context){
+        finish();
+    }];
+    if(!registered)finish();
 }
 - (void)animateProfileBackground:(BOOL)opening {
     if(_mode!=DGExploreProfile||UIAccessibilityIsReduceMotionEnabled())return;
@@ -1004,6 +1098,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 }
 - (void)viewWillDisappear:(BOOL)animated {
  [super viewWillDisappear:animated];
+ if(animated)[self animateAvatarOpening:NO];
  if(animated)[self animateProfileBackground:NO];
  [_libraryProgress.layer removeAnimationForKey:@"libraryScan"];
  id<UIViewControllerTransitionCoordinator> transition=self.transitionCoordinator;
@@ -1019,7 +1114,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
  [super didReceiveMemoryWarning];[_history purge];_listIndex.clear();_indexChanges.reset();_filteredWorks=nil;
  DGDiagnostic(@"search.index_purged",[NSString stringWithFormat:@"rows=%lu",(unsigned long)_records.count]);
 }
-- (UIStatusBarStyle)preferredStatusBarStyle{return UIStatusBarStyleDefault;}
+- (UIStatusBarStyle)preferredStatusBarStyle{return _mode==DGExploreProfile&&_table.contentOffset.y<CGRectGetHeight(_avatar.bounds)-80?UIStatusBarStyleLightContent:UIStatusBarStyleDefault;}
 - (void)close{[self dismissViewControllerAnimated:YES completion:^{[NSNotificationCenter.defaultCenter postNotificationName:@"DGResumePlayback" object:nil];}];}
 - (void)buildSearchHeader {
     _searchHeader=[[DGSearchHeader alloc]initWithFrame:CGRectZero];
@@ -1229,7 +1324,6 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 - (void)openSearchCreator {
     if(!DGValue(_searchCreator[@"sec"]).length||self.navigationController.topViewController!=self)return;
     DGExplore *page=(DGExplore *)DGMakeProfile(_bridge,DGValue(_searchCreator[@"sec"]),DGValue(_searchCreator[@"nickname"]),@"");
-    page->_initialProfileAvatar=_creatorCard.profileTransitionSource.image;
     DGApplyProfileZoom(page,_creatorCard.profileTransitionSource);
     [self.navigationController pushViewController:page animated:YES];
 }
@@ -1284,6 +1378,14 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
         _stats=Label(13,UIFontWeightMedium);_stats.textColor=UIColor.secondaryLabelColor;[_header addSubview:_stats];
         _context=Label(11,UIFontWeightRegular);_context.textColor=UIColor.secondaryLabelColor;_context.numberOfLines=2;[_header addSubview:_context];
         if(_mode==DGExploreProfile){
+            _avatar.maximumPixelSize=1536;
+            _profileShade=[CAGradientLayer layer];
+            _profileShade.colors=@[(id)[UIColor colorWithWhite:0 alpha:.38].CGColor,
+                                   (id)UIColor.clearColor.CGColor,(id)UIColor.clearColor.CGColor,
+                                   (id)[UIColor colorWithWhite:0 alpha:.76].CGColor];
+            _profileShade.locations=@[@0,@.28,@.59,@1];
+            [_header.layer insertSublayer:_profileShade above:_avatar.layer];
+            _name.textColor=_stats.textColor=UIColor.whiteColor;
             _tabs=[[UISegmentedControl alloc] initWithItems:_own?@[@"作品",@"喜欢",@"收藏",@"收藏音乐"]:@[@"作品",@"喜欢"]];_tabs.apportionsSegmentWidthsByContent=YES;_tabs.selectedSegmentIndex=0;
             [_tabs addTarget:self action:@selector(tabChanged) forControlEvents:UIControlEventValueChanged];[_header addSubview:_tabs];
             _libraryEntry=[DGSearchEntry new];
@@ -1312,6 +1414,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
             }
             _followingButton=[UIButton buttonWithType:UIButtonTypeSystem];[_followingButton setTitle:@"关注列表 ›" forState:UIControlStateNormal];_followingButton.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
             [_followingButton addTarget:self action:@selector(showFollowing) forControlEvents:UIControlEventTouchUpInside];[_header addSubview:_followingButton];
+            _followingButton.tintColor=UIColor.whiteColor;
             if(!_own){_followUser=[UIButton buttonWithType:UIButtonTypeSystem];_blockUser=[UIButton buttonWithType:UIButtonTypeSystem];[_followUser setTitle:@"关注" forState:UIControlStateNormal];[_blockUser setTitle:@"拉黑" forState:UIControlStateNormal];for(UIButton *button in @[_followUser,_blockUser]){button.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];button.layer.cornerRadius=15;button.backgroundColor=UIColor.tertiarySystemFillColor;button.enabled=NO;[_header addSubview:button];}[_followUser addTarget:self action:@selector(toggleFollow) forControlEvents:UIControlEventTouchUpInside];[_blockUser addTarget:self action:@selector(confirmBlock) forControlEvents:UIControlEventTouchUpInside];}
             _name.text=self.displayName.length?self.displayName:(_own?@"我的":@"用户主页");_signature.text=@"";
             _context.text=self.locate.length?@"可点击下方按钮定位刚刚看过的作品":@"作品按平台返回顺序展示";
@@ -1340,28 +1443,36 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     const BOOL library=[self showsLibrarySearch];
     CGFloat width=self.view.bounds.size.width;
     const double signatureHeight=[_signature sizeThatFits:CGSizeMake(MAX(1,width-40),CGFLOAT_MAX)].height;
-    const auto profile=douglass::profileHeaderLayout(signatureHeight,library);
+    const CGFloat artworkHeight=MIN(width,MAX(230,ceil(self.view.bounds.size.height*.56)));
+    const auto profile=douglass::profileHeaderLayout(signatureHeight,library,artworkHeight);
     const BOOL showsSort=_profileSort&&_selectedTab==0;
     const BOOL showsProgress=library&&_libraryQuery.length>0;
     const CGFloat sortHeight=showsSort?38:0;
     CGFloat height=_mode==DGExploreProfile?profile.height+sortHeight+(showsProgress?28:0)-(_own?32:0):_mode==DGExploreMusic?202:108;
     if(_header.bounds.size.width!=width||_header.bounds.size.height!=height){_header.frame=CGRectMake(0,0,width,height);if(_table.tableHeaderView)_table.tableHeaderView=_header;}
     if(_mode==DGExploreFollowing){_name.frame=CGRectMake(20,10,width-40,36);_signature.frame=CGRectMake(20,52,width-40,32);return;}
-    _avatar.frame=CGRectMake(20,16,78,78);_avatar.layer.cornerRadius=_mode==DGExploreMusic?18:39;
-    _name.frame=CGRectMake(115,15,MAX(30,width-135),60);
     if(_mode==DGExploreMusic){
+        _avatar.frame=CGRectMake(20,16,78,78);_avatar.layer.cornerRadius=18;
+        _name.frame=CGRectMake(115,15,MAX(30,width-135),60);
         _stats.frame=CGRectMake(115,80,MAX(30,width-135),20);
         _context.frame=CGRectMake(20,160,width-40,33);
     }
     if(_mode==DGExploreProfile){
-        _signature.frame=CGRectMake(20,104,width-40,profile.signatureHeight);
+        _avatar.frame=CGRectMake(0,0,width,artworkHeight);
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        _profileShade.frame=_avatar.frame;
+        [CATransaction commit];
+        const CGFloat nameHeight=MIN(60,ceil([_name sizeThatFits:CGSizeMake(width-40,60)].height));
+        _name.frame=CGRectMake(20,artworkHeight-44-nameHeight,width-40,nameHeight);
+        _signature.frame=CGRectMake(20,profile.signatureTop,width-40,profile.signatureHeight);
         CGFloat followWidth=MAX(66,MIN(100,[_followingButton sizeThatFits:CGSizeMake(100,28)].width+10));
-        CGFloat statsWidth=MIN(MAX(0,width-135-followWidth),ceil([_stats sizeThatFits:CGSizeZero].width));
-        _stats.frame=CGRectMake(115,78,statsWidth,22);
+        CGFloat statsWidth=MIN(MAX(0,width-46-followWidth),ceil([_stats sizeThatFits:CGSizeZero].width));
+        _stats.frame=CGRectMake(20,artworkHeight-38,statsWidth,22);
         _stats.adjustsFontSizeToFitWidth=YES;
         _stats.minimumScaleFactor=.74;
         _followingButton.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeft;
-        _followingButton.frame=CGRectMake(CGRectGetMaxX(_stats.frame)+6,75,followWidth,28);
+        _followingButton.frame=CGRectMake(CGRectGetMaxX(_stats.frame)+6,artworkHeight-43,followWidth,32);
         _context.frame=CGRectMake(20,profile.contextTop,width-40,20);
         CGFloat available=MAX(36,(width-48)/2);
         _followUser.frame=CGRectMake(20,profile.buttonsTop,available,30);
@@ -2402,10 +2513,22 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath{
  [tableView deselectRowAtIndexPath:indexPath animated:NO];
  if(!_displayPeople&&!_displayMusic)return;NSArray *snapshot=_displayRecords?:@[];if(indexPath.row<0||indexPath.row>=(NSInteger)snapshot.count||self.navigationController.transitionCoordinator)return;NSDictionary *record=snapshot[indexPath.row];
- if(_displayPeople)[self.navigationController pushViewController:DGMakeProfile(_bridge,DGValue(record[@"sec"]),DGValue(record[@"nickname"]),@"") animated:YES];
+ if(_displayPeople){
+  UIViewController *profile=DGMakeProfile(_bridge,DGValue(record[@"sec"]),DGValue(record[@"nickname"]),@"");
+  DGExplorePersonCell *person=(DGExplorePersonCell *)[tableView cellForRowAtIndexPath:indexPath];
+  DGApplyProfileZoom(profile,person.profileTransitionSource);
+  [self.navigationController pushViewController:profile animated:YES];
+ }
  else{if(!DGValue(record[@"url"]).length){DGToast(self,@"平台未提供该曲目的播放地址");return;}if(!DGMusicToggleCurrent(DGValue(record[@"id"]))){DGMusicSetOwner(self);DGMusicPlayQueue(snapshot,indexPath.row,_bridge,Text(_page.cursor()),_page.hasMore());}[self reloadList];}
 }
-- (void)tableView:(UITableView *)tableView accessoryButtonTappedForRowWithIndexPath:(NSIndexPath *)path{NSArray *snapshot=_displayRecords?:@[];if(_displayMusic&&path.row>=0&&path.row<(NSInteger)snapshot.count&&!self.navigationController.transitionCoordinator)[self.navigationController pushViewController:DGMakeMusic(_bridge,snapshot[path.row]) animated:YES];}
+- (void)tableView:(UITableView *)tableView accessoryButtonTappedForRowWithIndexPath:(NSIndexPath *)path {
+ NSArray *snapshot=_displayRecords?:@[];
+ if(!_displayMusic||path.row<0||path.row>=(NSInteger)snapshot.count||self.navigationController.transitionCoordinator)return;
+ DGExplorePersonCell *cell=(DGExplorePersonCell *)[tableView cellForRowAtIndexPath:path];
+ UIViewController *music=DGMakeMusic(_bridge,snapshot[path.row]);
+ DGApplyProfileZoom(music,cell.profileTransitionSource);
+ [self.navigationController pushViewController:music animated:YES];
+}
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath{
  [self scheduleHistoryWindow];
  if(_restoreListPosition||_aligningReturnSource||_pageQueued||self.navigationController.topViewController!=self)return;NSInteger scale=_displayPeople||_displayMusic?1:[self workColumns];
@@ -2421,6 +2544,8 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 UIViewController *DGMakeProfile(DGBridge *bridge,NSString *sec,NSString *name,NSString *locate){DGExplore *view=[[DGExplore alloc] initWithBridge:bridge mode:DGExploreProfile];view.sec=sec?:@"";view.displayName=name?:@"";view.locate=locate?:@"";return view;}
 void DGApplyProfileZoom(UIViewController *page,UIView *source){
  if(!source||UIAccessibilityIsReduceMotionEnabled())return;
+ UIViewController *content=[page isKindOfClass:UINavigationController.class]?((UINavigationController *)page).topViewController:page;
+ if([content isKindOfClass:DGExplore.class])[(DGExplore *)content prepareAvatarTransitionFrom:source];
  UIZoomTransitionOptions *options=[UIZoomTransitionOptions new];
  options.dimmingVisualEffect=[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
  __weak UIView *anchor=source;

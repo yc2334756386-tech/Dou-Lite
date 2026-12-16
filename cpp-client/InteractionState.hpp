@@ -12,9 +12,9 @@ inline constexpr double galleryRailHeight=76;
 GalleryThumbnailSize galleryThumbnailSize(std::size_t index,double position) noexcept;
 bool hasVisibleCaption(std::string_view caption) noexcept;
 struct ProfileHeaderLayout {
-    double signatureHeight,buttonsTop,contextTop,tabsTop,searchTop,height;
+    double signatureTop,signatureHeight,buttonsTop,contextTop,tabsTop,searchTop,height;
 };
-ProfileHeaderLayout profileHeaderLayout(double signatureHeight,bool searchVisible) noexcept;
+ProfileHeaderLayout profileHeaderLayout(double signatureHeight,bool searchVisible,double artworkHeight) noexcept;
 
 class GalleryScrubber {
 public:

@@ -301,6 +301,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  DGPhotoNavigator *_photoNavigator;Work _work;DGImage *_cover,*_avatar,*_musicAvatar;UIImageView *_photoBrowse;UIScrollView *_photos;NSMutableArray<DGImage*> *_images;
  UIView *_musicAvatarAnchor;
  UIPinchGestureRecognizer *_workPinch;
+ UIPanGestureRecognizer *_workPan;
  BOOL _zoomActive,_pinching;
  CGFloat _workZoom;
  CGPoint _workZoomOffset,_pinchAnchor;
@@ -338,6 +339,11 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  _workPinch=[[UIPinchGestureRecognizer alloc]initWithTarget:self action:@selector(pinchWork:)];
  _workPinch.delegate=self;
  [self.contentView addGestureRecognizer:_workPinch];
+ _workPan=[[UIPanGestureRecognizer alloc]initWithTarget:self action:@selector(panWork:)];
+ _workPan.maximumNumberOfTouches=1;
+ _workPan.delegate=self;
+ _workPan.enabled=NO;
+ [self.contentView addGestureRecognizer:_workPan];
  [MediaCells()addObject:self];
  self.contentView.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;self.contentView.backgroundColor=UIColor.blackColor;_loadingSpinner=[[UIActivityIndicatorView alloc]initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];_loadingSpinner.color=UIColor.whiteColor;_loadingSpinner.hidesWhenStopped=YES;_ambient=[DGAmbient new];[self.contentView addSubview:_ambient];_frameCache=[NSCache new];_frameCache.countLimit=20;_frameCache.totalCostLimit=3*1024*1024;_images=[NSMutableArray array];_locked=[NSMutableArray array];
  _cover=[DGImage new];_cover.contentMode=UIViewContentModeScaleAspectFit;_cover.clipsToBounds=YES;[self.contentView addSubview:_cover];_playerLayer=[AVPlayerLayer playerLayerWithPlayer:nil];_playerLayer.videoGravity=AVLayerVideoGravityResizeAspect;_playerLayer.masksToBounds=YES;[self.contentView.layer addSublayer:_playerLayer];[_playerLayer addObserver:self forKeyPath:@"readyForDisplay" options:NSKeyValueObservingOptionNew context:NULL];
@@ -600,6 +606,8 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  clean=clean||_zoomActive;
  if(_cleanScreen==clean)return;
  _cleanScreen=clean;
+ _workPan.enabled=clean;
+ _photos.panGestureRecognizer.enabled=!clean;
  [self updateCleanShortcut];
  if(clean)[self finishHoldBoost:@"clean_screen" restoreRate:YES];
  id saved=[NSUserDefaults.standardUserDefaults objectForKey:@"douglass.danmaku"];
@@ -1125,8 +1133,10 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
 }
 - (void)toggle {if(self.dismissCommentsAction){self.dismissCommentsAction();return;}if(DGMusicPlayer()){DGMusicStop();_core.pause(NO,CACurrentMediaTime());[_galleryMotion setPlaybackPaused:NO];[self active:YES];return;}if(_observedItem.status==AVPlayerItemStatusFailed||_core.state().watchdogExhausted){_core.resetRecovery();[self recover];return;}_core.pause(!_core.state().paused,CACurrentMediaTime());[_galleryMotion setPlaybackPaused:_core.state().paused];_pause.hidden=!_core.state().paused;if(!_core.state().paused){_core.touchProgress(CACurrentMediaTime());_core.frameClock(_core.state().progressAt);}[self active:_core.state().active];}
 - (BOOL)gestureRecognizer:(UIGestureRecognizer*)gesture shouldReceiveTouch:(UITouch*)touch {
+ if(gesture==_workPan)return _cleanScreen&&!_compact&&!_core.state().pagingMotion&&
+    ![touch.view isDescendantOfView:_moreGlass]&&!_photoNavigator.browsing;
  if(gesture==_workPinch)return !_compact&&!_core.state().pagingMotion&&!_photoNavigator.browsing&&!_core.state().dragging;
- if(_zoomActive&&[gesture isKindOfClass:UILongPressGestureRecognizer.class])return NO;
+ if(_cleanScreen&&gesture!=_cleanShortcutHold&&[gesture isKindOfClass:UILongPressGestureRecognizer.class])return NO;
  if(_cleanShortcutHold.enabled&&[touch.view isDescendantOfView:_moreGlass])return gesture==_cleanShortcutHold;
  if([touch.view isDescendantOfView:_galleryLiveGlass])return NO;
  if(gesture==_commentCloseTap)return self.dismissCommentsAction!=nil;
@@ -1158,7 +1168,11 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  if([gesture isKindOfClass:UIPanGestureRecognizer.class])return YES;
  for(UIView *view=touch.view;view&&view!=self.contentView;view=view.superview)if([view isKindOfClass:UIControl.class]||view==_caption||view==_author||view==_musicAvatar||view==_rail||view==_moreGlass||view==_danmaku)return NO;return YES;
 }
-- (BOOL)gestureRecognizer:(UIGestureRecognizer*)first shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer*)second{return ([first isKindOfClass:UILongPressGestureRecognizer.class]&&(second==_railShield||second==_moreShield))||([second isKindOfClass:UILongPressGestureRecognizer.class]&&(first==_railShield||first==_moreShield));}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer*)first shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer*)second{
+ if((first==_workPan&&second==_workPinch)||(first==_workPinch&&second==_workPan))return YES;
+ return ([first isKindOfClass:UILongPressGestureRecognizer.class]&&(second==_railShield||second==_moreShield))||
+        ([second isKindOfClass:UILongPressGestureRecognizer.class]&&(first==_railShield||first==_moreShield));
+}
 - (void)absorbRail:(UIPanGestureRecognizer*)gesture{}
 - (void)closeCommentsFromVideo{if(self.dismissCommentsAction)self.dismissCommentsAction();}
 - (void)lock {[_locked removeAllObjects];for(UIView *v=self.superview;v;v=v.superview)if([v isKindOfClass:UIScrollView.class]&&((UIScrollView*)v).scrollEnabled){[_locked addObject:(UIScrollView*)v];((UIScrollView*)v).scrollEnabled=NO;}}
@@ -1408,6 +1422,11 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
 - (UIView *)musicTransitionSource {return _musicAvatarAnchor;}
 - (BOOL)isWorkZoomed {return _zoomActive;}
 - (void)applyWorkZoom {
+ const CGFloat travel=MAX(.5,fabs(_workZoom-1))/2;
+ const CGFloat maxX=CGRectGetWidth(_playerLayer.bounds)*travel;
+ const CGFloat maxY=CGRectGetHeight(_playerLayer.bounds)*travel;
+ _workZoomOffset.x=std::clamp(_workZoomOffset.x,-maxX,maxX);
+ _workZoomOffset.y=std::clamp(_workZoomOffset.y,-maxY,maxY);
  CGAffineTransform zoom=CGAffineTransformMake(_workZoom,0,0,_workZoom,_workZoomOffset.x,_workZoomOffset.y);
  [CATransaction begin];
  [CATransaction setDisableActions:YES];
@@ -1430,23 +1449,35 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  [self setNeedsLayout];
  if(self.zoomChanged)self.zoomChanged();
 }
+- (void)beginWorkZoom {
+ if(_zoomActive)return;
+ [self finishHoldBoost:@"zoom" restoreRate:YES];
+ if(!_rateAudio.engaged){[_rateAudio stop];_rateAudio=nil;}
+ _zoomActive=YES;
+ [self cleanScreen:YES];
+ _ambient.hidden=YES;
+ _loadingSpinner.alpha=_message.alpha=0;
+ [self updateCleanShortcut];
+ [self setNeedsLayout];
+ if(self.zoomChanged)self.zoomChanged();
+}
+- (void)panWork:(UIPanGestureRecognizer *)gesture {
+ if(gesture.state!=UIGestureRecognizerStateBegan&&gesture.state!=UIGestureRecognizerStateChanged)return;
+ CGPoint delta=[gesture translationInView:self.contentView];
+ [gesture setTranslation:CGPointZero inView:self.contentView];
+ if(!_cleanScreen||_pinching||gesture.numberOfTouches!=1||_compact||_core.state().pagingMotion)return;
+ [self beginWorkZoom];
+ _workZoomOffset.x+=delta.x;
+ _workZoomOffset.y+=delta.y;
+ [self applyWorkZoom];
+}
 - (void)pinchWork:(UIPinchGestureRecognizer *)gesture {
  switch(gesture.state){
   case UIGestureRecognizerStateBegan:{
    if(_work.id.empty()||_core.state().pagingMotion||_compact||gesture.numberOfTouches<2)return;
-   [self finishHoldBoost:@"zoom" restoreRate:YES];
-   if(!_rateAudio.engaged){[_rateAudio stop];_rateAudio=nil;}
+   [self beginWorkZoom];
    _pinching=YES;
    _pinchAnchor=[gesture locationInView:self.contentView];
-   if(!_zoomActive){
-    _zoomActive=YES;
-    [self cleanScreen:YES];
-    _ambient.hidden=YES;
-    _loadingSpinner.alpha=_message.alpha=0;
-    [self updateCleanShortcut];
-    [self setNeedsLayout];
-    if(self.zoomChanged)self.zoomChanged();
-   }
    [[fallthrough]];
   }
   case UIGestureRecognizerStateChanged:{
@@ -1456,12 +1487,8 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
    const CGPoint center=_playerLayer.position;
    const CGFloat next=std::clamp(_workZoom*gesture.scale,.25,4.);
    const CGFloat relative=next/_workZoom;
-   // Leave room to move through 1x without snapping the midpoint to center.
-   const CGFloat travel=MAX(.5,fabs(next-1))/2;
-   const CGFloat maxX=CGRectGetWidth(_playerLayer.bounds)*travel;
-   const CGFloat maxY=CGRectGetHeight(_playerLayer.bounds)*travel;
-   _workZoomOffset=CGPointMake(std::clamp(point.x-center.x-relative*(_pinchAnchor.x-center.x-_workZoomOffset.x),-maxX,maxX),
-                               std::clamp(point.y-center.y-relative*(_pinchAnchor.y-center.y-_workZoomOffset.y),-maxY,maxY));
+   _workZoomOffset=CGPointMake(point.x-center.x-relative*(_pinchAnchor.x-center.x-_workZoomOffset.x),
+                               point.y-center.y-relative*(_pinchAnchor.y-center.y-_workZoomOffset.y));
    _workZoom=next;
    _pinchAnchor=point;
    gesture.scale=1;

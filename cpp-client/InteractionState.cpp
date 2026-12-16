@@ -26,13 +26,14 @@ bool hasVisibleCaption(std::string_view caption) noexcept{
     }
     return false;
 }
-ProfileHeaderLayout profileHeaderLayout(double signatureHeight,bool searchVisible) noexcept {
+ProfileHeaderLayout profileHeaderLayout(double signatureHeight,bool searchVisible,double artworkHeight) noexcept {
     const double signature=std::isfinite(signatureHeight)?std::max(20.,std::ceil(signatureHeight)):20.;
-    const double context=104+signature+5;
+    const double signatureTop=artworkHeight+12;
+    const double context=signatureTop+signature+5;
     const double buttons=context+23;
     const double tabs=buttons+37;
     const double search=tabs+38;
-    return {signature,buttons,context,tabs,search,searchVisible?search+56:tabs+36};
+    return {signatureTop,signature,buttons,context,tabs,search,searchVisible?search+56:tabs+36};
 }
 
 constexpr double galleryDragStride=28.,galleryVisualStride=38.,galleryFocusGap=8.;

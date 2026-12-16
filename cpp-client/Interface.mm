@@ -301,7 +301,9 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  BOOL floating=[prefs boolForKey:@"douglass.clean.knob"];
  if(!floating&&!shortcut)_cleanScreen=NO;
  DGFeedCell *selected=(DGFeedCell *)[_collection cellForItemAtIndexPath:[NSIndexPath indexPathForItem:MAX(0,_current) inSection:0]];
+ if(selected.isWorkZoomed)_cleanScreen=NO;
  const BOOL clean=_cleanScreen||selected.isWorkZoomed;
+ if(_collection.scrollEnabled)_collection.panGestureRecognizer.enabled=!clean;
  _cleanKnob.hidden=!floating||shortcut||_showingMessages||_comments||_feed.works.empty();
  if(selected.isWorkZoomed)_cleanKnob.hidden=YES;
  _recommendRefreshGlass.hidden=!_manualRecommendationRefresh||clean||_showingMessages;

@@ -1330,8 +1330,11 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  else {
   DGDeferPrerolls();
   [_holdDiagnostics commandRate:desired path:independent?@"independent_audio":@"native"];
-  if(_player.timeControlStatus==AVPlayerTimeControlStatusPlaying)_player.rate=(float)desired;
-  else [_player playImmediatelyAtRate:(float)desired];
+  // A live handoff already has buffered frames and a running audio node.
+  // Use the same command for a tier change and for returning to normal rate.
+  if(independent||_player.timeControlStatus!=AVPlayerTimeControlStatusPlaying)
+   [_player playImmediatelyAtRate:(float)desired];
+  else _player.rate=(float)desired;
   [_holdDiagnostics commandReturned];
  }
  if(resumePaused){

@@ -137,7 +137,7 @@
     NSTimer *_monitor;
     BOOL _reading,_stopped;
     NSUInteger _queued;
-    double _anchor,_end,_lastAligned;
+    double _anchor,_end,_lastAligned,_rateChangedAt,_outputLatency;
     float _pendingRate;
 }
 - (instancetype)initWithPlayer:(AVPlayer *)player {
@@ -157,7 +157,7 @@
         _stream=[[DGRateStream alloc]initWithAsset:item.asset track:audio.assetTrack time:player.currentTime];
         [self refill];
         __weak DGRateAudio *weak=self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1200*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,900*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
             if(!weak.engaged)[weak stop];
         });
     }
@@ -179,6 +179,7 @@
     _engine.mainMixerNode.outputVolume=0;
     [_engine prepare];
     if(![_engine startAndReturnError:nil])return NO;
+    _outputLatency=_engine.outputNode.presentationLatency;
     const double now=CMTimeGetSeconds(player.currentTime);
     const double rate=buffer.format.sampleRate;
     if(!std::isfinite(now)||now<time-.08||now-time>.4)return NO;
@@ -222,16 +223,23 @@
         [self refill];
     }];
 }
-- (BOOL)aligned {
+- (double)playbackDrift {
     AVPlayer *player=_player;
     if(_stopped||!_engine.running||!_node.playing||!player||player.currentItem!=_item||
-       player.externalPlaybackActive||player.timeControlStatus!=AVPlayerTimeControlStatusPlaying)return NO;
+       player.externalPlaybackActive||player.timeControlStatus!=AVPlayerTimeControlStatusPlaying)return NAN;
     AVAudioTime *render=_node.lastRenderTime;
     AVAudioTime *audio=render?[_node playerTimeForNodeTime:render]:nil;
-    if(!audio.sampleTimeValid||audio.sampleRate<=0)return NO;
+    if(!audio.sampleTimeValid||audio.sampleRate<=0)return NAN;
     const double video=CMTimeGetSeconds(player.currentTime);
-    const double position=_anchor+audio.sampleTime/audio.sampleRate;
-    return std::isfinite(video)&&fabs(position-video)<.125&&video<_end;
+    if(!std::isfinite(video)||video>=_end)return NAN;
+    // Compare the picture to samples reaching the output, not the converter's
+    // read head. Output latency is in wall time, while the samples are media time.
+    const double rendered=_anchor+audio.sampleTime/audio.sampleRate;
+    const double audible=rendered-_pitch.latency-_outputLatency*_pitch.rate;
+    return video-audible;
+}
+- (BOOL)aligned {
+    return fabs([self playbackDrift])<.125;
 }
 - (void)checkPlayback {
     AVPlayer *player=_player;
@@ -241,20 +249,32 @@
         return;
     }
     if(!player||player.currentItem!=_item||!player.muted||player.externalPlaybackActive||
-       !_engine.running||!_node.playing||player.timeControlStatus==AVPlayerTimeControlStatusPaused){
+       !_engine.running||!_node.playing){
         [self stop];
         return;
     }
-    // A rate command can briefly leave the audio and video clocks on different ticks.
     const double now=CACurrentMediaTime();
-    if([self aligned])_lastAligned=now;
-    else if(now-_lastAligned>=.15)[self stop];
+    // A real pause, seek or item switch stops this session at the source.
+    // Let the timebase and time-pitch processor settle after each rate change.
+    if(now-_rateChangedAt<.18)return;
+    const double drift=[self playbackDrift];
+    if(!std::isfinite(drift)||fabs(drift)>.35){
+        if(now-_lastAligned>.32)[self stop];
+        return;
+    }
+    _lastAligned=now;
+    const double correction=fabs(drift)>.035?std::clamp(drift*.5,-.03,.03):0.;
+    const float adjusted=std::clamp(float(_pendingRate*(1.+correction)),.25f,4.f);
+    if(fabs(adjusted-_pitch.rate)>.004)_pitch.rate=adjusted;
 }
 - (BOOL)applyRate:(float)rate {
     if(_stopped)return NO;
     const float target=std::clamp(rate,.25f,4.f);
-    if(!_engaged){
+    if(fabs(_pendingRate-target)>.001){
         _pendingRate=target;
+        _rateChangedAt=CACurrentMediaTime();
+    }
+    if(!_engaged){
         if(!_monitor){
             __weak DGRateAudio *weak=self;
             _monitor=[NSTimer timerWithTimeInterval:.06 repeats:YES block:^(NSTimer *timer){

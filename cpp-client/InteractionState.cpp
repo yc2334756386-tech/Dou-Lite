@@ -36,6 +36,25 @@ ProfileHeaderLayout profileHeaderLayout(double signatureHeight,bool searchVisibl
     return {signatureTop,signature,buttons,context,tabs,search,searchVisible?search+56:tabs+36};
 }
 
+ProfileAvatarLayout profileAvatarLayout(double width,double artworkHeight,double topInset,double scroll) noexcept {
+    const auto ease=[](double value){
+        const double t=std::clamp(value,0.,1.);
+        return t*t*(3.-2.*t);
+    };
+    // Leave the name and counters just below the status area as the photo folds away.
+    const double travel=std::max(100.,artworkHeight-topInset-62.);
+    const double compactAt=travel*.63;
+    const double shrink=ease(scroll/compactAt);
+    const double merge=ease((scroll-compactAt)/(travel-compactAt));
+    const double diameter=std::min(82.,std::max(42.,travel*.26));
+    const double size=std::lerp(diameter,10.,merge);
+    const double w=std::lerp(width,size,shrink);
+    const double h=std::lerp(artworkHeight,size,shrink);
+    const double center=std::lerp(topInset+diameter*.5+8.,topInset*.48,merge);
+    const double top=std::lerp(-scroll,center-h*.5,shrink);
+    return {w,h,top,shrink*std::min(w,h)*.5,shrink,merge,travel};
+}
+
 constexpr double galleryDragStride=28.,galleryVisualStride=38.,galleryFocusGap=8.;
 double GalleryScrubber::bounded(double value) const noexcept{
     return count_&&std::isfinite(value)?std::clamp(value,0.,static_cast<double>(count_-1)):0.;

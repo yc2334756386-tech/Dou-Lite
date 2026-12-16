@@ -10,7 +10,7 @@ typedef NS_ENUM(NSInteger,DGCommentDragPhase) {
 @property(nonatomic) NSInteger expectedCount;
 @property(nonatomic) BOOL photoWork;
 @property(nonatomic,copy) void (^closeAction)(void);
-@property(nonatomic,copy) void (^profileAction)(NSString *sec,NSString *name);
+@property(nonatomic,copy) void (^profileAction)(NSString *sec,NSString *name,UIView *source);
 @property(nonatomic,copy) void (^dragAction)(CGFloat offset,DGCommentDragPhase phase);
 - (instancetype)initWithBridge:(DGBridge *)bridge work:(NSString *)work parent:(NSString *)parent;
 - (void)setWorkAuthorID:(NSString *)sec uid:(NSString *)uid;

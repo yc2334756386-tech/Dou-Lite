@@ -266,7 +266,9 @@ static UIColor *DGReplyLinkColor(void) {
 @interface DGCommentCell : UITableViewCell<UIGestureRecognizerDelegate>
 @property(nonatomic,copy) NSString *commentID;
 @property(nonatomic,copy) void (^replyAction)(void);
-@property(nonatomic,copy) void (^profileAction)(void);
+@property(nonatomic,copy) void (^profileAction)(UIView *source);
+@property(nonatomic,readonly) UIImageView *profileAvatar;
+@property(nonatomic,copy) NSString *profileSec;
 @property(nonatomic,copy) dispatch_block_t replyTargetAction;
 @property(nonatomic,copy) void (^mentionAction)(NSDictionary *);
 @property(nonatomic,copy) void (^openImageAction)(NSString *,UIImageView *);
@@ -404,6 +406,7 @@ static UIColor *DGReplyLinkColor(void) {
 }
 - (void)display:(const Comment &)comment nested:(BOOL)nested expanded:(BOOL)expanded loading:(BOOL)loading workAuthor:(BOOL)workAuthor {
     self.commentID=Text(comment.id);
+    self.profileSec=Text(comment.authorID);
     [self.contentView.layer removeAnimationForKey:@"comment-focus"];
     [_avatar remote:Text(comment.avatar)]; _leading.constant=nested?66:18;
     _avatarWidth.constant=nested?28:36; _avatarHeight.constant=nested?28:36; _avatar.layer.cornerRadius=nested?14:18;
@@ -515,7 +518,8 @@ static UIColor *DGReplyLinkColor(void) {
     }
     for(DGCommentImage *image in _media.arrangedSubviews)[image availableWidth:bodyWidth];
 }
-- (void)profile { if(self.profileAction)self.profileAction(); }
+- (UIImageView *)profileAvatar {return _avatar;}
+- (void)profile {if(self.profileAction)self.profileAction(_avatar);}
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch{for(UIView *view=touch.view;view&&view!=_body;view=view.superview)if([view isKindOfClass:DGCommentImage.class])return NO;return YES;}
 - (void)replies { if(self.replyAction)self.replyAction(); }
 - (void)openImage:(UITapGestureRecognizer *)gesture {
@@ -533,6 +537,7 @@ static UIColor *DGReplyLinkColor(void) {
 - (void)prepareForReuse {
     [super prepareForReuse];
     self.commentID=nil;
+    self.profileSec=nil;
     [self.contentView.layer removeAnimationForKey:@"comment-focus"];
     DGClearReplyDrop(self);
     [_replySpinner stopAnimating];
@@ -1247,9 +1252,21 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
     if(section<0||(std::size_t)section>=_comments.size())return 0; auto found=_replyStates.find(_comments[section].id);
     return found!=_replyStates.end()&&found->second.expanded&&(!found->second.loading||found->second.loaded)?(NSInteger)found->second.rows.size()+2:1;
 }
-- (void)openMention:(NSDictionary *)mention {
+- (void)showMentionProfile:(NSString *)sec name:(NSString *)name source:(UIView *)source {
+    if(!self.profileAction)return;
+    for(UITableViewCell *row in _table.visibleCells){
+        if(![row isKindOfClass:DGCommentCell.class])continue;
+        DGCommentCell *comment=(DGCommentCell *)row;
+        if([comment.profileSec isEqualToString:sec]){
+            source=comment.profileAvatar;
+            break;
+        }
+    }
+    self.profileAction(sec,name,source.window?source:_table);
+}
+- (void)openMention:(NSDictionary *)mention source:(UIView *)source {
     NSString *sec=mention[@"sec"],*uid=mention[@"uid"],*name=mention[@"name"];
-    if(sec.length){if(self.profileAction)self.profileAction(sec,name);return;}
+    if(sec.length){[self showMentionProfile:sec name:name source:source];return;}
     if(!name.length)return;
     __weak DGComments *weak=self;
     NSString *query=uid.length?uid:name;
@@ -1264,14 +1281,14 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
             NSString *handle=Text(String(candidate[@"handle"]));
             if(!identifier.length)continue;
             if(uid.length&&[uid isEqualToString:Text(String(candidate[@"uid"]))]){
-                if(panel.profileAction)panel.profileAction(identifier,nickname);
+                [panel showMentionProfile:identifier name:nickname source:source];
                 return;
             }
             if(!uid.length&&([nickname isEqualToString:name]||[handle isEqualToString:name]))matches[identifier]=candidate;
         }
         if(matches.count==1&&panel.profileAction){
             NSString *identifier=matches.allKeys.firstObject;
-            panel.profileAction(identifier,Text(String(matches[identifier][@"nickname"])));
+            [panel showMentionProfile:identifier name:Text(String(matches[identifier][@"nickname"])) source:source];
         }else DGToast(panel,matches.count>1?@"有多个同名账号，无法确认主页":error?:@"未找到这位用户的主页");
     }];
 }
@@ -1309,14 +1326,19 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
         };
     }
     [cell displayMentions:DGCommentMentionLinks(comment)];
-    cell.mentionAction=^(NSDictionary *mention){[weakSelf openMention:mention];};
+    __weak UIView *mentionSource=cell.contentView;
+    cell.mentionAction=^(NSDictionary *mention){[weakSelf openMention:mention source:mentionSource];};
     [cell sizeContentForWidth:tableView.bounds.size.width];
     [cell setAuthorReplied:[self authorRepliedTo:comment thread:state]];
     __weak DGCommentCell *weakCell=cell;
     cell.mediaLayoutAction=^{[weakSelf mediaLayoutChangedForCell:weakCell];};
     cell.contentView.backgroundColor=UIColor.clearColor;
     NSString *sec=Text(comment.authorID),*name=Text(comment.author);
-    cell.profileAction=^{DGComments *self=weakSelf;if(!self)return;if(!sec.length){DGToast(self,@"平台未提供该用户的主页标识");return;}if(self.profileAction)self.profileAction(sec,name);};
+    cell.profileAction=^(UIView *source){
+        DGComments *self=weakSelf;if(!self)return;
+        if(!sec.length){DGToast(self,@"平台未提供该用户的主页标识");return;}
+        if(self.profileAction)self.profileAction(sec,name,source);
+    };
     cell.replyAction=^{[weakSelf toggleReplies:parentID];};
     cell.openImageAction=^(NSString *url,UIImageView *source){[weakSelf openPreview:url source:source];};
     cell.saveImageAction=^(DGCommentImage *image){

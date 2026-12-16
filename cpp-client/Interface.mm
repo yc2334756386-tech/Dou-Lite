@@ -221,6 +221,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  [super viewWillAppear:animated];
  if(_staticFeed)[self.navigationController setNavigationBarHidden:YES animated:animated];
  if(!_anchoredPage.isBeingDismissed)return;
+ [_comments restorePosition];
  UIViewController *returning=_anchoredPage;
  _anchoredPageReturning=YES;
  _visible=YES;
@@ -1092,7 +1093,11 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  __weak DGFeed *weak=self;
  _comments.closeAction=^{[weak closeComments];};
  _comments.dragAction=^(CGFloat offset,DGCommentDragPhase phase){[weak commentDragged:offset phase:phase];};
- _comments.profileAction=^(NSString *sec,NSString *name){DGFeed *self=weak;if(self)[self presentPage:DGMakeProfile(self->_bridge,sec,name,@"")];};
+ _comments.profileAction=^(NSString *sec,NSString *name,UIView *source){
+  DGFeed *self=weak;if(!self)return;
+  [self->_comments rememberPosition];
+  [self presentPage:DGMakeProfile(self->_bridge,sec,name,@"") zoomSource:source];
+ };
  [self addChildViewController:_comments];_commentHost=[UIView new];_commentHost.clipsToBounds=YES;[_workScene addSubview:_commentHost];[_commentHost addSubview:_comments.view];[_comments didMoveToParentViewController:self];_collection.scrollEnabled=NO;
  [self syncCleanScreen];
  [UIView performWithoutAnimation:^{

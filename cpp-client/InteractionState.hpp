@@ -15,6 +15,10 @@ struct ProfileHeaderLayout {
     double signatureTop,signatureHeight,buttonsTop,contextTop,tabsTop,searchTop,height;
 };
 ProfileHeaderLayout profileHeaderLayout(double signatureHeight,bool searchVisible,double artworkHeight) noexcept;
+struct ProfileAvatarLayout {
+    double width,height,top,corner,shrink,merge,travel;
+};
+ProfileAvatarLayout profileAvatarLayout(double width,double artworkHeight,double topInset,double scroll) noexcept;
 
 class GalleryScrubber {
 public:

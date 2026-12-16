@@ -16,7 +16,8 @@ struct ProfileHeaderLayout {
 };
 ProfileHeaderLayout profileHeaderLayout(double signatureHeight,bool searchVisible,double artworkHeight) noexcept;
 struct ProfileAvatarLayout {
-    double width,height,top,corner,shrink,merge,travel;
+    double width,height,top,corner,shrink,merge,compactAt,travel;
+    double settleOffset(double start,double released,double proposed) const noexcept;
 };
 ProfileAvatarLayout profileAvatarLayout(double width,double artworkHeight,double topInset,double scroll) noexcept;
 

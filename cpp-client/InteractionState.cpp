@@ -50,9 +50,18 @@ ProfileAvatarLayout profileAvatarLayout(double width,double artworkHeight,double
     const double size=std::lerp(diameter,10.,merge);
     const double w=std::lerp(width,size,shrink);
     const double h=std::lerp(artworkHeight,size,shrink);
-    const double center=std::lerp(topInset+diameter*.5+8.,topInset*.48,merge);
-    const double top=std::lerp(-scroll,center-h*.5,shrink);
-    return {w,h,top,shrink*std::min(w,h)*.5,shrink,merge,travel};
+    const double compactCenter=topInset+diameter*.5+8.;
+    const double center=std::lerp(std::lerp(artworkHeight*.5,compactCenter,shrink),topInset*.48,merge);
+    return {w,h,center-h*.5,shrink*std::min(w,h)*.5,shrink,merge,compactAt,travel};
+}
+
+double ProfileAvatarLayout::settleOffset(double start,double released,double proposed) const noexcept {
+    if(released>=travel)return std::max(proposed,travel);
+    if(released>=compactAt)return compactAt;
+    // Use actual finger travel so a flick from the top lands at the small avatar.
+    constexpr double threshold=10.;
+    if(start>=compactAt-1.)return released<compactAt-threshold?0.:compactAt;
+    return released>=threshold?compactAt:0.;
 }
 
 constexpr double galleryDragStride=28.,galleryVisualStride=38.,galleryFocusGap=8.;

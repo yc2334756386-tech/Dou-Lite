@@ -26,6 +26,13 @@ static NSString *DGPublished(NSDictionary *record) {
 }
 static NSString *DGCount(id value) { return Text(douglass::compact(Number(value))); }
 static UIColor *DGSearchInk() { return UIColor.labelColor; }
+static BOOL DGIsZoomBackSwipe(UIZoomTransitionInteractionContext *context, UIView *view) {
+    if(!view)return NO;
+    const BOOL rightToLeft=view.effectiveUserInterfaceLayoutDirection==UIUserInterfaceLayoutDirectionRightToLeft;
+    const CGFloat edgeDistance=rightToLeft?CGRectGetWidth(view.bounds)-context.location.x:context.location.x;
+    const CGFloat inwardSpeed=rightToLeft?-context.velocity.dx:context.velocity.dx;
+    return edgeDistance<=36&&inwardSpeed>MAX(25,fabs(context.velocity.dy)*1.4);
+}
 static UIColor *DGSearchAccent() { return [UIColor colorWithRed:1 green:.14 blue:.30 alpha:1]; }
 
 @interface DGExploreWorkCell : UITableViewCell
@@ -716,11 +723,14 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     UIViewPropertyAnimator *_avatarAnimator;
     uint64_t _avatarPriority;
     CGRect _avatarSourceRect;
-    CGFloat _avatarSourceRadius;
+    CGFloat _avatarSourceRadius,_avatarSourceAlpha;
+    BOOL _hasAppeared;
     CAGradientLayer *_profileShade;
     CAShapeLayer *_islandBridge;
+    UIImpactFeedbackGenerator *_avatarFeedback;
     UIView *_profileFooter;
-    CGFloat _artworkHeight;
+    CGFloat _artworkHeight,_avatarDragStart;
+    std::optional<CGFloat> _avatarSnapOffset;
     BOOL _avatarCompact,_profileTitleVisible;
     UINavigationBarAppearance *_transparentProfileBar;
     DGSearchTab _searchTab;
@@ -921,11 +931,13 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 }
 - (void)viewIsAppearing:(BOOL)animated {
     [super viewIsAppearing:animated];
+    const BOOL firstAppearance=!_hasAppeared;
+    _hasAppeared=YES;
     if(_mode==DGExploreProfile||_mode==DGExploreMusic){
         [self layoutProfileInsets];
         [self layoutHeader];
         [_table layoutIfNeeded];
-        if(animated)[self animateAvatarOpening];
+        if(firstAppearance&&animated)[self animateAvatarOpening];
     }
 }
 - (void)prepareAvatarTransitionFrom:(UIView *)source {
@@ -969,10 +981,12 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     const CGFloat offset=MAX(0,_table.contentOffset.y);
     const BOOL island=top>=51&&self.traitCollection.userInterfaceIdiom==UIUserInterfaceIdiomPhone;
     const auto motion=douglass::profileAvatarLayout(width,_artworkHeight,top,offset);
-    const BOOL compact=motion.shrink>(_avatarCompact?.72:.96);
+    const BOOL compact=offset>=motion.compactAt-(_avatarCompact?8:1);
     if(compact!=_avatarCompact){
         _avatarCompact=compact;
-        if(_table.tracking||_table.dragging||_table.decelerating)DGHaptic();
+        if(_table.tracking||_table.dragging||_table.decelerating||_avatarSnapOffset.has_value()){
+            [_avatarFeedback impactOccurredWithIntensity:1.0];
+        }
         [self setNeedsStatusBarAppearanceUpdate];
     }
     const BOOL titleVisible=offset>=motion.travel-1;
@@ -1029,17 +1043,21 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     if(_avatarAnimator.state==UIViewAnimatingStateActive)[_avatarAnimator stopAnimation:YES];
     _avatarAnimator=nil;
     DGEndAnimationPriority(_avatarPriority);
-    [_avatarFlight removeFromSuperview];
-    _avatarFlight=nil;
-    _avatarSource.alpha=1;
-    _avatar.alpha=1;
-    [self updateProfileAvatar];
+    [UIView performWithoutAnimation:^{
+        [self->_avatarFlight removeFromSuperview];
+        self->_avatarFlight=nil;
+        self->_avatarSource.alpha=self->_avatarSourceAlpha;
+        self->_avatar.alpha=1;
+        [self updateProfileAvatar];
+    }];
 }
 - (void)animateAvatarOpening {
     UIView *source=_avatarSource;
     UIWindow *window=self.view.window;
     id<UIViewControllerTransitionCoordinator> transition=self.transitionCoordinator;
-    if(!source||!window||!transition.isAnimated||!_avatar.image||UIAccessibilityIsReduceMotionEnabled())return;
+    if(!source||!window||!transition.isAnimated||transition.isInteractive||!_avatar.image||UIAccessibilityIsReduceMotionEnabled())return;
+    UIViewController *destinationPage=[transition viewControllerForKey:UITransitionContextToViewControllerKey];
+    if(destinationPage!=self&&destinationPage!=self.navigationController)return;
     if(!self.isMovingToParentViewController&&!self.isBeingPresented&&!self.navigationController.isBeingPresented)return;
     CGRect large=[_avatar convertRect:_avatar.bounds toView:self.view];
     if(CGRectIsEmpty(_avatarSourceRect)||CGRectIsEmpty(large)||!CGRectIntersectsRect(large,self.view.bounds))return;
@@ -1052,6 +1070,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     flight.userInteractionEnabled=NO;
     flight.accessibilityElementsHidden=YES;
     _avatarFlight=flight;
+    _avatarSourceAlpha=source.alpha;
     [UIView performWithoutAnimation:^{
         self->_avatar.alpha=0;
         source.alpha=0;
@@ -1060,8 +1079,8 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 
     // One timing curve owns position, size and the final handoff. UIKit can
     // complete the card transition while the photo is still settling.
-    const NSTimeInterval duration=transition.transitionDuration;
-    const NSTimeInterval delay=MIN(.045,duration*.085);
+    const NSTimeInterval duration=transition.transitionDuration*1.08;
+    const NSTimeInterval delay=MIN(.16,transition.transitionDuration*.27);
     _avatarPriority=DGBeginAnimationPriority(duration+delay);
     UICubicTimingParameters *timing=[[UICubicTimingParameters alloc]initWithControlPoint1:CGPointMake(.22,.76) controlPoint2:CGPointMake(.26,1)];
     UIViewPropertyAnimator *animator=[[UIViewPropertyAnimator alloc]initWithDuration:duration timingParameters:timing];
@@ -1088,6 +1107,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     id<UIViewControllerTransitionCoordinator> transition=self.transitionCoordinator;
     if(!transition||!transition.isAnimated)return;
     if(opening){
+        if(_hasAppeared||transition.isInteractive)return;
         if(!self.isMovingToParentViewController&&!self.isBeingPresented&&!self.navigationController.isBeingPresented)return;
     }else if(!self.isMovingFromParentViewController&&!self.isBeingDismissed&&!self.navigationController.isBeingDismissed)return;
 
@@ -1472,6 +1492,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
         _context=Label(11,UIFontWeightRegular);_context.textColor=UIColor.secondaryLabelColor;_context.numberOfLines=2;[_header addSubview:_context];
         if(_mode==DGExploreProfile){
             _avatar.maximumPixelSize=1536;
+            _avatarFeedback=[[UIImpactFeedbackGenerator alloc]initWithStyle:UIImpactFeedbackStyleHeavy];
             _profileShade=[CAGradientLayer layer];
             _profileShade.colors=@[(id)[UIColor colorWithWhite:0 alpha:.38].CGColor,
                                    (id)UIColor.clearColor.CGColor,(id)UIColor.clearColor.CGColor,
@@ -2468,6 +2489,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 }
 - (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView {
     if(scrollView!=_table)return;
+    [self finishAvatarSnap];
     [self layoutLibraryEntryAnimated:YES];
     [self updateSearchCollapse];
     [self scheduleGalleryBadgeScan];
@@ -2488,10 +2510,39 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     [self updateSearchCollapse];
 }
 - (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView {
-    if(scrollView==_table)[self finishAvatarOpening];
-    if(scrollView==_table)_searchScrollingToTop=NO;
+    if(scrollView!=_table)return;
+    [self finishAvatarOpening];
+    _searchScrollingToTop=NO;
+    if(_mode==DGExploreProfile){
+        _avatarSnapOffset.reset();
+        _avatarDragStart=scrollView.contentOffset.y;
+        [_avatarFeedback prepare];
+    }
+}
+- (void)scrollViewWillEndDragging:(UIScrollView *)scrollView withVelocity:(CGPoint)velocity targetContentOffset:(inout CGPoint *)target {
+    if(scrollView!=_table||_mode!=DGExploreProfile||_artworkHeight<=0||_refresh.refreshing)return;
+    const CGFloat released=scrollView.contentOffset.y;
+    if(released<=0)return;
+    const CGFloat top=self.view.window.safeAreaInsets.top;
+    const auto layout=douglass::profileAvatarLayout(scrollView.bounds.size.width,_artworkHeight,top,released);
+    const CGFloat stop=layout.settleOffset(_avatarDragStart,released,target->y);
+    if(stop<=layout.travel)_avatarSnapOffset=stop;
+    target->y=stop;
+}
+- (void)finishAvatarSnap {
+    if(!_avatarSnapOffset)return;
+    const CGFloat target=*_avatarSnapOffset;
+    if(fabs(_table.contentOffset.y-target)<.5){
+        _avatarSnapOffset.reset();
+        return;
+    }
+    [_table setContentOffset:CGPointMake(_table.contentOffset.x,target) animated:YES];
+}
+- (void)scrollViewDidEndScrollingAnimation:(UIScrollView *)scrollView {
+    if(scrollView==_table)_avatarSnapOffset.reset();
 }
 - (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate{
+ if(scrollView==_table&&!decelerate)[self finishAvatarSnap];
  if(scrollView==_table&&!decelerate)[self layoutLibraryEntryAnimated:YES];
  if(scrollView==_table&&!decelerate){[self updateSearchCollapse];[self scheduleGalleryBadgeScan];[self scheduleHistoryWindow];}
 }
@@ -2543,11 +2594,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
   __weak UIViewController *weakPlayer=player;
   options.interactiveDismissShouldBegin=^BOOL(UIZoomTransitionInteractionContext *context){
    UIViewController *workPlayer=weakPlayer;
-   if(!workPlayer||!DGWorkAllowsReturnGesture(workPlayer))return NO;
-   const BOOL rightToLeft=workPlayer.view.effectiveUserInterfaceLayoutDirection==UIUserInterfaceLayoutDirectionRightToLeft;
-   const CGFloat edgeDistance=rightToLeft?CGRectGetWidth(workPlayer.view.bounds)-context.location.x:context.location.x;
-   const CGFloat inwardSpeed=rightToLeft?-context.velocity.dx:context.velocity.dx;
-   return edgeDistance<=36&&inwardSpeed>MAX(25,fabs(context.velocity.dy)*1.4);
+   return workPlayer&&DGWorkAllowsReturnGesture(workPlayer)&&DGIsZoomBackSwipe(context,workPlayer.viewIfLoaded);
   };
   player.preferredTransition=[UIViewControllerTransition zoomWithOptions:options sourceViewProvider:^UIView *(UIZoomTransitionSourceViewProviderContext *context){
    DGExplore *self=weak;if(!self)return nil;
@@ -2647,13 +2694,17 @@ void DGApplyProfileZoom(UIViewController *page,UIView *source){
  if([content isKindOfClass:DGExplore.class])[(DGExplore *)content prepareAvatarTransitionFrom:source];
  UIZoomTransitionOptions *options=[UIZoomTransitionOptions new];
  options.dimmingVisualEffect=[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
- if(navigation){
-  // The presented stack owns the outer zoom. Pushed pages pop within it.
-  __weak UINavigationController *stack=navigation;
-  options.interactiveDismissShouldBegin=^BOOL(UIZoomTransitionInteractionContext *context){
-   return DGCanSwipeToDismissNavigationRoot(stack);
-  };
- }
+ __weak UIViewController *zoomedPage=page;
+ options.interactiveDismissShouldBegin=^BOOL(UIZoomTransitionInteractionContext *context){
+  UIViewController *zoomed=zoomedPage;
+  if(!DGIsZoomBackSwipe(context,zoomed.viewIfLoaded))return NO;
+  if([zoomed isKindOfClass:UINavigationController.class]){
+   return DGCanSwipeToDismissNavigationRoot((UINavigationController *)zoomed);
+  }
+  UINavigationController *stack=zoomed.navigationController;
+  return stack.topViewController==zoomed&&stack.viewControllers.count>1&&
+         !stack.presentedViewController&&!DGHasInlineImagePreview(zoomed);
+ };
  __weak UIView *anchor=source;
  page.preferredTransition=[UIViewControllerTransition zoomWithOptions:options sourceViewProvider:^UIView *(UIZoomTransitionSourceViewProviderContext *context){
   UIView *view=anchor;

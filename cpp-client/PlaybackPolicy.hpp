@@ -22,7 +22,6 @@ public:
                                 double buffered, double remaining) noexcept;
     std::optional<double> pendingRate(std::uint64_t ticket) const noexcept;
     void cancelPending() noexcept;
-    bool stepDown(double normalRate) noexcept;
     bool end() noexcept;
     bool active() const noexcept { return active_; }
     bool waiting() const noexcept { return waiting_; }
@@ -33,7 +32,7 @@ public:
 private:
     bool active_ = false;
     bool waiting_ = false;
-    double originY_ = 0, maximum_ = 3, ceiling_ = 3, target_ = startingRate, applied_ = startingRate;
+    double originY_ = 0, maximum_ = 3, target_ = startingRate, applied_ = startingRate;
     std::uint64_t ticket_ = 0;
 };
 class RateChangeContinuity {

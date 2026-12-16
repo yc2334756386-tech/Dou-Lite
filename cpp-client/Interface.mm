@@ -958,9 +958,26 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  }
  _pagingStarted=0;[_pagingClock invalidate];_pagingClock=nil;_pagingMotion=NO;_pagingPlaybackCell=nil;
  NSArray *visible=_collection.visibleCells;
- for(DGFeedCell *cell in _departingCells.allObjects)if(![visible containsObject:cell])[cell active:NO];
+ NSArray<DGFeedCell *> *departing=_departingCells.allObjects;
  [_departingCells removeAllObjects];
  for(DGFeedCell *cell in visible)[cell pagingInMotion:NO];
+ if(departing.count){
+  __weak DGFeed *weak=self;
+  dispatch_async(dispatch_get_main_queue(),^{
+   DGFeed *feed=weak;
+   if(!feed)return;
+   NSArray *visible=feed->_collection.visibleCells;
+   for(DGFeedCell *cell in departing){
+    if([visible containsObject:cell]||[cell isPlaybackActive])continue;
+    if(feed->_pagingMotion){
+     [feed->_departingCells addObject:cell];
+     continue;
+    }
+    [cell resetWorkZoom];
+    [cell discardInactiveMedia];
+   }
+  });
+ }
  if(_foreground&&!_inactive){void (^apply)(void)=_deferredFeedUpdate;_deferredFeedUpdate=nil;if(apply)dispatch_async(dispatch_get_main_queue(),^{if(self->_inactive||!self->_foreground||self->_pagingMotion){if(!self->_deferredFeedUpdate)self->_deferredFeedUpdate=apply;}else apply();});}
 }
 - (BOOL)advanceWork {
@@ -1066,11 +1083,14 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 }
 - (void)collectionView:(UICollectionView *)collectionView didEndDisplayingCell:(UICollectionViewCell *)cell forItemAtIndexPath:(NSIndexPath *)path{
  DGFeedCell *departing=(DGFeedCell *)cell;
- if(_pagingMotion)[_departingCells addObject:departing];
- [departing active:NO];
+ if([departing isPlaybackActive])[departing active:NO];
+ if(cell==_pagingPlaybackCell)_pagingPlaybackCell=nil;
+ if(_pagingMotion){
+  [_departingCells addObject:departing];
+  return;
+ }
  [departing resetWorkZoom];
  [departing discardInactiveMedia];
- if(cell==_pagingPlaybackCell)_pagingPlaybackCell=nil;
 }
 - (void)showComments:(NSString *)workID {
  if(_comments){[self closeComments];return;}

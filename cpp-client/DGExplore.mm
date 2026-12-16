@@ -727,7 +727,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     CGFloat _avatarSourceRadius,_avatarSourceAlpha;
     BOOL _hasAppeared;
     CAGradientLayer *_profileShade;
-    CAShapeLayer *_islandBridge;
+    CAShapeLayer *_islandBridge,*_avatarIslandMask;
     UIImpactFeedbackGenerator *_avatarFeedback;
     UIImageView *_blurredAvatar;
     UIView *_avatarIslandTint;
@@ -996,7 +996,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
             CIImage *input=[CIImage imageWithCGImage:image.CGImage];
             CGFloat scale=MIN(1.,192./MAX(input.extent.size.width,input.extent.size.height));
             CIImage *small=[input imageByApplyingTransform:CGAffineTransformMakeScale(scale,scale)];
-            CIImage *blurred=[small.imageByClampingToExtent imageByApplyingGaussianBlurWithSigma:12.];
+            CIImage *blurred=[small.imageByClampingToExtent imageByApplyingGaussianBlurWithSigma:9.];
             CGImageRef result=[context createCGImage:blurred fromRect:small.extent];
             if(!result)return;
             UIImage *overlay=[UIImage imageWithCGImage:result scale:1 orientation:image.imageOrientation];
@@ -1029,21 +1029,45 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
         self.navigationItem.standardAppearance=titleVisible?nil:_transparentProfileBar;
     }
     const CGFloat mid=width*.5;
-    const CGRect photo=CGRectMake(mid-motion.width*.5,offset+motion.top,motion.width,motion.height);
     const CGFloat fade=std::clamp((motion.merge-.78)/.22,0.,1.);
-    const CGFloat blur=std::clamp(motion.merge/.23,0.,1.);
-    const CGFloat darken=std::clamp((motion.merge-.26)/.36,0.,1.);
-    const BOOL animateAvatar=!UIAccessibilityIsReduceMotionEnabled();
+    const CGFloat blur=std::clamp((motion.merge-.03)/.22,0.,1.);
+    const CGFloat darken=std::clamp((motion.merge-.28)/.36,0.,1.);
+    const BOOL islandMotion=island&&!UIAccessibilityIsReduceMotionEnabled();
+    const CGFloat flex=std::clamp((motion.merge-.12)/.74,0.,1.);
+    const CGFloat radius=motion.width*.5;
+    const CGFloat stretch=islandMotion?MIN(3.5,radius*.14)*4.*flex*(1.-flex):0;
+    const CGRect photo=CGRectMake(mid-motion.width*.5,offset+motion.top-stretch,motion.width,motion.height+stretch);
     if(motion.merge>0&&_avatar.image!=_avatarBlurSource)[self prepareBlurredAvatar:_avatar.image];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _avatar.frame=photo;
     _avatar.layer.cornerRadius=motion.corner;
+    if(stretch>0){
+        const CGFloat centerY=radius+stretch;
+        UIBezierPath *outline=[UIBezierPath bezierPathWithArcCenter:CGPointMake(radius,centerY)
+            radius:radius startAngle:0 endAngle:M_PI clockwise:YES];
+        [outline addCurveToPoint:CGPointMake(radius,0)
+                  controlPoint1:CGPointMake(0,centerY-radius*.55)
+                  controlPoint2:CGPointMake(radius*.45,stretch*.38)];
+        [outline addCurveToPoint:CGPointMake(radius*2,centerY)
+                  controlPoint1:CGPointMake(radius*1.55,stretch*.38)
+                  controlPoint2:CGPointMake(radius*2,centerY-radius*.55)];
+        [outline closePath];
+        _avatarIslandMask.frame=_avatar.bounds;
+        _avatarIslandMask.path=outline.CGPath;
+        if(_avatar.layer.mask!=_avatarIslandMask){
+            _avatar.clipsToBounds=NO;
+            _avatar.layer.mask=_avatarIslandMask;
+        }
+    }else if(_avatar.layer.mask==_avatarIslandMask){
+        _avatar.layer.mask=nil;
+        _avatar.clipsToBounds=YES;
+    }
     _blurredAvatar.frame=_avatar.bounds;
-    _blurredAvatar.alpha=animateAvatar?blur:0;
+    _blurredAvatar.alpha=islandMotion?blur:0;
     _avatarIslandTint.frame=_avatar.bounds;
-    _avatarIslandTint.alpha=animateAvatar?darken*darken*(3.-2.*darken):0;
-    if(!_avatarFlight)_avatar.alpha=1-fade;
+    _avatarIslandTint.alpha=islandMotion?darken*darken*(3.-2.*darken):0;
+    if(!_avatarFlight)_avatar.alpha=islandMotion?1:1-fade;
     _avatar.hidden=motion.merge>=1;
     _profileShade.frame=photo;
     _profileShade.cornerRadius=motion.corner;
@@ -1059,27 +1083,38 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     _name.center=CGPointMake(20+nameWidth*.5+motion.shrink*(mid-20-nameWidth*.5),_artworkHeight-44-CGRectGetHeight(_name.bounds)*.5);
     _name.alpha=_stats.alpha=_followingButton.alpha=1-fade;
 
-    const CGFloat islandRoot=offset+top*.5;
-    const CGFloat avatarCenter=CGRectGetMidY(photo);
-    _islandBridge.hidden=!island||!animateAvatar||motion.merge<=0||motion.merge>=1||avatarCenter<=islandRoot;
+    const CGFloat islandRoot=offset+top*.61;
+    const CGFloat islandEdge=offset+top*.74;
+    const CGFloat avatarCenter=CGRectGetMaxY(photo)-radius;
+    _islandBridge.hidden=!islandMotion||motion.merge<=0||motion.merge>=1||avatarCenter<=islandRoot;
     if(!_islandBridge.hidden){
-        const CGFloat radius=motion.width*.5;
-        const CGFloat shoulder=MIN(34.,radius*1.4);
-        const CGFloat waist=shoulder*(.55+.36*motion.merge);
-        const CGFloat control=std::lerp(islandRoot,avatarCenter,.54);
+        const CGFloat avatarEdge=CGRectGetMinY(photo);
+        const CGFloat meeting=std::clamp((islandEdge+avatarEdge)*.5,islandRoot,avatarCenter);
+        const CGFloat emerge=std::clamp(motion.merge/.12,0.,1.);
+        const CGFloat reach=std::clamp((motion.merge-.12)/.29,0.,1.);
+        const CGFloat join=std::clamp((motion.merge-.41)/.23,0.,1.);
+        const CGFloat islandShoulder=std::lerp(34.,MIN(34.,radius+14.),join);
+        const CGFloat waist=MIN(17.,radius*.91)*join;
         UIBezierPath *path=[UIBezierPath bezierPath];
-        [path moveToPoint:CGPointMake(mid-shoulder,islandRoot)];
-        [path addCurveToPoint:CGPointMake(mid-radius,avatarCenter)
-               controlPoint1:CGPointMake(mid-waist,control)
-               controlPoint2:CGPointMake(mid-radius,control)];
-        [path addArcWithCenter:CGPointMake(mid,avatarCenter) radius:radius startAngle:M_PI endAngle:0 clockwise:NO];
-        [path addCurveToPoint:CGPointMake(mid+shoulder,islandRoot)
-               controlPoint1:CGPointMake(mid+radius,control)
-               controlPoint2:CGPointMake(mid+waist,control)];
-        [path closePath];
+        const auto extend=[&](CGFloat root,CGFloat edge,CGFloat shoulder){
+            const CGFloat tip=std::lerp(std::lerp(root,edge,emerge),meeting,reach);
+            const CGFloat control=std::lerp(root,tip,.87);
+            const CGFloat tipControl=MAX(waist,shoulder*.44);
+            [path moveToPoint:CGPointMake(mid-shoulder,root)];
+            [path addCurveToPoint:CGPointMake(mid-waist,tip)
+                   controlPoint1:CGPointMake(mid-shoulder*.51,root)
+                   controlPoint2:CGPointMake(mid-tipControl,control)];
+            [path addLineToPoint:CGPointMake(mid+waist,tip)];
+            [path addCurveToPoint:CGPointMake(mid+shoulder,root)
+                   controlPoint1:CGPointMake(mid+tipControl,control)
+                   controlPoint2:CGPointMake(mid+shoulder*.51,root)];
+            [path closePath];
+        };
+        extend(islandRoot,islandEdge,islandShoulder);
+        extend(avatarCenter,avatarEdge,radius*.99);
         _islandBridge.frame=_header.bounds;
         _islandBridge.path=path.CGPath;
-        _islandBridge.opacity=MIN(1.,motion.merge/.24);
+        _islandBridge.opacity=MIN(1.,motion.merge/.16);
     }
     [CATransaction commit];
 }
@@ -1559,6 +1594,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
             _profileShade.locations=@[@0,@.28,@.59,@1];
             [_header.layer insertSublayer:_profileShade above:_avatar.layer];
             _islandBridge=[CAShapeLayer layer];
+            _avatarIslandMask=[CAShapeLayer layer];
             _islandBridge.fillColor=UIColor.blackColor.CGColor;
             [_header.layer insertSublayer:_islandBridge below:_avatar.layer];
             _name.textColor=_stats.textColor=UIColor.whiteColor;

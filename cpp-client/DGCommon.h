@@ -257,7 +257,6 @@ NSString *DGCurrentWorkID(UIViewController *player);
 UIViewController *DGMakeProfile(DGBridge *bridge, NSString *sec, NSString *name, NSString *locate);
 UIViewController *DGMakeSearch(DGBridge *bridge);
 UIView *DGSearchTransitionBar(UIViewController *page);
-void DGFocusSearchOnArrival(UIViewController *page);
 UIViewController *DGMakeMusic(DGBridge *bridge, NSDictionary *music);
 UIViewController *DGMakeMessages(DGBridge *bridge);
 UIViewController *DGMakeNotices(DGBridge *bridge);

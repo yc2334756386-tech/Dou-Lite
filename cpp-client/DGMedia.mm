@@ -8,6 +8,7 @@
 #import "DGAnimation.h"
 #import "DGPhotoNavigator.h"
 #import <AVKit/AVKit.h>
+#import <UIKit/UIGestureRecognizerSubclass.h>
 #import "DGRefreshPiP.h"
 #import "DGAmbient.h"
 #import "DGVideoFrames.h"
@@ -260,6 +261,18 @@ void DGClearPlayers(){
 }
 static constexpr NSTimeInterval DGHoldRecognitionDelay=.30;
 static constexpr NSTimeInterval DGEdgeHoldRecognitionDelay=.18;
+
+// A long press that fails before recognition never calls the target action.
+@interface DGBoostHoldGesture : UILongPressGestureRecognizer
+@property(nonatomic,weak) DGRateAudio *warmup;
+@end
+@implementation DGBoostHoldGesture
+- (void)reset {
+ if(!_warmup.engaged)[_warmup stop];
+ _warmup=nil;
+ [super reset];
+}
+@end
 static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value=0;return [NSString stringWithFormat:@"%02ld:%02ld",(long)value/60,(long)value%60];}
 static double DGBufferedAhead(AVPlayerItem *item,double position) {
  if(!std::isfinite(position))return 0;
@@ -288,8 +301,9 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  DGPhotoNavigator *_photoNavigator;Work _work;DGImage *_cover,*_avatar,*_musicAvatar;UIImageView *_photoBrowse;UIScrollView *_photos;NSMutableArray<DGImage*> *_images;
  UIView *_musicAvatarAnchor;
  UIPinchGestureRecognizer *_workPinch;
- CGFloat _workZoom,_pinchStartZoom;
- CGPoint _workZoomOffset,_pinchStartOffset,_pinchAnchor;
+ BOOL _zoomActive,_pinching;
+ CGFloat _workZoom;
+ CGPoint _workZoomOffset,_pinchAnchor;
  UIView *_shade,*_captionDim,*_danmakuViewport;DGDanmakuOverlay *_danmaku;CAGradientLayer *_gradient;UILabel *_author,*_following,*_caption,*_metadata,*_photoCount,*_likeCount,*_commentCount,*_collectCount,*_pause,*_message,*_speedText,*_previewTime;
  long _shownElapsed,_shownDuration;
  UIVisualEffectView *_speedBadge;
@@ -298,7 +312,8 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  BOOL _playbackQualityPending;
  UIVisualEffectView *_rail,*_moreGlass,*_photoGlass,*_previewGlass;UIButton *_avatarButton,*_likeButton,*_commentButton,*_collectButton,*_fillButton,*_moreButton,*_musicButton;UIImageView *_previewImage;
  UIVisualEffect *_playbackControlsEffect;
- UILongPressGestureRecognizer *_cleanShortcutHold,*_edgeHold,*_actionHold;
+ UILongPressGestureRecognizer *_cleanShortcutHold,*_actionHold;
+ DGBoostHoldGesture *_edgeHold;
  UIAccessibilityCustomAction *_openMoreAccessibilityAction;
  AVPlayer *_player,*_musicPlayer;AVPlayerLayer *_playerLayer;DGPrepared *_prepared;AVPlayerItem *_observedItem;AVAssetImageGenerator *_generator,*_frameExport;id _loopToken,_musicLoopToken,_clock,_stallToken,_accessToken,_failureToken;DGTimeline *_slider;
  NSMutableArray<UIScrollView*> *_locked;BOOL _compact,_fill,_busy;NSInteger _photoIndex;NSUInteger _generation;NSArray<NSDictionary*> *_danmakuItems;
@@ -319,13 +334,14 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
 - (instancetype)initWithFrame:(CGRect)frame {
  if((self=[super initWithFrame:frame])){
  _workZoom=1;
+ self.contentView.clipsToBounds=YES;
  _workPinch=[[UIPinchGestureRecognizer alloc]initWithTarget:self action:@selector(pinchWork:)];
  _workPinch.delegate=self;
  [self.contentView addGestureRecognizer:_workPinch];
  [MediaCells()addObject:self];
- self.contentView.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;self.contentView.backgroundColor=UIColor.blackColor;_loadingSpinner=[[UIActivityIndicatorView alloc]initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];_loadingSpinner.color=UIColor.whiteColor;_loadingSpinner.hidesWhenStopped=YES;_ambient=[DGAmbient new];[self.contentView addSubview:_ambient];_frameCache=[NSCache new];_frameCache.countLimit=32;_frameCache.totalCostLimit=4*1024*1024;_images=[NSMutableArray array];_locked=[NSMutableArray array];
+ self.contentView.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;self.contentView.backgroundColor=UIColor.blackColor;_loadingSpinner=[[UIActivityIndicatorView alloc]initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];_loadingSpinner.color=UIColor.whiteColor;_loadingSpinner.hidesWhenStopped=YES;_ambient=[DGAmbient new];[self.contentView addSubview:_ambient];_frameCache=[NSCache new];_frameCache.countLimit=20;_frameCache.totalCostLimit=3*1024*1024;_images=[NSMutableArray array];_locked=[NSMutableArray array];
  _cover=[DGImage new];_cover.contentMode=UIViewContentModeScaleAspectFit;_cover.clipsToBounds=YES;[self.contentView addSubview:_cover];_playerLayer=[AVPlayerLayer playerLayerWithPlayer:nil];_playerLayer.videoGravity=AVLayerVideoGravityResizeAspect;_playerLayer.masksToBounds=YES;[self.contentView.layer addSublayer:_playerLayer];[_playerLayer addObserver:self forKeyPath:@"readyForDisplay" options:NSKeyValueObservingOptionNew context:NULL];
- _photos=[UIScrollView new];_photos.pagingEnabled=YES;_photos.scrollsToTop=NO;_photos.clipsToBounds=YES;_photos.directionalLockEnabled=YES;_photos.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;_photos.alwaysBounceVertical=NO;_photos.showsHorizontalScrollIndicator=NO;_photos.delegate=self;[self.contentView addSubview:_photos];_photoBrowse=[UIImageView new];_photoBrowse.contentMode=UIViewContentModeScaleAspectFit;_photoBrowse.clipsToBounds=YES;_photoBrowse.hidden=YES;[self.contentView addSubview:_photoBrowse];_photoNavigator=[DGPhotoNavigator new];__weak DGFeedCell *photoCell=self;_photoNavigator.onThumbnailReady=^(UIImage *image){DGFeedCell *cell=photoCell;if(cell&&cell->_photoNavigator.browsing&&cell->_photoIndex>=0&&cell->_photoIndex<(NSInteger)cell->_images.count&&!cell->_images[cell->_photoIndex].image)cell->_photoBrowse.image=image;};_photoNavigator.onSelect=^(NSInteger index){DGFeedCell *self=photoCell;if(!self)return;[UIView performWithoutAnimation:^{[self->_photos.layer removeAnimationForKey:@"bounds"];[self->_photos setContentOffset:CGPointMake(index*self->_photos.bounds.size.width,0) animated:NO];[self loadPhotos];}];if(self->_photoNavigator.browsing)[self refreshPhotoBrowse];};_photoNavigator.onBrowsingChanged=^(BOOL browsing){DGFeedCell *self=photoCell;if(!self)return;if(browsing)[self refreshPhotoBrowse];self->_photoBrowse.hidden=!browsing;self->_photos.hidden=browsing||!self->_work.photo();if(!browsing)self->_photoBrowse.image=nil;[self setNeedsLayout];DGAnimate(.18,^{[self layoutIfNeeded];},nil);};[self.contentView addSubview:_photoNavigator];
+ _photos=[UIScrollView new];_photos.pagingEnabled=YES;_photos.panGestureRecognizer.maximumNumberOfTouches=1;_photos.scrollsToTop=NO;_photos.clipsToBounds=YES;_photos.directionalLockEnabled=YES;_photos.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;_photos.alwaysBounceVertical=NO;_photos.showsHorizontalScrollIndicator=NO;_photos.delegate=self;[self.contentView addSubview:_photos];_photoBrowse=[UIImageView new];_photoBrowse.contentMode=UIViewContentModeScaleAspectFit;_photoBrowse.clipsToBounds=YES;_photoBrowse.hidden=YES;[self.contentView addSubview:_photoBrowse];_photoNavigator=[DGPhotoNavigator new];__weak DGFeedCell *photoCell=self;_photoNavigator.onThumbnailReady=^(UIImage *image){DGFeedCell *cell=photoCell;if(cell&&cell->_photoNavigator.browsing&&cell->_photoIndex>=0&&cell->_photoIndex<(NSInteger)cell->_images.count&&!cell->_images[cell->_photoIndex].image)cell->_photoBrowse.image=image;};_photoNavigator.onSelect=^(NSInteger index){DGFeedCell *self=photoCell;if(!self)return;[UIView performWithoutAnimation:^{[self->_photos.layer removeAnimationForKey:@"bounds"];[self->_photos setContentOffset:CGPointMake(index*self->_photos.bounds.size.width,0) animated:NO];[self loadPhotos];}];if(self->_photoNavigator.browsing)[self refreshPhotoBrowse];};_photoNavigator.onBrowsingChanged=^(BOOL browsing){DGFeedCell *self=photoCell;if(!self)return;if(browsing)[self refreshPhotoBrowse];self->_photoBrowse.hidden=!browsing;self->_photos.hidden=browsing||!self->_work.photo();if(!browsing)self->_photoBrowse.image=nil;[self setNeedsLayout];DGAnimate(.18,^{[self layoutIfNeeded];},nil);};[self.contentView addSubview:_photoNavigator];
  _danmaku=[DGDanmakuOverlay new];__weak DGDanmakuOverlay *contrastOverlay=_danmaku;__weak DGAmbient *contrastAmbient=_ambient;_danmaku.samplingChanged=^(BOOL enabled){[contrastAmbient adaptive:enabled];};_ambient.contrastReady=^(UIImage *white,UIImage *black){[contrastOverlay whiteMask:white blackMask:black];};_danmaku.clipsToBounds=YES;_danmakuTap=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(copyDanmaku:)];_danmakuTap.delegate=self;[_danmaku addGestureRecognizer:_danmakuTap];_danmakuViewport=[UIView new];
  _danmakuViewport.clipsToBounds=YES;
  [_danmakuViewport addSubview:_danmaku];
@@ -380,7 +396,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
   };
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(preparedVideoWarmed) name:@"DGPreparedVideoWarmed" object:nil];
  _commentCloseTap=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(closeCommentsFromVideo)];_commentCloseTap.delegate=self;_commentCloseTap.delaysTouchesBegan=NO;_commentCloseTap.delaysTouchesEnded=NO;[self.contentView addGestureRecognizer:_commentCloseTap];
- UITapGestureRecognizer *single=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(toggle)];single.delegate=self;single.cancelsTouchesInView=NO;[self.contentView addSubview:_loadingSpinner];UITapGestureRecognizer *doubleTap=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(doubleLike:)];doubleTap.numberOfTapsRequired=2;doubleTap.delegate=self;[single requireGestureRecognizerToFail:doubleTap];[self.contentView addGestureRecognizer:single];[self.contentView addGestureRecognizer:doubleTap];_edgeHold=[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(hold:)];
+ UITapGestureRecognizer *single=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(toggle)];single.delegate=self;single.cancelsTouchesInView=NO;[self.contentView addSubview:_loadingSpinner];UITapGestureRecognizer *doubleTap=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(doubleLike:)];doubleTap.numberOfTapsRequired=2;doubleTap.delegate=self;[single requireGestureRecognizerToFail:doubleTap];[self.contentView addGestureRecognizer:single];[self.contentView addGestureRecognizer:doubleTap];_edgeHold=[[DGBoostHoldGesture alloc]initWithTarget:self action:@selector(hold:)];
  _edgeHold.minimumPressDuration=DGEdgeHoldRecognitionDelay;
  _edgeHold.allowableMovement=22;
  _edgeHold.delegate=self;
@@ -395,7 +411,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
 }
 - (void)layoutSubviews {
  [super layoutSubviews];CGRect b=self.contentView.bounds;if(_mediaHeight>0)b.size.height=_mediaHeight;CGFloat w=b.size.width,h=b.size.height,bottom=_compact?4:MAX(self.safeAreaInsets.bottom,14),top=MAX(self.safeAreaInsets.top,18)+65;
- [CATransaction begin];[CATransaction setDisableActions:YES];CGRect media=b;if(_compact){media.origin.y=MAX(self.safeAreaInsets.top,18)+45;media.size.height=MAX(80,b.size.height-media.origin.y-6);}_playerLayer.bounds=(CGRect){CGPointZero,media.size};_playerLayer.position=CGPointMake(CGRectGetMidX(media),CGRectGetMidY(media));_backgroundStill.bounds=_playerLayer.bounds;_backgroundStill.position=_playerLayer.position;[self applyVideoGravity];[CATransaction commit];_loadingSpinner.center=CGPointMake(CGRectGetMidX(media),CGRectGetMidY(media));_ambient.frame=b;_cover.bounds=(CGRect){CGPointZero,media.size};_cover.center=CGPointMake(CGRectGetMidX(media),CGRectGetMidY(media));_photoBrowse.frame=media;_photos.frame=media;_photos.contentSize=CGSizeMake(w*_images.count,_photos.bounds.size.height);for(NSUInteger i=0;i<_images.count;++i)_images[i].frame=CGRectMake(i*w,0,w,_photos.bounds.size.height);if(_work.photo()&&w>0&&!_photoNavigator.browsing&&!_photos.tracking&&!_photos.dragging&&!_photos.decelerating&&fabs(_photos.contentOffset.x-_photoIndex*w)>.5)_photos.contentOffset=CGPointMake(_photoIndex*w,0);
+ [CATransaction begin];[CATransaction setDisableActions:YES];CGRect media=b;if(_compact){media.origin.y=MAX(self.safeAreaInsets.top,18)+45;media.size.height=MAX(80,b.size.height-media.origin.y-6);}_playerLayer.bounds=(CGRect){CGPointZero,media.size};_playerLayer.position=CGPointMake(CGRectGetMidX(media),CGRectGetMidY(media));_backgroundStill.bounds=_playerLayer.bounds;_backgroundStill.position=_playerLayer.position;[self applyVideoGravity];[CATransaction commit];_loadingSpinner.center=CGPointMake(CGRectGetMidX(media),CGRectGetMidY(media));_ambient.frame=b;_cover.bounds=(CGRect){CGPointZero,media.size};_cover.center=CGPointMake(CGRectGetMidX(media),CGRectGetMidY(media));_photoBrowse.frame=media;_photos.bounds=(CGRect){_photos.bounds.origin,media.size};_photos.center=CGPointMake(CGRectGetMidX(media),CGRectGetMidY(media));_photos.contentSize=CGSizeMake(w*_images.count,_photos.bounds.size.height);for(NSUInteger i=0;i<_images.count;++i)_images[i].frame=CGRectMake(i*w,0,w,_photos.bounds.size.height);if(_work.photo()&&w>0&&!_photoNavigator.browsing&&!_photos.tracking&&!_photos.dragging&&!_photos.decelerating&&fabs(_photos.contentOffset.x-_photoIndex*w)>.5)_photos.contentOffset=CGPointMake(_photoIndex*w,0);
  _captionDim.alpha=_captionExpanded&&!_compact&&!_cleanScreen&&!_photoNavigator.browsing?.21:0;_shade.frame=CGRectMake(0,MAX(0,h-260),w,260);_gradient.frame=_shade.bounds;CGFloat tw=MAX(80,MIN(w-103,680));CGFloat line=_caption.font.lineHeight;BOOL hasCaption=douglass::hasVisibleCaption(_work.caption);CGFloat full=hasCaption?ceil([Text(_work.caption)boundingRectWithSize:CGSizeMake(tw,CGFLOAT_MAX) options:NSStringDrawingUsesLineFragmentOrigin attributes:@{NSFontAttributeName:_caption.font} context:nil].size.height):0;BOOL expandable=full>line*3+1;CGFloat ch=_captionExpanded?full:MIN(full,line*3);_caption.numberOfLines=_captionExpanded?0:3;CGFloat expansion=expandable?22:0;_expandCaption.hidden=!expandable||_compact||_cleanScreen;[_expandCaption setTitle:_captionExpanded?@"收起 ︿":@"展开 ﹀" forState:UIControlStateNormal];
  _musicAvatarAnchor.frame=CGRectMake(20,h-bottom-56,22,22);_musicAvatar.bounds=CGRectMake(0,0,22,22);_musicAvatar.center=CGPointMake(11,11);_musicButton.frame=CGRectMake(49,h-bottom-60,tw-29,30);_metadata.frame=CGRectMake(20,CGRectGetMinY(_musicAvatarAnchor.frame)-23,tw,18);_expandCaption.frame=CGRectMake(20,CGRectGetMinY(_metadata.frame)-expansion-4,64,expansion);_caption.frame=CGRectMake(20,CGRectGetMinY(_metadata.frame)-ch-expansion-7,tw,ch);_author.frame=CGRectMake(20,hasCaption?CGRectGetMinY(_caption.frame)-30:CGRectGetMinY(_metadata.frame)-33,tw,26);_following.frame=CGRectMake(20,MAX(0,CGRectGetMinY(_author.frame)-21),tw,17);_following.hidden=_compact||_cleanScreen||!douglass::isFollowing(_work.followStatus);
  CGFloat textTop=_following.hidden?CGRectGetMinY(_author.frame):CGRectGetMinY(_following.frame);
@@ -430,11 +446,12 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  _rail.frame=CGRectMake(w-73,MAX(top+42,h-bottom-436),53,310);_avatarButton.frame=CGRectMake(4,8,45,45);_avatar.frame=CGRectMake(2.5,2.5,40,40);NSArray<UIButton*> *buttons=@[_likeButton,_commentButton,_collectButton];NSArray<UILabel*> *counts=@[_likeCount,_commentCount,_collectCount];for(NSUInteger i=0;i<3;++i){buttons[i].frame=CGRectMake(1,59+i*65,51,40);counts[i].frame=CGRectMake(0,98+i*65,53,17);}_fillButton.frame=CGRectMake(1,257,51,45);_moreGlass.frame=CGRectMake(w-73,CGRectGetMaxY(_rail.frame)+12,53,49);_moreButton.frame=_moreGlass.bounds;
  _photoGlass.frame=CGRectMake(w-110,top+5,90,30);_photoCount.frame=_photoGlass.bounds;_pause.frame=CGRectMake((w-80)/2,(h-80)/2,80,80);_message.frame=CGRectMake(25,h/2+48,w-50,50);_slider.frame=CGRectMake(20,h-bottom-27,w-40,24);_elapsed.frame=CGRectMake(20,CGRectGetMaxY(_slider.frame),75,13);_totalTime.frame=CGRectMake(w-95,CGRectGetMaxY(_slider.frame),75,13);_elapsed.hidden=_cleanScreen||_compact||_work.photo();_totalTime.hidden=_cleanScreen||_compact||_work.photo();
  CGSize source=_player.currentItem.presentationSize;if(source.width<1||source.height<1)source=CGSizeMake(9,16);CGFloat ratio=source.width/source.height;CGFloat imageW=MIN(272,w-48),imageH=imageW/ratio,maxH=MIN(330,MAX(100,h*.44));if(imageH>maxH){imageH=maxH;imageW=imageH*ratio;}CGFloat pw=imageW+12,ph=imageH+40;CGFloat px=MAX(12,MIN(w-pw-12,20+_slider.value*(w-40)-pw/2));_previewGlass.frame=CGRectMake(px,MAX(0,CGRectGetMinY(_slider.frame)-ph-12),pw,ph);_previewImage.frame=CGRectMake(6,6,imageW,imageH);_previewTime.frame=CGRectMake(6,imageH+12,imageW,22);_speedBadge.frame=CGRectMake((w-184)/2,top+8,184,38);_speedText.frame=_speedBadge.bounds;
- [self applyWorkZoom];
- const BOOL clean=_cleanScreen||self.isWorkZoomed;
- for(UIView *v in @[_author,_caption,_metadata,_musicAvatarAnchor,_musicButton,_rail,_shade])v.hidden=_compact||_cleanScreen;
- _moreGlass.hidden=_compact||(_cleanScreen&&!_cleanShortcutHold.enabled);
- _caption.hidden=!hasCaption||_compact||clean;_following.hidden|=clean;_expandCaption.hidden|=clean;_elapsed.hidden|=clean;_totalTime.hidden|=clean;_photoGlass.hidden=clean||!_work.photo();_slider.hidden=clean||_compact||_work.photo();_photoNavigator.hidden=clean||_compact||!_work.photo();_photoNavigator.frame=CGRectMake(24,MAX(top+16,CGRectGetMinY(_author.frame)-40),MAX(80,w-48),30);CGFloat browsingAlpha=_photoNavigator.browsing?0:1;for(UIView *chrome in @[_author,_following,_caption,_metadata,_musicAvatarAnchor,_musicButton,_rail,_moreGlass,_expandCaption,_photoGlass,_pause,_danmaku])chrome.alpha=browsingAlpha;[self.contentView bringSubviewToFront:_photoNavigator];if(_compact)_previewGlass.hidden=YES;if(_work.photo())[self loadPhotos];
+ const BOOL clean=_cleanScreen;
+ for(UIView *v in @[_author,_caption,_metadata,_musicAvatarAnchor,_musicButton,_rail,_shade])v.hidden=_compact||clean;
+ _moreGlass.hidden=_compact||(_cleanScreen&&!_zoomActive&&!_cleanShortcutHold.enabled);
+ _caption.hidden=!hasCaption||_compact||clean;_following.hidden|=clean;_expandCaption.hidden|=clean;_elapsed.hidden|=clean;_totalTime.hidden|=clean;_photoGlass.hidden=clean||!_work.photo();_slider.hidden=clean||_compact||_work.photo();_photoNavigator.hidden=clean||_compact||!_work.photo();_photoNavigator.frame=CGRectMake(24,MAX(top+16,CGRectGetMinY(_author.frame)-40),MAX(80,w-48),30);CGFloat browsingAlpha=_photoNavigator.browsing?0:1;for(UIView *chrome in @[_author,_following,_caption,_metadata,_musicAvatarAnchor,_musicButton,_rail,_moreGlass,_expandCaption,_photoGlass,_pause,_danmaku])chrome.alpha=browsingAlpha;
+ _pause.alpha=_zoomActive?0:browsingAlpha;
+ [self.contentView bringSubviewToFront:_photoNavigator];if(_compact)_previewGlass.hidden=YES;if(_work.photo())[self loadPhotos];
 }
 - (void)mediaHeight:(CGFloat)value {
  [self mediaHeight:value animationDuration:.30];
@@ -519,7 +536,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  }
  [CATransaction begin];
  [CATransaction setDisableActions:YES];
- _backgroundStill.frame=_playerLayer.frame;
+ _backgroundStill.bounds=_playerLayer.bounds;_backgroundStill.position=_playerLayer.position;_backgroundStill.transform=_playerLayer.transform;
  _backgroundStill.contentsGravity=[_playerLayer.videoGravity isEqualToString:AVLayerVideoGravityResizeAspectFill]?kCAGravityResizeAspectFill:kCAGravityResizeAspect;
  _backgroundStill.contents=(__bridge id)still.CGImage;
  [CATransaction commit];
@@ -548,6 +565,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
 }
 - (void)discardInactiveMedia {if(!_core.state().active){[self stopGalleryMotion];[self releaseUnusedResources];}}
 - (void)releaseUnusedResources {
+ DGReleaseVideoFrameCache(_observedItem);
  if(_core.state().dragging){_core.drag(NO);_core.seek(NO);[self playCurrentVideo];}
  _core.preview.cancel();_core.preview.released();[_generator cancelAllCGImageGeneration];_generator=nil;_previewImage.image=nil;_previewGlass.hidden=YES;[_frameCache removeAllObjects];_core.preview.clear();
  for(NSUInteger i=0;i<_images.count;i++)if(!_core.state().active||labs((long)i-_photoIndex)>(_core.state().backgroundMode?0:1))[_images[i] remote:@""];
@@ -579,6 +597,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
 - (void)pictureInPictureController:(AVPictureInPictureController *)controller failedToStartPictureInPictureWithError:(NSError *)error{if(controller==_pip)DGRefreshPiPPreferVideo(NO);}
 - (void)pictureInPictureController:(AVPictureInPictureController *)controller restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL))completion{completion(self.window!=nil);[NSNotificationCenter.defaultCenter postNotificationName:@"DGResumePlayback" object:nil];}
 - (void)cleanScreen:(BOOL)clean {
+ clean=clean||_zoomActive;
  if(_cleanScreen==clean)return;
  _cleanScreen=clean;
  [self updateCleanShortcut];
@@ -1106,7 +1125,8 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
 }
 - (void)toggle {if(self.dismissCommentsAction){self.dismissCommentsAction();return;}if(DGMusicPlayer()){DGMusicStop();_core.pause(NO,CACurrentMediaTime());[_galleryMotion setPlaybackPaused:NO];[self active:YES];return;}if(_observedItem.status==AVPlayerItemStatusFailed||_core.state().watchdogExhausted){_core.resetRecovery();[self recover];return;}_core.pause(!_core.state().paused,CACurrentMediaTime());[_galleryMotion setPlaybackPaused:_core.state().paused];_pause.hidden=!_core.state().paused;if(!_core.state().paused){_core.touchProgress(CACurrentMediaTime());_core.frameClock(_core.state().progressAt);}[self active:_core.state().active];}
 - (BOOL)gestureRecognizer:(UIGestureRecognizer*)gesture shouldReceiveTouch:(UITouch*)touch {
- if(gesture==_workPinch)return !_compact&&!_core.state().pagingMotion;
+ if(gesture==_workPinch)return !_compact&&!_core.state().pagingMotion&&!_photoNavigator.browsing&&!_core.state().dragging;
+ if(_zoomActive&&[gesture isKindOfClass:UILongPressGestureRecognizer.class])return NO;
  if(_cleanShortcutHold.enabled&&[touch.view isDescendantOfView:_moreGlass])return gesture==_cleanShortcutHold;
  if([touch.view isDescendantOfView:_galleryLiveGlass])return NO;
  if(gesture==_commentCloseTap)return self.dismissCommentsAction!=nil;
@@ -1126,9 +1146,11 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
     DGFeedCell *cell=weak;
     UITouch *contact=finger;
     if(!cell||!contact||contact.phase==UITouchPhaseEnded||contact.phase==UITouchPhaseCancelled||
+       cell->_workPinch.numberOfTouches>1||cell->_edgeHold.state!=UIGestureRecognizerStatePossible||
        ![cell canHoldBoost]||cell->_player!=current||cell->_core.boost.active()||cell->_rateAudio.engaged)return;
     [cell->_rateAudio stop];
     cell->_rateAudio=[[DGRateAudio alloc]initWithPlayer:cell->_player];
+    cell->_edgeHold.warmup=cell->_rateAudio;
    });
   }
   return YES;
@@ -1201,6 +1223,18 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
   [_holdDiagnostics event:waiting?@"start_skipped":@"tier_skipped" detail:detail];
  [_holdDiagnostics endGesture:detail];
  if(restoreRate&&!waiting)[self updateHoldPlaybackRate:NO requestedAt:CACurrentMediaTime()];
+ if(_rateAudio.engaged&&restoreRate&&!waiting){
+  // Cover the return to normal speed, then give audio back to AVPlayer.
+  __weak DGFeedCell *weak=self;
+  __weak DGRateAudio *finishing=_rateAudio;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,160*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+   DGFeedCell *cell=weak;
+   if(!cell||cell->_core.boost.active()||cell->_rateAudio!=finishing)return;
+   [cell->_rateAudio stop];cell->_rateAudio=nil;
+  });
+ }else{
+  [_rateAudio stop];_rateAudio=nil;
+ }
  _speedBadge.hidden=YES;
  [self unlock];
 }
@@ -1372,7 +1406,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
 - (void)comments {if(self.commentsAction)self.commentsAction();}
 - (UIView *)authorTransitionSource {return _avatar.hidden?nil:_avatar;}
 - (UIView *)musicTransitionSource {return _musicAvatarAnchor;}
-- (BOOL)isWorkZoomed {return _workZoom>1.01;}
+- (BOOL)isWorkZoomed {return _zoomActive;}
 - (void)applyWorkZoom {
  CGAffineTransform zoom=CGAffineTransformMake(_workZoom,0,0,_workZoom,_workZoomOffset.x,_workZoomOffset.y);
  [CATransaction begin];
@@ -1380,49 +1414,64 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  [_playerLayer setAffineTransform:zoom];
  [_backgroundStill setAffineTransform:zoom];
  [_cover.layer setAffineTransform:zoom];
- for(DGImage *image in _images)[image.layer setAffineTransform:zoom];
+ [_photos.layer setAffineTransform:zoom];
  [CATransaction commit];
 }
 - (void)resetWorkZoom {
- if(_workZoom==1&&CGPointEqualToPoint(_workZoomOffset,CGPointZero))return;
+ if(!_zoomActive)return;
+ _zoomActive=NO;
+ _pinching=NO;
  _workZoom=1;
  _workZoomOffset=CGPointZero;
  [self applyWorkZoom];
- [self updateCleanShortcut];
+ [self cleanScreen:NO];
+ _ambient.hidden=NO;
+ _loadingSpinner.alpha=_message.alpha=1;
  [self setNeedsLayout];
  if(self.zoomChanged)self.zoomChanged();
 }
 - (void)pinchWork:(UIPinchGestureRecognizer *)gesture {
  switch(gesture.state){
   case UIGestureRecognizerStateBegan:{
-   if(_work.id.empty()||_core.state().pagingMotion||_compact)return;
+   if(_work.id.empty()||_core.state().pagingMotion||_compact||gesture.numberOfTouches<2)return;
    [self finishHoldBoost:@"zoom" restoreRate:YES];
-   _pinchStartZoom=_workZoom;
-   _pinchStartOffset=_workZoomOffset;
+   if(!_rateAudio.engaged){[_rateAudio stop];_rateAudio=nil;}
+   _pinching=YES;
    _pinchAnchor=[gesture locationInView:self.contentView];
-   break;
-  }
-  case UIGestureRecognizerStateChanged:{
-   if(_pinchStartZoom<=0)return;
-   const BOOL wasZoomed=self.isWorkZoomed;
-   const CGPoint point=[gesture locationInView:self.contentView],center=CGPointMake(CGRectGetMidX(self.contentView.bounds),CGRectGetMidY(self.contentView.bounds));
-   _workZoom=std::clamp(_pinchStartZoom*gesture.scale,1.,4.);
-   const CGFloat relative=_workZoom/_pinchStartZoom;
-   const CGFloat maxX=CGRectGetWidth(self.contentView.bounds)*(_workZoom-1)/2,maxY=CGRectGetHeight(self.contentView.bounds)*(_workZoom-1)/2;
-   _workZoomOffset=CGPointMake(std::clamp(point.x-center.x-relative*(_pinchAnchor.x-center.x-_pinchStartOffset.x),-maxX,maxX),
-                               std::clamp(point.y-center.y-relative*(_pinchAnchor.y-center.y-_pinchStartOffset.y),-maxY,maxY));
-   [self applyWorkZoom];
-   if(wasZoomed!=self.isWorkZoomed){
-    [self updateCleanShortcut];[self setNeedsLayout];
+   if(!_zoomActive){
+    _zoomActive=YES;
+    [self cleanScreen:YES];
+    _ambient.hidden=YES;
+    _loadingSpinner.alpha=_message.alpha=0;
+    [self updateCleanShortcut];
+    [self setNeedsLayout];
     if(self.zoomChanged)self.zoomChanged();
    }
+   [[fallthrough]];
+  }
+  case UIGestureRecognizerStateChanged:{
+   // The last finger alone is not a new pinch midpoint.
+   if(!_pinching||gesture.numberOfTouches!=2||!std::isfinite(gesture.scale))return;
+   const CGPoint point=[gesture locationInView:self.contentView];
+   const CGPoint center=_playerLayer.position;
+   const CGFloat next=std::clamp(_workZoom*gesture.scale,.25,4.);
+   const CGFloat relative=next/_workZoom;
+   // Leave room to move through 1x without snapping the midpoint to center.
+   const CGFloat travel=MAX(.5,fabs(next-1))/2;
+   const CGFloat maxX=CGRectGetWidth(_playerLayer.bounds)*travel;
+   const CGFloat maxY=CGRectGetHeight(_playerLayer.bounds)*travel;
+   _workZoomOffset=CGPointMake(std::clamp(point.x-center.x-relative*(_pinchAnchor.x-center.x-_workZoomOffset.x),-maxX,maxX),
+                               std::clamp(point.y-center.y-relative*(_pinchAnchor.y-center.y-_workZoomOffset.y),-maxY,maxY));
+   _workZoom=next;
+   _pinchAnchor=point;
+   gesture.scale=1;
+   [self applyWorkZoom];
    break;
   }
   case UIGestureRecognizerStateEnded:
   case UIGestureRecognizerStateCancelled:
   case UIGestureRecognizerStateFailed:
-   _pinchStartZoom=0;
-   if(!self.isWorkZoomed)[self resetWorkZoom];
+   _pinching=NO;
    break;
   default:break;
  }

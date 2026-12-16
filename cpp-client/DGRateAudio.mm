@@ -4,6 +4,7 @@
 #import <AVFoundation/AVSampleCursor.h>
 #import <QuartzCore/QuartzCore.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 
@@ -12,6 +13,7 @@
 @interface DGRateStream : NSObject
 - (instancetype)initWithAsset:(AVAsset *)asset track:(AVAssetTrack *)track time:(CMTime)time;
 - (void)read:(void (^)(AVAudioPCMBuffer *,double))completion;
+- (void)cancel;
 @end
 
 @implementation DGRateStream {
@@ -23,12 +25,14 @@
     AVAudioConverter *_converter;
     dispatch_queue_t _queue;
     BOOL _atEnd;
+    std::atomic_bool _cancelled;
 }
 - (instancetype)initWithAsset:(AVAsset *)asset track:(AVAssetTrack *)track time:(CMTime)time {
     if((self=[super init])){
         _asset=asset;
         _track=track;
         _start=time;
+        _cancelled.store(false);
         _queue=dispatch_queue_create("io.douglass.boost.audio",
             dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_USER_INITIATED,0));
     }
@@ -57,6 +61,10 @@
     return _converter&&_generator;
 }
 - (AVAudioPCMBuffer *)convert:(NSArray *)samples {
+    // AVAudioConverter holds its internal lock while calling the input block.
+    // Snapshot both formats here so the callback never re-enters the converter.
+    AVAudioFormat *inputFormat=_converter.inputFormat;
+    const BOOL atEnd=_atEnd;
     AVAudioPCMBuffer *pcm=[[AVAudioPCMBuffer alloc]initWithPCMFormat:_converter.outputFormat
                                                    frameCapacity:(AVAudioFrameCount)((samples.count+4)*2048)];
     if(!pcm)return nil;
@@ -66,14 +74,14 @@
         withInputFromBlock:^AVAudioBuffer *(AVAudioPacketCount count,AVAudioConverterInputStatus *status){
         *status=AVAudioConverterInputStatus_NoDataNow;
         if(index==samples.count){
-            if(self->_atEnd)*status=AVAudioConverterInputStatus_EndOfStream;
+            if(atEnd)*status=AVAudioConverterInputStatus_EndOfStream;
             return nil;
         }
         CMSampleBufferRef sample=(__bridge CMSampleBufferRef)samples[index++];
         CMBlockBufferRef data=CMSampleBufferGetDataBuffer(sample);
         size_t bytes=data?CMBlockBufferGetDataLength(data):0;
         if(!bytes||bytes>65536||CMSampleBufferGetNumSamples(sample)!=1){invalid=YES;return nil;}
-        AVAudioCompressedBuffer *packet=[[AVAudioCompressedBuffer alloc]initWithFormat:self->_converter.inputFormat
+        AVAudioCompressedBuffer *packet=[[AVAudioCompressedBuffer alloc]initWithFormat:inputFormat
             packetCapacity:1 maximumPacketSize:bytes];
         if(!packet||CMBlockBufferCopyDataBytes(data,0,bytes,packet.data)!=noErr){invalid=YES;return nil;}
         packet.byteLength=(uint32_t)bytes;
@@ -85,8 +93,10 @@
     if(invalid||result==AVAudioConverterOutputStatus_Error||!pcm.frameLength||index!=samples.count)return nil;
     return pcm;
 }
+- (void)cancel {_cancelled.store(true);}
 - (void)read:(void (^)(AVAudioPCMBuffer *,double))completion {
     dispatch_async(_queue,^{@autoreleasepool{
+        if(self->_cancelled.load())return;
         if(self->_atEnd||(!self->_converter&&![self prepare])){
             dispatch_async(dispatch_get_main_queue(),^{completion(nil,0);});return;
         }
@@ -94,6 +104,7 @@
         NSMutableArray *samples=[NSMutableArray arrayWithCapacity:28];
         const double start=CMTimeGetSeconds(self->_cursor.presentationTimeStamp);
         for(unsigned i=0;i<28;++i){
+            if(self->_cancelled.load()){[batch cancel];return;}
             AVSampleBufferRequest *request=[[AVSampleBufferRequest alloc]initWithStartCursor:self->_cursor];
             request.direction=AVSampleBufferRequestDirectionNone;
             CMSampleBufferRef sample=[self->_generator createSampleBufferForRequest:request addingToBatch:batch error:nil];
@@ -106,6 +117,7 @@
         }
         [batch makeDataReadyWithCompletionHandler:^(NSError *error){
             dispatch_async(self->_queue,^{@autoreleasepool{
+                if(self->_cancelled.load())return;
                 AVAudioPCMBuffer *buffer=error?nil:[self convert:samples];
                 dispatch_async(dispatch_get_main_queue(),^{completion(buffer,start);});
             }});
@@ -240,6 +252,7 @@
 - (void)stop {
     if(_stopped)return;
     _stopped=YES;
+    [_stream cancel];
     [_monitor invalidate];_monitor=nil;
     _node.volume=0;
     if(_engaged)_audioTrack.enabled=YES;

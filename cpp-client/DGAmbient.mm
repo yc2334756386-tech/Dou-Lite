@@ -13,7 +13,7 @@ static UIImage *DGMaskImage(NSData *bytes,size_t width,size_t height){
 }
 @implementation DGAmbient{
  AVPlayerItem *_item;__weak UIImageView *_image;__weak AVPlayerLayer *_videoLayer;NSTimer *_timer;
- CAGradientLayer *_gradient;BOOL _busy,_active,_adaptive,_transformRequested,_transformReady;NSUInteger _generation;UIImage *_previousImage;
+ CAGradientLayer *_gradient;BOOL _busy,_active,_adaptive,_transformRequested,_transformReady;NSUInteger _generation;__weak UIImage *_previousImage;
  CGRect _contrastRect;CGAffineTransform _trackTransform;CFTimeInterval _lastAmbient;
  std::shared_ptr<douglass::ContrastMap> _contrastMap;
 }
@@ -28,7 +28,7 @@ static UIImage *DGMaskImage(NSData *bytes,size_t width,size_t height){
  if(item==_item&&image==_image)return;
  [self resetContrast];DGReleaseVideoFrameCache(_item);
  _item=item;_image=image;_previousImage=nil;_trackTransform=CGAffineTransformIdentity;_transformRequested=NO;_transformReady=item==nil;_lastAmbient=0;
- if(_adaptive)[self loadTransform];
+ if(_active)[self restartTimer];
 }
 - (void)loadTransform{
  AVPlayerItem *item=_item;if(!item||_transformRequested)return;_transformRequested=YES;
@@ -40,13 +40,35 @@ static UIImage *DGMaskImage(NSData *bytes,size_t width,size_t height){
   }];
 }
 - (NSInteger)level{id value=[NSUserDefaults.standardUserDefaults objectForKey:@"douglass.ambient"];return value?MIN(4,MAX(0,[value integerValue])):1;}
-- (void)settings{_previousImage=nil;_gradient.hidden=[self level]==4;if(_active)[self sample];}
+- (void)settings {
+ _previousImage=nil;
+ _lastAmbient=0;
+ _gradient.hidden=[self level]==4;
+ if(_active)[self restartTimer];
+}
+- (void)setHidden:(BOOL)hidden {
+ if(self.hidden==hidden)return;
+ [super setHidden:hidden];
+ if(_active)[self restartTimer];
+}
 - (void)restartTimer{
- [_timer invalidate];_timer=nil;if(!_active)return;__weak DGAmbient *weak=self;
- _timer=[NSTimer timerWithTimeInterval:_adaptive?1./12:.65 repeats:YES block:^(NSTimer *timer){[weak sample];}];[NSRunLoop.mainRunLoop addTimer:_timer forMode:NSRunLoopCommonModes];[self sample];
+ [_timer invalidate];_timer=nil;
+ ++_generation;
+ if(!_active||(!_item&&!_image))return;
+ _gradient.hidden=[self level]==4;
+ if(self.hidden||(_gradient.hidden&&!_adaptive)){
+  DGReleaseVideoFrameCache(_item);
+  return;
+ }
+ if(_adaptive)[self loadTransform];
+ __weak DGAmbient *weak=self;
+ _timer=[NSTimer timerWithTimeInterval:_adaptive?1./12:.65 repeats:YES block:^(NSTimer *timer){[weak sample];}];
+ _timer.tolerance=_adaptive?.008:.10;
+ [NSRunLoop.mainRunLoop addTimer:_timer forMode:NSRunLoopCommonModes];
+ [self sample];
 }
 - (void)active:(BOOL)active{if(_active==active)return;_active=active;[self restartTimer];}
-- (void)adaptive:(BOOL)enabled{if(_adaptive==enabled)return;_adaptive=enabled;if(enabled)[self loadTransform];[self restartTimer];}
+- (void)adaptive:(BOOL)enabled{if(_adaptive==enabled)return;_adaptive=enabled;[self restartTimer];}
 - (void)contrastInRect:(CGRect)region playerLayer:(AVPlayerLayer *)layer{
  if(CGRectEqualToRect(region,_contrastRect)&&layer==_videoLayer)return;_contrastRect=region;_videoLayer=layer;[self resetContrast];
 }

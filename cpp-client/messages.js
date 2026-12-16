@@ -9,18 +9,32 @@
   const c=fiberValue(element,'conversation');
   return String(c?.id||element.getAttribute('data-id')||(element.innerText||'').split('\n')[0]);
  };
+ const conversationTitle=()=>document.querySelector(
+  '#ei-conversation-header-info [class*="RightPanelHeadertitle"], [class*="RightPanelHeaderconvHeader"] [class*="RightPanelHeadertitle"]'
+ );
+ const conversationName=row=>row.querySelector('[class*="conversationConversationItemtitle"]')?.textContent?.trim()||
+   (row.innerText||'').split('\n')[0].trim();
  const currentConversation=(params,allowName)=>{
-  const header=document.getElementById('ei-conversation-header-title-bar');
+  const title=conversationTitle();
+  const header=document.getElementById('ei-conversation-header-info')||document.querySelector('[class*="RightPanelHeaderconvHeader"]');
   const input=document.querySelector('[class*="messageMsgInputinputRow"] [contenteditable]');
-  const viewID=fiberValue(header,'conversation')?.id??fiberValue(input,'conversation')?.id;
+  const pane=document.querySelector('[class*="messageMessageListwrapper"]');
+  const viewID=fiberValue(header,'conversation')?.id??fiberValue(input,'conversation')?.id??
+   fiberValue(pane,'conversation')?.id??fiberValue(title,'conversation')?.id;
   if(viewID!=null)return String(viewID)===params.id;
-  const selected=conversations().filter(row=>row.getAttribute('aria-selected')==='true'||/(?:isSelected|itemActive|itemSelected)/i.test(row.className));
-  if(selected.length===1)return conversationID(selected[0])===params.id;
+  const rows=conversations();
+  const selected=rows.filter(row=>row.getAttribute('aria-selected')==='true'||/(?:isSelected|itemActive|itemSelected|isActive)/i.test(row.className));
+  const displayed=title?.textContent?.trim();
   const name=params.name?.trim();
-  return !!(allowName&&name&&header?.textContent?.trim()===name&&
-   conversations().filter(row=>row.querySelector('[class*="conversationConversationItemtitle"]')?.textContent?.trim()===name).length===1);
+  if(selected.length===1){
+   if(conversationID(selected[0])!==params.id)return false;
+   return displayed?displayed===name:allowName&&!!(pane||input);
+  }
+  if(!allowName||!name||displayed!==name)return false;
+  const named=rows.filter(row=>conversationName(row)===name);
+  return named.length===1&&conversationID(named[0])===params.id;
  };
- const selectConversation=async identifier=>{
+ const selectConversation=async (identifier,request)=>{
   const find=()=>{const matches=conversations().filter(row=>conversationID(row)===identifier);return matches.length===1?matches[0]:null;};
   let row=find();
   if(!row){
@@ -31,18 +45,23 @@
     for(let page=0;page<32&&!row;page++){
      scroll.dispatchEvent(new Event('scroll',{bubbles:true}));
      await delay(140);
+     if(request!==window.__dgOpenRequest)return false;
      row=find();
      if(row||scroll.scrollTop+scroll.clientHeight>=scroll.scrollHeight-2)break;
      scroll.scrollTop+=Math.max(160,scroll.clientHeight*.8);
     }
    }
   }
-  if(!row)return false;
+  if(!row||request!==window.__dgOpenRequest)return false;
   // DouDuo follows the website's mouse-down interaction when choosing a conversation.
   row.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));
   return true;
  };
- const messageRows=()=>[...document.querySelectorAll('[data-e2e="message-item"]')];
+ const messageRows=()=>{
+  const panel=document.querySelector('[class*="messageMessageListlist"]')||document;
+  const rows=[...panel.querySelectorAll('[data-e2e="message-item"]')];
+  return rows.length||panel===document?rows:[...panel.querySelectorAll('[data-message-id], [class*="MessageItemwrapper"], .bubble')];
+ };
  const decoded=message=>{try{return message?.parsedContent||JSON.parse(message?.content||'{}')||{};}catch(_){return {};}};
  const photo=element=>{const images=[...element.querySelectorAll('img')].filter(image=>!/avatar|emoji/i.test(String(image.className))&&image.naturalWidth>50);const image=images[0];if(!image)return '';if(/^https?:/.test(image.src)||image.src.startsWith('data:image/'))return image.src;try{const canvas=document.createElement('canvas');const scale=Math.min(1,900/Math.max(image.naturalWidth,image.naturalHeight));canvas.width=image.naturalWidth*scale;canvas.height=image.naturalHeight*scale;canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);return canvas.toDataURL('image/jpeg',.8);}catch(_){return '';}};
  const readMessages=(uid)=>messageRows().slice(-150).map((element,index)=>{const message=fiberValue(element,'message')||{},content=decoded(message);let text=typeof content.text==='string'?content.text:typeof message.text==='string'?message.text:'';if(!text)text=element.innerText?.trim()||'';const sender=String(message.sender||message.senderId||message.senderUid||'');const mine=message.isSelf===true||message.isMe===true||!!(uid&&sender===uid)||/message-item.*right|selfMessage|isSelf|messageItemSelf/i.test(element.className);return {id:String(message.serverId||message.clientId||message.id||element.getAttribute('data-message-id')||index),text,image:photo(element),mine};}).filter(item=>item.text||item.image);
@@ -51,7 +70,7 @@
    if(!location.pathname.startsWith('/chat')||(!conversations().length&&document.querySelector('[data-e2e="login-modal"],[class*="login-mask"]')))
     return {error:'私信页面需要重新登录',requiresLogin:true};
    if(action==='list'){
-    const rows=conversations();const items=rows.map(element=>{const c=fiberValue(element,'conversation')||{};const name=element.querySelector('[class*="conversationConversationItemtitle"]')?.textContent?.trim()||(element.innerText||'').split('\n')[0]||'';
+    const rows=conversations();const items=rows.map(element=>{const c=fiberValue(element,'conversation')||{};const name=conversationName(element);
      const badge=element.querySelector('[class*="UnReadCount"],[class*="UnreadCount"],[class*="unreadCount"],[class*="badge-count"],[class*="unreadDot"],[class*="UnReadDot"]'),text=badge?.textContent?.trim()||'';
      const raw=c.unreadCount??c.unread_count??c.unReadCount??c.unreadMessageCount,unreadCount=raw!=null&&Number.isFinite(Number(raw))?Math.max(0,Number(raw)):parseInt(text,10)||0;
      const rect=badge?.getBoundingClientRect(),visible=!!(badge&&rect.width>0&&rect.height>0&&getComputedStyle(badge).display!=='none'&&getComputedStyle(badge).visibility!=='hidden');
@@ -62,25 +81,32 @@
     window.__dgChatID=null;
     const request=window.__dgOpenRequest=(window.__dgOpenRequest||0)+1;
     const previousEditor=document.querySelector('[class*="messageMsgInputinputRow"] [contenteditable]');
-    const previousTitle=document.getElementById('ei-conversation-header-title-bar')?.textContent?.trim();
-    const alreadyOpen=params.id===window.__dgLastOpenID&&previousTitle?.includes(params.name||'');
-    if(!await selectConversation(params.id))return {error:'会话暂未加载，请刷新会话列表'};
-    for(let attempt=0;attempt<22;attempt++){
+    const previousTitle=conversationTitle()?.textContent?.trim();
+    const alreadyOpen=params.id===window.__dgLastOpenID&&currentConversation(params,true);
+    if(!alreadyOpen&&!await selectConversation(params.id,request))return {error:'找不到该会话，请刷新会话列表',reason:'row_missing'};
+    for(let attempt=0;attempt<35;attempt++){
      await delay(120);
      if(request!==window.__dgOpenRequest)return {error:'会话已变化，请重新打开'};
-     const title=document.getElementById('ei-conversation-header-title-bar');
+     const title=conversationTitle();
      const editor=document.querySelector('[class*="messageMsgInputinputRow"] [contenteditable]');
      const settled=alreadyOpen||editor!==previousEditor||title?.textContent?.trim()!==previousTitle||attempt>=9;
-     if(currentConversation(params,settled)&&(editor||attempt>=9)){
+     if(currentConversation(params,settled)&&(editor||messageRows().length||attempt>=12)){
       window.__dgLastOpenID=window.__dgChatID=params.id;
       return {items:readMessages(params.uid||'')};
      }
     }
-    return {error:'正在读取会话，请稍后刷新'};
+    return {error:'会话未能打开，点右上角重试',reason:conversationTitle()?'identity_unconfirmed':'header_missing'};
    }
-   if(window.__dgChatID!==params.id||!currentConversation(params,true))return {error:'私信会话已变化，请重新打开'};
+   if(window.__dgChatID!==params.id||!currentConversation(params,true))return {error:'私信会话已变化，请重新打开',reason:'chat_changed'};
    if(action==='messages')return {items:readMessages(params.uid||'')};
-   if(action==='older'){const container=document.querySelector('[class*="messageChatList"],[class*="MessageList"],[class*="messageList"]');const scroll=container&&[container,...container.querySelectorAll('div')].find(e=>e.scrollHeight>e.clientHeight+40);if(scroll)scroll.scrollTop=0;await delay(500);return {items:readMessages(params.uid||'')};}
+   if(action==='older'){
+    const container=document.querySelector('[class*="messageMessageListlist"],[class*="messageChatList"],[class*="MessageList"],[class*="messageList"]');
+    const scroll=container&&[container,...container.querySelectorAll('div')].find(e=>e.scrollHeight>e.clientHeight+40);
+    if(scroll)scroll.scrollTop=0;
+    await delay(500);
+    if(window.__dgChatID!==params.id||!currentConversation(params,true))return {error:'会话已变化，请重新打开'};
+    return {items:readMessages(params.uid||'')};
+   }
    if(action==='send'){
     if(window.__dgChatID!==params.id)return {error:'会话已变化，未发送'};
     const row=document.querySelector('[class*="messageMsgInputinputRow"]'),element=row?.querySelector('[contenteditable]');

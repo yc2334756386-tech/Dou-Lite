@@ -151,7 +151,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 - (void)viewDidLoad {
     [super viewDidLoad];self.view.backgroundColor=UIColor.blackColor;_foreground=YES;_locationRequested=[NSMutableSet set];
     UICollectionViewFlowLayout *layout=[UICollectionViewFlowLayout new];layout.minimumLineSpacing=0;layout.minimumInteritemSpacing=0;
-    _collection=[[UICollectionView alloc] initWithFrame:self.view.bounds collectionViewLayout:layout];_collection.backgroundColor=UIColor.blackColor;_collection.pagingEnabled=YES;_collection.showsVerticalScrollIndicator=NO;_collection.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;_collection.dataSource=self;_collection.delegate=self;_collection.alwaysBounceVertical=YES;_collection.scrollsToTop=NO;[_collection.panGestureRecognizer addTarget:self action:@selector(feedPanState:)];
+    _collection=[[UICollectionView alloc] initWithFrame:self.view.bounds collectionViewLayout:layout];_collection.backgroundColor=UIColor.blackColor;_collection.pagingEnabled=YES;_collection.panGestureRecognizer.maximumNumberOfTouches=1;_collection.showsVerticalScrollIndicator=NO;_collection.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;_collection.dataSource=self;_collection.delegate=self;_collection.alwaysBounceVertical=YES;_collection.scrollsToTop=NO;[_collection.panGestureRecognizer addTarget:self action:@selector(feedPanState:)];
     _workScene=[[UIView alloc]initWithFrame:self.view.bounds];
     _workScene.backgroundColor=UIColor.blackColor;
     [self.view addSubview:_workScene];
@@ -1061,7 +1061,14 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  if(_pagingMotion)[self playDominantPage];
  if(path.item==_current&&!_pagingMotion){__weak DGFeed *weak=self;dispatch_async(dispatch_get_main_queue(),^{[weak activate];});}
 }
-- (void)collectionView:(UICollectionView *)collectionView didEndDisplayingCell:(UICollectionViewCell *)cell forItemAtIndexPath:(NSIndexPath *)path{if(_pagingMotion)[_departingCells addObject:(DGFeedCell *)cell];[(DGFeedCell *)cell active:NO];[(DGFeedCell *)cell discardInactiveMedia];if(cell==_pagingPlaybackCell)_pagingPlaybackCell=nil;}
+- (void)collectionView:(UICollectionView *)collectionView didEndDisplayingCell:(UICollectionViewCell *)cell forItemAtIndexPath:(NSIndexPath *)path{
+ DGFeedCell *departing=(DGFeedCell *)cell;
+ if(_pagingMotion)[_departingCells addObject:departing];
+ [departing active:NO];
+ [departing resetWorkZoom];
+ [departing discardInactiveMedia];
+ if(cell==_pagingPlaybackCell)_pagingPlaybackCell=nil;
+}
 - (void)showComments:(NSString *)workID {
  if(_comments){[self closeComments];return;}
  _closingComments=NO;
@@ -1266,7 +1273,6 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 - (void)search {
  if(self.presentedViewController)return;
  UIViewController *page=DGMakeSearch(_bridge);
- DGFocusSearchOnArrival(page);
  [self presentPage:page zoomSource:nil searchSource:_search.glass];
 }
 - (void)updateMessageBadge {

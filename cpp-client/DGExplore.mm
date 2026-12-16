@@ -677,7 +677,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 - (NSUInteger)workColumns;
 - (void)reloadListForWorkReturn:(BOOL)returning;
 - (UIView *)searchTransitionBar;
-- (void)focusSearchOnArrival;
+- (CGRect)zoomAlignmentInView:(UIView *)view;
 @property(nonatomic,copy) NSString *sec;
 @property(nonatomic,copy) NSString *uid;
 @property(nonatomic,copy) NSString *displayName;
@@ -720,7 +720,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     UISearchBar *_librarySearch;
     DGSearchEntry *_libraryEntry;
     UIButton *_libraryShade;
-    BOOL _libraryExpanded,_focusSearchOnArrival;
+    BOOL _libraryExpanded;
     CGFloat _restingLibraryCollapse;
     __weak UIViewController *_libraryReturnPlayer;
     NSString *_libraryReturnAnchor;
@@ -753,6 +753,10 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
         [self updateProfileSearchButton];
     }
     _table=[[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];_table.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    if(_mode==DGExploreProfile){
+        _table.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
+        _table.autoresizingMask=UIViewAutoresizingNone;
+    }
     _table.backgroundColor=UIColor.clearColor;_table.dataSource=self;_table.delegate=self;_table.separatorStyle=UITableViewCellSeparatorStyleNone;
     _table.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;_table.showsVerticalScrollIndicator=NO;_table.sectionHeaderTopPadding=0;
     if(@available(iOS 26.0,*))_table.topEdgeEffect.style=UIScrollEdgeEffectStyle.softStyle;
@@ -820,9 +824,8 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     else if(_mode==DGExploreMusic){[self seedKnownMusicWorks];[self updateMusicHeader];if([self.music[@"contextWork"]isKindOfClass:NSDictionary.class])[self resolveMusicIdentifier];else{[self loadMusicDetail];[self loadPage];}}
     else [self loadPage];
 }
-- (void)viewDidAppear:(BOOL)animated{[super viewDidAppear:animated];if(_mode==DGExploreSearch&&!_searchFlow.showingResults())[self resumeDiscovery];if(_focusSearchOnArrival){_focusSearchOnArrival=NO;[_search becomeFirstResponder];}DGSaveNavigationResume(self.view.window);[self locateIfNeeded];if(_libraryQuery.length&&_page.hasMore()&&(_selectedTab!=0||![self listed].count))[self loadPage];__weak DGExplore *weak=self;dispatch_async(dispatch_get_main_queue(),^{DGAfterAnimations(^{DGExplore *view=weak;if(view&&view->_workCountsChanged&&view.navigationController.topViewController==view){view->_workCountsChanged=NO;[view reloadList];}});});}
+- (void)viewDidAppear:(BOOL)animated{[super viewDidAppear:animated];if(_mode==DGExploreSearch&&!_searchFlow.showingResults())[self resumeDiscovery];DGSaveNavigationResume(self.view.window);[self locateIfNeeded];if(_libraryQuery.length&&_page.hasMore()&&(_selectedTab!=0||![self listed].count))[self loadPage];__weak DGExplore *weak=self;dispatch_async(dispatch_get_main_queue(),^{DGAfterAnimations(^{DGExplore *view=weak;if(view&&view->_workCountsChanged&&view.navigationController.topViewController==view){view->_workCountsChanged=NO;[view reloadList];}});});}
 - (UIView *)searchTransitionBar {return _searchHeader.barView;}
-- (void)focusSearchOnArrival {_focusSearchOnArrival=YES;}
 - (NSDictionary *)dgResumeState {
  if(!_table)return self.resumeData;
  const NSUInteger scale=[self peopleRows]||[self musicRows]?1:[self workColumns];
@@ -873,7 +876,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     if(_libraryQuery.length)[self updateLibraryProgress];
-    [self.navigationController setNavigationBarHidden:_mode==DGExploreSearch animated:animated];
+    [self.navigationController setNavigationBarHidden:_mode==DGExploreSearch animated:animated&&_mode!=DGExploreProfile];
     if(_workCountsChanged&&!self.transitionCoordinator){_workCountsChanged=NO;[self reloadList];}
     id<UIViewControllerTransitionCoordinator> transition=self.transitionCoordinator;
     UIViewController *workPlayer=_zoomPlayer;
@@ -1265,7 +1268,38 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     }
     [self layoutHeader];_table.tableHeaderView=_header;
 }
-- (void)viewDidLayoutSubviews{[super viewDidLayoutSubviews];[self layoutHeader];if(_locateGlass){CGFloat width=self.view.bounds.size.width;_locateGlass.frame=CGRectMake(MAX(16,width-188),self.view.bounds.size.height-self.view.safeAreaInsets.bottom-60,172,44);_locateButton.frame=_locateGlass.bounds;}
+- (void)layoutProfileViewport {
+ if(_mode!=DGExploreProfile||!_table)return;
+ const CGRect bounds=self.view.bounds;
+ const UIEdgeInsets safe=self.view.safeAreaInsets;
+ const CGFloat screenTop=self.view.window.safeAreaInsets.top;
+ const CGFloat navigationHeight=CGRectGetHeight(self.navigationController.navigationBar.bounds);
+ const CGFloat top=MAX(safe.top,screenTop+navigationHeight);
+ const CGRect viewport=CGRectMake(0,top,CGRectGetWidth(bounds),MAX(0,CGRectGetHeight(bounds)-top));
+ const UIEdgeInsets inset=UIEdgeInsetsMake(0,0,safe.bottom+(_locateGlass?76:0),0);
+ if(!UIEdgeInsetsEqualToEdgeInsets(_table.contentInset,inset))_table.contentInset=inset;
+ // A work zoom can animate the table transform. Bounds and center stay in
+ // the profile coordinate space throughout an interrupted transition.
+ if(!CGSizeEqualToSize(_table.bounds.size,viewport.size))
+  _table.bounds=(CGRect){_table.bounds.origin,viewport.size};
+ _table.center=CGPointMake(CGRectGetMidX(viewport),CGRectGetMidY(viewport));
+}
+- (void)viewIsAppearing:(BOOL)animated {
+ [super viewIsAppearing:animated];
+ if(_mode==DGExploreProfile)[UIView performWithoutAnimation:^{
+  [self layoutProfileViewport];
+  [self layoutHeader];
+  [self->_table layoutIfNeeded];
+ }];
+}
+- (CGRect)zoomAlignmentInView:(UIView *)view {
+ if(!_avatar.superview||_avatar.hidden||![_avatar isDescendantOfView:view])return CGRectNull;
+ CGRect rect=[_avatar convertRect:_avatar.bounds toView:view];
+ CGRect viewport=[_table convertRect:_table.bounds toView:view];
+ if(CGRectIsEmpty(rect)||!CGRectContainsRect(viewport,rect))return CGRectNull;
+ return rect;
+}
+- (void)viewDidLayoutSubviews{[super viewDidLayoutSubviews];[self layoutProfileViewport];[self layoutHeader];if(_locateGlass){CGFloat width=self.view.bounds.size.width;_locateGlass.frame=CGRectMake(MAX(16,width-188),self.view.bounds.size.height-self.view.safeAreaInsets.bottom-60,172,44);_locateButton.frame=_locateGlass.bounds;}
  if(_restoreListPosition&&_table.bounds.size.width>0){
   _restoreListPosition=NO;[_table layoutIfNeeded];CGFloat offset=[self.resumeData[@"offset"]doubleValue];NSString *anchor=DGValue(self.resumeData[@"anchorID"]);NSArray *records=[self listed];
   BOOL people=[self peopleRows];NSUInteger found=[records indexOfObjectPassingTest:^BOOL(NSDictionary *record,NSUInteger i,BOOL *stop){return anchor.length&&[DGValue(record[people?@"sec":@"id"])isEqualToString:anchor];}];
@@ -1290,7 +1324,10 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     if(_mode==DGExploreFollowing){_name.frame=CGRectMake(20,10,width-40,36);_signature.frame=CGRectMake(20,52,width-40,32);return;}
     _avatar.frame=CGRectMake(20,16,78,78);_avatar.layer.cornerRadius=_mode==DGExploreMusic?18:39;
     _name.frame=CGRectMake(115,15,MAX(30,width-135),60);_signature.frame=CGRectMake(20,111,width-40,38);
-    _stats.frame=CGRectMake(115,80,MAX(30,width-135),20);_context.frame=CGRectMake(20,_mode==DGExploreProfile?190:160,width-40,33);
+    if(_mode!=DGExploreProfile){
+        _stats.frame=CGRectMake(115,80,MAX(30,width-135),20);
+        _context.frame=CGRectMake(20,160,width-40,33);
+    }
     if(_mode==DGExploreProfile){
         _signature.frame=CGRectMake(20,104,width-40,profile.signatureHeight);
         CGFloat followWidth=MAX(66,MIN(100,[_followingButton sizeThatFits:CGSizeMake(100,28)].width+10));
@@ -2375,6 +2412,13 @@ UIViewController *DGMakeProfile(DGBridge *bridge,NSString *sec,NSString *name,NS
 void DGApplyProfileZoom(UIViewController *page,UIView *source){
  if(!source||UIAccessibilityIsReduceMotionEnabled())return;
  UIZoomTransitionOptions *options=[UIZoomTransitionOptions new];
+ options.alignmentRectProvider=^CGRect(UIZoomTransitionAlignmentRectContext *context){
+  UIViewController *zoomed=context.zoomedViewController;
+  UIViewController *content=[zoomed isKindOfClass:UINavigationController.class]?
+      ((UINavigationController *)zoomed).topViewController:zoomed;
+  if(![content isKindOfClass:DGExplore.class])return CGRectNull;
+  return [(DGExplore *)content zoomAlignmentInView:zoomed.view];
+ };
  options.dimmingVisualEffect=[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
  __weak UIView *anchor=source;
  page.preferredTransition=[UIViewControllerTransition zoomWithOptions:options sourceViewProvider:^UIView *(UIZoomTransitionSourceViewProviderContext *context){
@@ -2388,7 +2432,6 @@ CGFloat DGSearchBarCollapse(UIView *header){return [(DGSearchHeader *)header col
 void DGLayoutSearchTransitionBar(UIView *header,CGRect frame,CGFloat collapse){
     [(DGSearchHeader *)header layoutBarInFrame:frame collapse:collapse];
 }
-void DGFocusSearchOnArrival(UIViewController *page){[(DGExplore *)page focusSearchOnArrival];}
 UIViewController *DGMakeMusic(DGBridge *bridge,NSDictionary *music){DGExplore *view=[[DGExplore alloc] initWithBridge:bridge mode:DGExploreMusic];view.music=music?:@{};return view;}
 UIViewController *DGMakeFollowing(DGBridge *bridge,NSString *sec,NSString *uid){DGExplore *view=[[DGExplore alloc] initWithBridge:bridge mode:DGExploreFollowing];view.sec=sec?:@"";view.uid=uid?:@"";return view;}
 UIViewController *DGMakeResumedExplore(DGBridge *bridge,NSDictionary *state){

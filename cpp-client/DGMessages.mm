@@ -27,8 +27,18 @@
  if(_loading)return;
  const NSUInteger revision=++_pageRevision;
  _loading=YES;_ready=NO;_failure=nil;
+ __weak DGChatService *weak=self;
+ dispatch_after(dispatch_time(DISPATCH_TIME_NOW,20*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+  DGChatService *service=weak;
+  if(!service.loading||service.pageRevision!=revision)return;
+  ++service.pageRevision;
+  service.loading=NO;
+  service.failure=@"私信连接超时，点右上角刷新";
+  [service.web stopLoading];
+  DGDiagnostic(@"inbox.timeout",@"navigation");
+ });
  DGSessionPrepare(_web,YES,^{
-  if(revision!=self->_pageRevision)return;
+  if(revision!=self->_pageRevision||!self->_loading)return;
   NSURL *url=[NSURL URLWithString:@"https://www.douyin.com/chat"];
   [self->_web loadRequest:[NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadRevalidatingCacheData timeoutInterval:25]];
  });
@@ -60,7 +70,7 @@
   DGDiagnostic(@"inbox.timeout",action);
   deliver(nil,[action isEqualToString:@"send"]?@"发送状态未确认，请查看会话":@"私信读取超时，请刷新");
  });
- [_web callAsyncJavaScript:@"return window.DGChat ? await window.DGChat.request(action,params) : {error:'私信页面尚未就绪'};"
+ [_web callAsyncJavaScript:@"return window.DGChat ? await window.DGChat.request(action,params) : {error:'私信页面尚未就绪',reason:'script_missing'};"
                   arguments:@{@"action":action,@"params":parameters} inFrame:nil inContentWorld:WKContentWorld.pageWorld
           completionHandler:^(id value,NSError *error){
   if(!pending)return;
@@ -68,7 +78,12 @@
   NSDictionary *result=[value isKindOfClass:NSDictionary.class]?value:nil;
   NSString *message=[result[@"error"] isKindOfClass:NSString.class]?result[@"error"]:nil;
   if(error||!result)message=@"私信页面读取失败，请刷新";
-  if(message)DGDiagnostic(@"inbox.read",[NSString stringWithFormat:@"action=%@ code=%ld",action,(long)error.code]);
+  if(message){
+   NSString *reason=result[@"reason"];
+   if(!reason||![@[@"row_missing",@"identity_unconfirmed",@"header_missing",@"chat_changed",@"script_missing"] containsObject:reason])
+    reason=[result[@"requiresLogin"] boolValue]?@"login":@"unavailable";
+   DGDiagnostic(@"inbox.read",[NSString stringWithFormat:@"action=%@ code=%ld reason=%@",action,(long)error.code,reason]);
+  }
   deliver(result,message);
  }];
 }
@@ -96,8 +111,13 @@
 @property(nonatomic) BOOL embedded;
 @property(nonatomic,copy) void (^navigate)(UIViewController *);
 @end
-@implementation DGMessages{UITableView *_table;NSArray *_rows;NSTimer *_timer;UILabel *_empty,*_syncLabel;UIStackView *_syncStatus;UIActivityIndicatorView *_syncSpinner;NSDate *_lastSynced;NSString *_syncError,*_noticeError;UIRefreshControl *_refresh;UIVisualEffectView *_composer;UITextView *_input;UIButton *_send;BOOL _busy,_sending,_opened,_visible,_positioned,_noticeBusy,_waitingForInbox;CGFloat _keyboard;NSArray<UIView *> *_noticeDots;BOOL _syncActive;__weak UIView *_syncHost;NSUInteger _listRetry;}
+@implementation DGMessages{UITableView *_table;NSArray *_rows;NSTimer *_timer;UILabel *_empty,*_syncLabel;UIStackView *_syncStatus;UIActivityIndicatorView *_syncSpinner;NSDate *_lastSynced;NSString *_syncError,*_noticeError;UIRefreshControl *_refresh;UIVisualEffectView *_composer;UITextView *_input;UIButton *_send;BOOL _busy,_sending,_opened,_visible,_positioned,_noticeBusy,_waitingForInbox;CGFloat _keyboard;NSArray<UIView *> *_noticeDots;BOOL _syncActive;__weak UIView *_syncHost;NSUInteger _listRetry;
+ NSString *_scope;
+ NSUInteger _openFailures,_retryRevision;
+ BOOL _pollPaused;
+}
 - (void)viewDidLoad{
+ _scope=[DGCurrentFeedScope() copy];
  [super viewDidLoad];if(self.embedded)self.view.backgroundColor=UIColor.clearColor;else DGStyleSurface(self.view,NO,1);if(!_service)_service=[DGChatService new];_rows=Array(DGReadInboxCache([self cacheKey])[@"items"]);self.title=self.conversation?Text(String(self.conversation[@"name"])):@"信息";
  _table=[[UITableView alloc]initWithFrame:self.view.bounds style:UITableViewStylePlain];_table.backgroundColor=UIColor.clearColor;_table.separatorStyle=UITableViewCellSeparatorStyleNone;_table.rowHeight=self.conversation?UITableViewAutomaticDimension:82;_table.estimatedRowHeight=72;_table.dataSource=self;_table.delegate=self;_table.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;[_table registerClass:DGConversationCell.class forCellReuseIdentifier:@"conversation"];[_table registerClass:DGChatBubble.class forCellReuseIdentifier:@"message"];[self.view addSubview:_table];
  _table.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;_syncSpinner=[[UIActivityIndicatorView alloc]initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];_syncSpinner.color=UIColor.secondaryLabelColor;_syncSpinner.hidesWhenStopped=YES;_syncLabel=Label(12,UIFontWeightRegular);_syncLabel.textColor=UIColor.secondaryLabelColor;_syncStatus=[[UIStackView alloc]initWithArrangedSubviews:@[_syncSpinner,_syncLabel]];_syncStatus.axis=UILayoutConstraintAxisHorizontal;_syncStatus.alignment=UIStackViewAlignmentCenter;_syncStatus.spacing=7;[self.view addSubview:_syncStatus];[self updateSyncStatus];
@@ -106,6 +126,7 @@
  if(self.conversation){_composer=Glass(22);[self.view addSubview:_composer];_input=[UITextView new];_input.backgroundColor=UIColor.clearColor;_input.textColor=UIColor.labelColor;_input.font=[UIFont systemFontOfSize:16];_input.delegate=self;_input.accessibilityLabel=@"输入消息";[_composer.contentView addSubview:_input];_send=Symbol(@"arrow.up.circle.fill",self,@selector(send));_send.accessibilityLabel=@"发送";[_composer.contentView addSubview:_send];[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboard:) name:UIKeyboardWillChangeFrameNotification object:nil];}
  else{UIView *header=[[UIView alloc]initWithFrame:CGRectMake(0,0,self.view.bounds.size.width,154)];NSMutableArray *dots=[NSMutableArray array];NSArray *titles=@[@"新的关注",@"互动消息"],*subtitles=@[@"查看新粉丝与关注动态",@"评论、赞与提到我的消息"],*icons=@[@"person.2.fill",@"bubble.left.and.bubble.right.fill"];for(NSInteger index=0;index<2;index++){UIButton *button=[UIButton buttonWithType:UIButtonTypeCustom];button.tag=index;button.frame=CGRectMake(0,index*76,self.view.bounds.size.width,76);button.autoresizingMask=UIViewAutoresizingFlexibleWidth;[button addTarget:self action:@selector(noticeCategory:) forControlEvents:UIControlEventTouchUpInside];UIView *circle=[[UIView alloc]initWithFrame:CGRectMake(18,13,50,50)];circle.backgroundColor=index?UIColor.systemPinkColor:UIColor.systemBlueColor;circle.layer.cornerRadius=25;circle.userInteractionEnabled=NO;UIImageView *icon=[[UIImageView alloc]initWithImage:[UIImage systemImageNamed:icons[index]]];icon.tintColor=UIColor.whiteColor;icon.contentMode=UIViewContentModeScaleAspectFit;icon.frame=CGRectMake(12,12,26,26);[circle addSubview:icon];[button addSubview:circle];UILabel *title=Label(16,UIFontWeightSemibold);title.frame=CGRectMake(82,13,self.view.bounds.size.width-120,24);title.text=titles[index];[button addSubview:title];UILabel *subtitle=Label(12,UIFontWeightRegular);subtitle.textColor=UIColor.secondaryLabelColor;subtitle.frame=CGRectMake(82,42,self.view.bounds.size.width-120,20);subtitle.text=subtitles[index];[button addSubview:subtitle];UIView *dot=[[UIView alloc]initWithFrame:CGRectMake(17,12,9,9)];dot.backgroundColor=UIColor.systemRedColor;dot.layer.cornerRadius=4.5;dot.userInteractionEnabled=NO;dot.hidden=YES;dot.isAccessibilityElement=YES;dot.accessibilityLabel=index?@"有新的互动消息":@"有新的关注";[button addSubview:dot];[dots addObject:dot];[header addSubview:button];}_noticeDots=dots;_table.tableHeaderView=header;self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc]initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(close)];__weak DGMessages *weak=self;[_bridge request:@"profile" parameters:@{} completion:^(NSDictionary *result,NSString *error){if(!error)weak.uid=Text(String(result[@"uid"]));}];}
  if(_rows.count)_empty.text=@"";
+ _send.enabled=NO;
  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateUnreadIndicators) name:@"DGInboxUnreadChanged" object:nil];
  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(inboxPreferencesChanged) name:@"DGInboxPreferencesChanged" object:nil];[self updateUnreadIndicators];
 }
@@ -156,9 +177,12 @@
 - (void)updateSyncStatus{
  BOOL active=(_visible||_syncActive)&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
  BOOL signedOut=!self.conversation&&[DGCurrentFeedScope() isEqualToString:@"anonymous"];
- BOOL connecting=!_service.ready&&!_service.failure,syncing=active&&!signedOut&&(connecting||_service.loading||_busy||_noticeBusy||_waitingForInbox);NSString *text;
+ BOOL connecting=!_service.ready&&!_service.failure;
+ BOOL syncing=active&&!signedOut&&!_pollPaused&&(connecting||_service.loading||(_busy&&!_opened)||_noticeBusy||_waitingForInbox);
+ NSString *text;
  if(signedOut)text=@"登录后同步消息";
  else if(!active)text=@"同步已暂停";
+ else if(_pollPaused)text=_syncError;
  else if(connecting)text=_rows.count?@"正在连接消息服务…（已显示缓存）":@"正在连接消息服务…";
  else if(syncing)text=_rows.count&&!_lastSynced?@"正在同步…（已显示缓存）":@"正在同步…";
  else if(_service.failure||_syncError)text=_service.failure?:_syncError;
@@ -171,15 +195,22 @@
 - (void)keyboard:(NSNotification *)note{CGRect rect=[self.view convertRect:[note.userInfo[UIKeyboardFrameEndUserInfoKey]CGRectValue] fromView:nil];_keyboard=MAX(0,self.view.bounds.size.height-rect.origin.y);[self.view setNeedsLayout];[self.view layoutIfNeeded];}
 - (void)close{[self dismissViewControllerAnimated:YES completion:^{[NSNotificationCenter.defaultCenter postNotificationName:@"DGResumePlayback" object:nil];}];}
 - (void)refresh {
+ if(_busy||_sending){[_refresh endRefreshing];return;}
+ if(![self checkScope])return;
+ if(_pollPaused&&self.conversation)[_service reload];
+ ++_retryRevision;
+ _pollPaused=NO;
+ _openFailures=0;
+ _listRetry=0;
+ _syncError=nil;
  if(self.conversation){
-  if(!_opened||!_service.ready){_listRetry=0;[self poll];}
+  if(!_opened||!_service.ready)[self poll];
   else [self query:@"older"];
   return;
  }
  if(self.embedded&&!_syncActive&&!_visible)return;
  if([DGCurrentFeedScope() isEqualToString:@"anonymous"]){[_refresh endRefreshing];return;}
  if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
- _listRetry=0;
  [self pollNoticeCounts];
  [self poll];
 }
@@ -219,14 +250,41 @@
   }];
  }
 }
+- (void)pausePolling:(NSString *)reason {
+ ++_retryRevision;
+ _pollPaused=YES;
+ _waitingForInbox=NO;
+ _opened=NO;
+ _send.enabled=NO;
+ _syncError=reason;
+ if(!_rows.count)_empty.text=reason;
+ [_refresh endRefreshing];
+ [self updateSyncStatus];
+}
+- (BOOL)checkScope {
+ if([_scope isEqualToString:DGCurrentFeedScope()])return YES;
+ _rows=@[];
+ [_table reloadData];
+ [self pausePolling:@"账号已切换，请返回消息页重新打开"];
+ return NO;
+}
 - (void)poll {
+ if(![self checkScope]||_pollPaused)return;
  if((!_visible&&!_syncActive)||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){[self updateSyncStatus];return;}
  if(!self.conversation&&[DGCurrentFeedScope() isEqualToString:@"anonymous"])return;
  if(_busy||_sending)return;
- if(_service.failure&&!_listRetry){++_listRetry;[_service reload];}
+ if(_service.failure){
+  if(_listRetry){[self pausePolling:_service.failure];return;}
+  ++_listRetry;
+  [_service reload];
+ }
  if(!_service.ready){
+  _opened=NO;
+  _send.enabled=NO;
   if(!_service.loading&&!_service.failure)[_service attach:self.embedded?(_syncHost?:self.view):self.view];
-  if(!self.conversation)[self retryListWhenReady];
+  if(self.conversation){
+   if(++_listRetry>12){[self pausePolling:@"会话连接超时，点右上角刷新"];return;}
+  }else [self retryListWhenReady];
   [self updateSyncStatus];
   return;
  }
@@ -234,23 +292,32 @@
 }
 - (void)retryListWhenReady {
  if(_listRetry>=12){
-  _waitingForInbox=NO;
-  _syncError=@"私信列表加载超时，点右上角刷新";
-  [_refresh endRefreshing];[self updateSyncStatus];return;
+  [self pausePolling:@"私信列表加载超时，点右上角刷新"];return;
  }
  ++_listRetry;
+ const NSUInteger revision=++_retryRevision;
  __weak DGMessages *weak=self;
- dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),dispatch_get_main_queue(),^{[weak poll];});
+ dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+  DGMessages *page=weak;
+  if(page&&page->_retryRevision==revision)[page poll];
+ });
 }
 - (void)query:(NSString *)action{
- if(_busy||_sending)return;_busy=YES;_syncError=nil;[self updateSyncStatus];NSString *scope=DGCurrentFeedScope();__weak DGMessages *weak=self;
+ if(_busy||_sending)return;
+ ++_retryRevision;
+ _busy=YES;_syncError=nil;[self updateSyncStatus];__weak DGMessages *weak=self;
  [_service call:action parameters:@{@"id":self.conversation[@"id"]?:@"",@"name":self.conversation[@"name"]?:@"",@"uid":self.uid?:@""} completion:^(NSDictionary *result,NSString *error){
-  DGMessages *self=weak;if(!self)return;self->_busy=NO;[self->_refresh endRefreshing];if(![scope isEqual:DGCurrentFeedScope()]){[self updateSyncStatus];return;}
+  DGMessages *self=weak;if(!self)return;self->_busy=NO;[self->_refresh endRefreshing];if(![self checkScope])return;
   if(error){
    self->_syncError=error;self->_waitingForInbox=NO;
-   if(self.conversation)self->_opened=NO;
+   if([result[@"requiresLogin"] boolValue]){[self pausePolling:error];return;}
+   if(self.conversation){
+    self->_opened=NO;
+    self->_send.enabled=NO;
+    if(++self->_openFailures>=2){[self pausePolling:error];return;}
+   }
    if(!self->_rows.count)self->_empty.text=error;
-   if(!self.conversation&&self->_listRetry<3&&![result[@"requiresLogin"] boolValue]){
+   if(!self.conversation&&self->_listRetry<3){
     if([error containsString:@"页面"])[self->_service reload];
     [self retryListWhenReady];
    }
@@ -259,7 +326,12 @@
   self->_waitingForInbox=!self.conversation&&![result[@"ready"]boolValue];if(!self->_waitingForInbox)self->_lastSynced=NSDate.date;[self updateSyncStatus];
   if(self->_waitingForInbox){[self retryListWhenReady];return;}
   self->_listRetry=0;
-  if([action isEqualToString:@"open"]){self->_opened=YES;DGInboxMarkConversationRead(Text(String(self.conversation[@"id"])));}
+  self->_openFailures=0;
+  if([action isEqualToString:@"open"]){
+   self->_opened=YES;
+   self->_send.enabled=YES;
+   DGInboxMarkConversationRead(Text(String(self.conversation[@"id"])));
+  }
   NSArray *previous=self->_rows,*incoming=Array(result[@"items"]);BOOL older=[action isEqualToString:@"older"];
   NSArray *rows=DGMergeInboxRows(previous,incoming,!self.conversation||older,self.conversation?200:100);
   self->_empty.text=rows.count?@"":self.conversation?@"还没有可显示的消息":[result[@"ready"]boolValue]?@"暂时没有会话":@"正在同步会话；若长时间无内容，请返回完成登录后刷新";
@@ -271,8 +343,17 @@
  }];
 }
 - (void)send{
+ if(![self checkScope])return;
  NSString *text=[_input.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];if(!text.length||_sending||!_opened)return;_sending=YES;_send.enabled=NO;__weak DGMessages *weak=self;
- [_service call:@"send" parameters:@{@"id":self.conversation[@"id"]?:@"",@"name":self.conversation[@"name"]?:@"",@"uid":self.uid?:@"",@"text":text} completion:^(NSDictionary *result,NSString *error){DGMessages *self=weak;if(!self)return;self->_sending=NO;self->_send.enabled=YES;if(error){DGToast(self,error);return;}if([result[@"sent"]boolValue]&&[self->_input.text isEqualToString:text])self->_input.text=@"";[self poll];}];
+ [_service call:@"send" parameters:@{@"id":self.conversation[@"id"]?:@"",@"name":self.conversation[@"name"]?:@"",@"uid":self.uid?:@"",@"text":text} completion:^(NSDictionary *result,NSString *error){
+  DGMessages *self=weak;if(!self)return;
+  self->_sending=NO;
+  if(![self checkScope])return;
+  self->_send.enabled=self->_opened;
+  if(error){DGToast(self,error);return;}
+  if([result[@"sent"]boolValue]&&[self->_input.text isEqualToString:text])self->_input.text=@"";
+  [self poll];
+ }];
 }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section{return _rows.count;}
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath{if(self.conversation){DGChatBubble *cell=[tableView dequeueReusableCellWithIdentifier:@"message" forIndexPath:indexPath];[cell record:_rows[indexPath.row]];return cell;}DGConversationCell *cell=[tableView dequeueReusableCellWithIdentifier:@"conversation" forIndexPath:indexPath];[cell record:_rows[indexPath.row]];return cell;}

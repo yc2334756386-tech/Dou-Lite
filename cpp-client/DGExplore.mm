@@ -1,4 +1,5 @@
 #import "DGCommon.h"
+#import <CoreImage/CoreImage.h>
 #include "ListPolicy.hpp"
 #include "SearchIndex.hpp"
 #include "ClientPolicy.hpp"
@@ -728,9 +729,13 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     CAGradientLayer *_profileShade;
     CAShapeLayer *_islandBridge;
     UIImpactFeedbackGenerator *_avatarFeedback;
+    UIImageView *_blurredAvatar;
+    CADisplayLink *_avatarSnapClock;
+    CFTimeInterval _avatarSnapStartedAt;
+    CGFloat _avatarSnapStart,_avatarSnapTarget;
     UIView *_profileFooter;
     CGFloat _artworkHeight,_avatarDragStart;
-    std::optional<CGFloat> _avatarSnapOffset;
+    std::optional<CGFloat> _pendingAvatarSnap;
     BOOL _avatarCompact,_profileTitleVisible;
     UINavigationBarAppearance *_transparentProfileBar;
     DGSearchTab _searchTab;
@@ -974,6 +979,31 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     _empty.hidden=rows>0;
     _empty.frame=CGRectMake(18,60,MAX(0,width-36),80);
 }
+- (void)prepareBlurredAvatar:(UIImage *)image {
+    _blurredAvatar.image=nil;
+    if(!image.CGImage||UIAccessibilityIsReduceTransparencyEnabled())return;
+    // Blur a small copy once. Scrolling only changes the overlay's opacity.
+    __weak DGExplore *weak=self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        @autoreleasepool {
+            static CIContext *context;
+            static dispatch_once_t once;
+            dispatch_once(&once,^{context=[CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO}];});
+            CIImage *input=[CIImage imageWithCGImage:image.CGImage];
+            CGFloat scale=MIN(1.,192./MAX(input.extent.size.width,input.extent.size.height));
+            CIImage *small=[input imageByApplyingTransform:CGAffineTransformMakeScale(scale,scale)];
+            CIImage *blurred=[small.imageByClampingToExtent imageByApplyingGaussianBlurWithSigma:12.];
+            CGImageRef result=[context createCGImage:blurred fromRect:small.extent];
+            if(!result)return;
+            UIImage *overlay=[UIImage imageWithCGImage:result scale:1 orientation:image.imageOrientation];
+            CGImageRelease(result);
+            dispatch_async(dispatch_get_main_queue(),^{
+                DGExplore *page=weak;
+                if(page&&page->_avatar.image==image)page->_blurredAvatar.image=overlay;
+            });
+        }
+    });
+}
 - (void)updateProfileAvatar {
     if(!_profileShade||_artworkHeight<=0)return;
     const CGFloat width=CGRectGetWidth(_header.bounds);
@@ -984,7 +1014,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     const BOOL compact=offset>=motion.compactAt-(_avatarCompact?8:1);
     if(compact!=_avatarCompact){
         _avatarCompact=compact;
-        if(_table.tracking||_table.dragging||_table.decelerating||_avatarSnapOffset.has_value()){
+        if(_table.tracking||_table.dragging||_table.decelerating||_avatarSnapClock){
             [_avatarFeedback impactOccurredWithIntensity:1.0];
         }
         [self setNeedsStatusBarAppearanceUpdate];
@@ -1001,6 +1031,8 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     [CATransaction setDisableActions:YES];
     _avatar.frame=photo;
     _avatar.layer.cornerRadius=motion.corner;
+    _blurredAvatar.frame=_avatar.bounds;
+    _blurredAvatar.alpha=UIAccessibilityIsReduceTransparencyEnabled()?0:motion.merge;
     if(!_avatarFlight)_avatar.alpha=1-fade;
     _avatar.hidden=motion.merge>=1;
     _profileShade.frame=photo;
@@ -1211,6 +1243,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 }
 - (void)viewWillDisappear:(BOOL)animated {
  [super viewWillDisappear:animated];
+ [self cancelAvatarSnap];
  [self finishAvatarOpening];
  if(animated)[self animateProfileBackground:NO];
  [_libraryProgress.layer removeAnimationForKey:@"libraryScan"];
@@ -1493,6 +1526,14 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
         if(_mode==DGExploreProfile){
             _avatar.maximumPixelSize=1536;
             _avatarFeedback=[[UIImpactFeedbackGenerator alloc]initWithStyle:UIImpactFeedbackStyleHeavy];
+            _blurredAvatar=[[UIImageView alloc]initWithFrame:_avatar.bounds];
+            _blurredAvatar.contentMode=_avatar.contentMode;
+            _blurredAvatar.userInteractionEnabled=NO;
+            _blurredAvatar.alpha=0;
+            [_avatar addSubview:_blurredAvatar];
+            __weak DGExplore *weak=self;
+            _avatar.imageReady=^(UIImage *image){[weak prepareBlurredAvatar:image];};
+            [self prepareBlurredAvatar:_avatar.image];
             _profileShade=[CAGradientLayer layer];
             _profileShade.colors=@[(id)[UIColor colorWithWhite:0 alpha:.38].CGColor,
                                    (id)UIColor.clearColor.CGColor,(id)UIColor.clearColor.CGColor,
@@ -1618,7 +1659,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
  _libraryEntry.frame=CGRectMake(safe.left+16,y,width,44);
  const CGFloat distance=MAX(0,_table.contentOffset.y+_table.adjustedContentInset.top);
  const CGFloat progress=std::clamp((distance-12)/126,0.,1.);
- const BOOL moving=_table.tracking||_table.dragging||_table.decelerating;
+ const BOOL moving=_table.tracking||_table.dragging||_table.decelerating||_avatarSnapClock;
  if(!_libraryExpanded&&moving&&!animated&&!UIAccessibilityIsReduceMotionEnabled()){
   [_libraryEntry setCollapseProgress:progress*progress*(3-2*progress)];
   return;
@@ -2351,6 +2392,10 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     [self.navigationController pushViewController:following animated:YES];
 }
 - (void)openAvatar {
+    if(_mode==DGExploreProfile&&_avatarCompact){
+        [self scrollProfileAvatarToOffset:-_table.adjustedContentInset.top];
+        return;
+    }
     NSString *url=DGValue(_mode==DGExploreMusic?self.music[@"cover"]:_person[@"avatar"]);if(url.length)DGShowImage(self,url,_avatar);
 }
 - (void)saveAvatar:(UILongPressGestureRecognizer *)gesture{
@@ -2489,13 +2534,13 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 }
 - (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView {
     if(scrollView!=_table)return;
-    [self finishAvatarSnap];
     [self layoutLibraryEntryAnimated:YES];
     [self updateSearchCollapse];
     [self scheduleGalleryBadgeScan];
     [self scheduleHistoryWindow];
 }
 - (BOOL)scrollViewShouldScrollToTop:(UIScrollView *)scrollView {
+    if(scrollView==_table)[self cancelAvatarSnap];
     if(scrollView!=_table||_mode!=DGExploreSearch)return YES;
     if(_editingSearch||_expandedSearchButton)[self dismissSearchSuggestions];
     _searchFlow.endExpansion();
@@ -2514,7 +2559,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     [self finishAvatarOpening];
     _searchScrollingToTop=NO;
     if(_mode==DGExploreProfile){
-        _avatarSnapOffset.reset();
+        [self cancelAvatarSnap];
         _avatarDragStart=scrollView.contentOffset.y;
         [_avatarFeedback prepare];
     }
@@ -2522,27 +2567,54 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 - (void)scrollViewWillEndDragging:(UIScrollView *)scrollView withVelocity:(CGPoint)velocity targetContentOffset:(inout CGPoint *)target {
     if(scrollView!=_table||_mode!=DGExploreProfile||_artworkHeight<=0||_refresh.refreshing)return;
     const CGFloat released=scrollView.contentOffset.y;
-    if(released<=0)return;
     const CGFloat top=self.view.window.safeAreaInsets.top;
     const auto layout=douglass::profileAvatarLayout(scrollView.bounds.size.width,_artworkHeight,top,released);
-    const CGFloat stop=layout.settleOffset(_avatarDragStart,released,target->y);
-    if(stop<=layout.travel)_avatarSnapOffset=stop;
-    target->y=stop;
+    const CGFloat scrollSpeed=-[scrollView.panGestureRecognizer velocityInView:scrollView].y;
+    _pendingAvatarSnap=layout.settleOffset(_avatarDragStart,released,scrollSpeed);
+    // Keep the system's momentum for the grid. At the header, a single
+    // short, interruptible animation owns the offset after release.
+    if(_pendingAvatarSnap)target->y=released;
 }
-- (void)finishAvatarSnap {
-    if(!_avatarSnapOffset)return;
-    const CGFloat target=*_avatarSnapOffset;
-    if(fabs(_table.contentOffset.y-target)<.5){
-        _avatarSnapOffset.reset();
+- (void)cancelAvatarSnap {
+    _pendingAvatarSnap.reset();
+    [_avatarSnapClock invalidate];
+    _avatarSnapClock=nil;
+}
+- (void)scrollProfileAvatarToOffset:(CGFloat)target {
+    [self cancelAvatarSnap];
+    [_table stopScrollingAndZooming];
+    _avatarSnapStart=_table.contentOffset.y;
+    _avatarSnapTarget=target;
+    if(fabs(_avatarSnapStart-target)<.5||UIAccessibilityIsReduceMotionEnabled()){
+        [_table setContentOffset:CGPointMake(_table.contentOffset.x,target) animated:NO];
         return;
     }
-    [_table setContentOffset:CGPointMake(_table.contentOffset.x,target) animated:YES];
+    _avatarSnapStartedAt=CACurrentMediaTime();
+    _avatarSnapClock=[CADisplayLink displayLinkWithTarget:self selector:@selector(advanceAvatarSnap:)];
+    DGApplyDisplayLinkRate(_avatarSnapClock,self.view);
+    [_avatarSnapClock addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
-- (void)scrollViewDidEndScrollingAnimation:(UIScrollView *)scrollView {
-    if(scrollView==_table)_avatarSnapOffset.reset();
+- (void)advanceAvatarSnap:(CADisplayLink *)clock {
+    if(_table.tracking||_table.dragging||!self.viewIfLoaded.window){
+        [self cancelAvatarSnap];
+        return;
+    }
+    const double progress=std::clamp((clock.targetTimestamp-_avatarSnapStartedAt)/.13,0.,1.);
+    const double remaining=1.-progress;
+    const CGFloat offset=std::lerp(_avatarSnapTarget,_avatarSnapStart,remaining*remaining*remaining);
+    [_table setContentOffset:CGPointMake(_table.contentOffset.x,offset) animated:NO];
+    if(progress>=1.){
+        [self cancelAvatarSnap];
+        [self layoutLibraryEntryAnimated:NO];
+        [self scheduleGalleryBadgeScan];
+        [self scheduleHistoryWindow];
+    }
 }
 - (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate{
- if(scrollView==_table&&!decelerate)[self finishAvatarSnap];
+ if(scrollView==_table&&_pendingAvatarSnap){
+    [self scrollProfileAvatarToOffset:*_pendingAvatarSnap];
+    return;
+ }
  if(scrollView==_table&&!decelerate)[self layoutLibraryEntryAnimated:YES];
  if(scrollView==_table&&!decelerate){[self updateSearchCollapse];[self scheduleGalleryBadgeScan];[self scheduleHistoryWindow];}
 }

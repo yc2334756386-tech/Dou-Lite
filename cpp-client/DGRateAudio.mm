@@ -157,7 +157,7 @@
         _stream=[[DGRateStream alloc]initWithAsset:item.asset track:audio.assetTrack time:player.currentTime];
         [self refill];
         __weak DGRateAudio *weak=self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,300*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,900*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
             if(!weak.engaged)[weak stop];
         });
     }

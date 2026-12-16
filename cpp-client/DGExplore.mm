@@ -342,6 +342,8 @@ static UIButton *DGSearchIcon(NSString *symbol, NSString *label) {
 - (void)trackCollapse:(CGFloat)progress;
 - (void)layoutFilters;
 - (void)layoutSearchBar;
+- (CGFloat)collapse;
+- (void)layoutBarInFrame:(CGRect)frame collapse:(CGFloat)collapse;
 @end
 @implementation DGSearchHeader {
     UIVisualEffectView *_bar;
@@ -515,15 +517,21 @@ static UIButton *DGSearchIcon(NSString *symbol, NSString *label) {
     const CGFloat width=MAX(1,CGRectGetWidth(self.bounds)-left-safe.right);
     _legacyBackdrop.frame=self.bounds;
     _back.frame=CGRectMake(left,top,44,44);
+    if(_bar.superview!=self)return;
     const CGFloat fieldWidth=MAX(44,width-64);
     const CGFloat barWidth=fieldWidth+(44-fieldWidth)*_collapse;
-    _bar.frame=CGRectMake(left+width-16-barWidth,top,barWidth,44);
+    [self layoutBarInFrame:CGRectMake(left+width-16-barWidth,top,barWidth,44) collapse:_collapse];
+}
+- (CGFloat)collapse {return _collapse;}
+- (void)layoutBarInFrame:(CGRect)frame collapse:(CGFloat)collapse {
+    const CGFloat barWidth=CGRectGetWidth(frame);
+    _bar.frame=frame;
     _field.frame=CGRectMake(12,0,MAX(1,barWidth-74),44);
     _submit.frame=CGRectMake(barWidth-56,0,56,44);
     _divider.frame=CGRectMake(barWidth-57,14,1,16);
     _compactSearch.frame=CGRectMake(barWidth-44,0,44,44);
-    _field.alpha=_submit.alpha=_divider.alpha=1-std::clamp(_collapse/.68,0.,1.);
-    _compactSearch.alpha=std::clamp((_collapse-.37)/.63,0.,1.);
+    _field.alpha=_submit.alpha=_divider.alpha=1-std::clamp(collapse/.68,0.,1.);
+    _compactSearch.alpha=std::clamp((collapse-.37)/.63,0.,1.);
 }
 - (void)layoutSubviews {
     [super layoutSubviews];
@@ -712,7 +720,8 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     UISearchBar *_librarySearch;
     DGSearchEntry *_libraryEntry;
     UIButton *_libraryShade;
-    BOOL _libraryExpanded,_libraryCollapsed,_focusSearchOnArrival,_firstProfileAppearance;
+    BOOL _libraryExpanded,_focusSearchOnArrival;
+    CGFloat _restingLibraryCollapse;
     __weak UIViewController *_libraryReturnPlayer;
     NSString *_libraryReturnAnchor;
     CGFloat _libraryReturnOffset,_libraryReturnInset;
@@ -891,19 +900,6 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     }
     if(_mode==DGExploreMusic)[self updateMusicPlayback];
     if(_mode!=DGExploreSearch&&self.navigationController.viewControllers.firstObject==self)self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(close)];
-}
-- (void)viewIsAppearing:(BOOL)animated {
-    [super viewIsAppearing:animated];
-    if(!animated||UIAccessibilityIsReduceMotionEnabled()||_mode!=DGExploreProfile||
-       _firstProfileAppearance)return;
-    _firstProfileAppearance=YES;
-    CABasicAnimation *settle=[CABasicAnimation animationWithKeyPath:@"transform.translation.y"];
-    settle.additive=YES;
-    settle.fromValue=@(-8);
-    settle.toValue=@0;
-    settle.duration=DGDuration(.50);
-    settle.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-    for(UIView *label in @[_name,_stats,_signature,_context])[label.layer addAnimation:settle forKey:@"profile-text-enter"];
 }
 - (void)workCountsChanged:(NSNotification *)notification{
  NSDictionary *state=notification.userInfo;NSString *identifier=DGValue(state[@"id"]);if(!identifier.length)return;
@@ -1326,21 +1322,23 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
  _libraryShade.frame=self.view.bounds;
  if(_libraryEntry.hidden)return;
  if(!_libraryEntry.field.isFirstResponder)_libraryEntry.field.text=_libraryQuery;
- const CGFloat top=self.view.safeAreaInsets.top+6;
- const CGFloat original=CGRectGetMinY(_librarySearch.frame)-_table.contentOffset.y+CGRectGetMinY(_table.frame)+3;
- const CGFloat scroll=MAX(0,(_table.contentOffset.y+_table.adjustedContentInset.top-12)/126);
- const CGFloat progress=std::clamp(scroll,0.,1.);
- if(!_libraryExpanded)_libraryCollapsed=progress>=.72;
- const CGFloat y=_libraryExpanded||_libraryCollapsed?top:MAX(top,original);
- CGRect frame=CGRectMake(16,y,MAX(44,self.view.bounds.size.width-32),44);
- if(!CGRectEqualToRect(_libraryEntry.frame,frame)){
-  void (^changes)(void)=^{self->_libraryEntry.frame=frame;[self->_libraryEntry layoutIfNeeded];};
-  if(animated&&!UIAccessibilityIsReduceMotionEnabled())
-   [UIView animateWithDuration:.30 delay:0 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:changes completion:nil];
-  else changes();
+ const UIEdgeInsets safe=self.view.safeAreaInsets;
+ const CGRect row=[_header convertRect:_librarySearch.frame toView:self.view];
+ const CGFloat y=MAX(safe.top+6,CGRectGetMidY(row)-22);
+ const CGFloat width=MAX(44,self.view.bounds.size.width-safe.left-safe.right-32);
+ _libraryEntry.frame=CGRectMake(safe.left+16,y,width,44);
+ const CGFloat distance=MAX(0,_table.contentOffset.y+_table.adjustedContentInset.top);
+ const CGFloat progress=std::clamp((distance-12)/126,0.,1.);
+ const BOOL moving=_table.tracking||_table.dragging||_table.decelerating;
+ if(!_libraryExpanded&&moving&&!animated&&!UIAccessibilityIsReduceMotionEnabled()){
+  [_libraryEntry setCollapseProgress:progress*progress*(3-2*progress)];
+  return;
  }
- if(animated)[_libraryEntry setCompact:_libraryCollapsed&&!_libraryExpanded animated:YES];
- else [_libraryEntry setCollapseProgress:_libraryExpanded?0:progress*progress*(3-2*progress)];
+ if(!_libraryExpanded){
+  if(progress>=.58)_restingLibraryCollapse=1;
+  else if(progress<=.42)_restingLibraryCollapse=0;
+ }
+ [_libraryEntry setCompact:!_libraryExpanded&&_restingLibraryCollapse>0 animated:animated];
 }
 - (void)expandLibraryEntry {
  if(_libraryExpanded)return;
@@ -1603,7 +1601,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
  }
 }
 - (void)tabChanged {
- [self dismissLibraryEntry];_libraryCollapsed=NO;_libraryEntry.field.text=@"";
+ [self dismissLibraryEntry];_restingLibraryCollapse=0;_libraryEntry.field.text=@"";
  [_librarySearch resignFirstResponder];_libraryQuery=@"";_librarySearch.text=@"";_filteredWorks=nil;_locateKeywordResult=NO;
  [self endLocate];DGMusicStopOwned(self);_selectedTab=_tabs.selectedSegmentIndex;
  [self updateProfileSearchButton];
@@ -2215,6 +2213,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 }
 - (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView {
     if(scrollView!=_table)return;
+    [self layoutLibraryEntryAnimated:YES];
     [self updateSearchCollapse];
     [self scheduleGalleryBadgeScan];
     [self scheduleHistoryWindow];
@@ -2229,6 +2228,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 }
 - (void)scrollViewDidScrollToTop:(UIScrollView *)scrollView {
     if(scrollView!=_table)return;
+    [self layoutLibraryEntryAnimated:YES];
     _searchScrollingToTop=NO;
     [self updateSearchCollapse];
 }
@@ -2236,6 +2236,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     if(scrollView==_table)_searchScrollingToTop=NO;
 }
 - (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate{
+ if(scrollView==_table&&!decelerate)[self layoutLibraryEntryAnimated:YES];
  if(scrollView==_table&&!decelerate){[self updateSearchCollapse];[self scheduleGalleryBadgeScan];[self scheduleHistoryWindow];}
 }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
@@ -2378,11 +2379,15 @@ void DGApplyProfileZoom(UIViewController *page,UIView *source){
  __weak UIView *anchor=source;
  page.preferredTransition=[UIViewControllerTransition zoomWithOptions:options sourceViewProvider:^UIView *(UIZoomTransitionSourceViewProviderContext *context){
   UIView *view=anchor;
-  return view.window&&!view.hidden?view:nil;
+  return view.superview&&!view.hidden?view:nil;
  }];
 }
 UIViewController *DGMakeSearch(DGBridge *bridge){return [[DGExplore alloc] initWithBridge:bridge mode:DGExploreSearch];}
 UIView *DGSearchTransitionBar(UIViewController *page){[page loadViewIfNeeded];return [(DGExplore *)page searchTransitionBar];}
+CGFloat DGSearchBarCollapse(UIView *header){return [(DGSearchHeader *)header collapse];}
+void DGLayoutSearchTransitionBar(UIView *header,CGRect frame,CGFloat collapse){
+    [(DGSearchHeader *)header layoutBarInFrame:frame collapse:collapse];
+}
 void DGFocusSearchOnArrival(UIViewController *page){[(DGExplore *)page focusSearchOnArrival];}
 UIViewController *DGMakeMusic(DGBridge *bridge,NSDictionary *music){DGExplore *view=[[DGExplore alloc] initWithBridge:bridge mode:DGExploreMusic];view.music=music?:@{};return view;}
 UIViewController *DGMakeFollowing(DGBridge *bridge,NSString *sec,NSString *uid){DGExplore *view=[[DGExplore alloc] initWithBridge:bridge mode:DGExploreFollowing];view.sec=sec?:@"";view.uid=uid?:@"";return view;}

@@ -1,12 +1,15 @@
 #import "DGCommon.h"
 #import "DGInboxCache.h"
 #import "DGFeedCache.h"
+#import "DGDiagnostics.h"
 #import <QuartzCore/QuartzCore.h>
 @interface DGChatService:NSObject<WKNavigationDelegate>
 @property(nonatomic,strong) WKWebView *web;
 @property(nonatomic,strong) UIView *mount;
 @property(nonatomic) BOOL ready,loading;
 @property(nonatomic,copy) NSString *failure;
+@property(nonatomic,weak) UIView *syncHost;
+@property(nonatomic) NSUInteger pageRevision;
 - (void)attach:(UIView *)host;
 - (void)detach;
 - (void)reload;
@@ -14,17 +17,60 @@
 @end
 @implementation DGChatService
 - (instancetype)init{if((self=[super init])){WKWebViewConfiguration *config=[WKWebViewConfiguration new];DGSessionConfigure(config);config.allowsInlineMediaPlayback=YES;config.mediaTypesRequiringUserActionForPlayback=WKAudiovisualMediaTypeAll;NSString *script=[NSString stringWithContentsOfFile:[NSBundle.mainBundle pathForResource:@"messages" ofType:@"js"] encoding:NSUTF8StringEncoding error:nil]?:@"";[config.userContentController addUserScript:[[WKUserScript alloc]initWithSource:script injectionTime:WKUserScriptInjectionTimeAtDocumentEnd forMainFrameOnly:YES]];_web=[[WKWebView alloc]initWithFrame:CGRectMake(0,0,1280,900) configuration:config];_web.customUserAgent=DGUserAgent();_web.navigationDelegate=self;_web.userInteractionEnabled=NO;_mount=[[UIView alloc]initWithFrame:CGRectMake(0,0,1,1)];_mount.clipsToBounds=YES;_mount.alpha=.01;_mount.userInteractionEnabled=NO;_mount.accessibilityElementsHidden=YES;[_mount addSubview:_web];}return self;}
-- (void)attach:(UIView *)host{if(_mount.superview!=host){[_mount removeFromSuperview];[host addSubview:_mount];}if(!_loading&&!_ready)[self reload];}
-- (void)detach{[_mount removeFromSuperview];}
-- (void)reload{_loading=YES;_ready=NO;_failure=nil;DGSessionPrepare(_web,YES,^{[self->_web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"https://www.douyin.com/chat"] cachePolicy:NSURLRequestUseProtocolCachePolicy timeoutInterval:25]];});}
+- (void)attach:(UIView *)host {
+ UIView *target=_syncHost?:host;
+ if(_mount.superview!=target){[_mount removeFromSuperview];[target addSubview:_mount];}
+ if(!_loading&&!_ready)[self reload];
+}
+- (void)detach{_syncHost=nil;[_mount removeFromSuperview];}
+- (void)reload {
+ if(_loading)return;
+ const NSUInteger revision=++_pageRevision;
+ _loading=YES;_ready=NO;_failure=nil;
+ DGSessionPrepare(_web,YES,^{
+  if(revision!=self->_pageRevision)return;
+  NSURL *url=[NSURL URLWithString:@"https://www.douyin.com/chat"];
+  [self->_web loadRequest:[NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadRevalidatingCacheData timeoutInterval:25]];
+ });
+}
 - (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)navigation{_ready=YES;_loading=NO;_failure=nil;}
-- (void)webViewWebContentProcessDidTerminate:(WKWebView *)web{_ready=NO;_loading=NO;_failure=nil;}
-- (void)webView:(WKWebView *)web didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error{if(error.code==NSURLErrorCancelled)return;_loading=NO;_failure=@"消息连接失败，请点右上角刷新";}
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)web {
+ ++_pageRevision;
+ _ready=NO;_loading=NO;_failure=nil;
+ DGDiagnostic(@"inbox.web_terminated",nil);
+}
+- (void)webView:(WKWebView *)web didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+ if(error.code==NSURLErrorCancelled)return;
+ _ready=NO;_loading=NO;
+ _failure=error.code==NSURLErrorTimedOut?@"私信连接超时":@"私信连接失败，点右上角刷新";
+ DGDiagnostic(@"inbox.navigation",[NSString stringWithFormat:@"code=%ld",(long)error.code]);
+}
 - (void)webView:(WKWebView *)web didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error{[self webView:web didFailProvisionalNavigation:navigation withError:error];}
 - (void)webView:(WKWebView *)web decidePolicyForNavigationAction:(WKNavigationAction *)action decisionHandler:(void (^)(WKNavigationActionPolicy))decision{decision([@[@"http",@"https",@"about",@"blob",@"data"]containsObject:action.request.URL.scheme.lowercaseString]?WKNavigationActionPolicyAllow:WKNavigationActionPolicyCancel);}
 - (void)call:(NSString *)action parameters:(NSDictionary *)parameters completion:(DGResult)completion{
  if(!_ready){completion(nil,_failure?:@"正在连接消息服务…");return;}
- [_web callAsyncJavaScript:@"return window.DGChat ? await window.DGChat.request(action,params) : {error:'消息服务尚未就绪'};" arguments:@{@"action":action,@"params":parameters} inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id value,NSError *error){NSDictionary *result=[value isKindOfClass:NSDictionary.class]?value:nil;completion(result,error?@"消息同步暂时失败":result[@"error"]);}];
+ const NSUInteger revision=_pageRevision;
+ __block DGResult pending=[completion copy];
+ void (^deliver)(NSDictionary *,NSString *)=^(NSDictionary *value,NSString *error){
+  DGResult callback=pending;pending=nil;
+  if(callback)callback(value,error);
+ };
+ dispatch_after(dispatch_time(DISPATCH_TIME_NOW,14*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+  if(!pending)return;
+  DGDiagnostic(@"inbox.timeout",action);
+  deliver(nil,[action isEqualToString:@"send"]?@"发送状态未确认，请查看会话":@"私信读取超时，请刷新");
+ });
+ [_web callAsyncJavaScript:@"return window.DGChat ? await window.DGChat.request(action,params) : {error:'私信页面尚未就绪'};"
+                  arguments:@{@"action":action,@"params":parameters} inFrame:nil inContentWorld:WKContentWorld.pageWorld
+          completionHandler:^(id value,NSError *error){
+  if(!pending)return;
+  if(revision!=self->_pageRevision){deliver(nil,@"私信连接已重建");return;}
+  NSDictionary *result=[value isKindOfClass:NSDictionary.class]?value:nil;
+  NSString *message=[result[@"error"] isKindOfClass:NSString.class]?result[@"error"]:nil;
+  if(error||!result)message=@"私信页面读取失败，请刷新";
+  if(message)DGDiagnostic(@"inbox.read",[NSString stringWithFormat:@"action=%@ code=%ld",action,(long)error.code]);
+  deliver(result,message);
+ }];
 }
 @end
 @interface DGConversationCell:UITableViewCell
@@ -70,7 +116,11 @@
  _visible=visible;if(!self.embedded){[_timer invalidate];_timer=nil;}
  if(!visible){[self updateSyncStatus];return;}
  [self updateUnreadIndicators];
- if(self.embedded){if(!_lastSynced&&!_syncActive)[self refresh];return;}
+ if(self.embedded){
+  if(_syncActive)[_service attach:_syncHost?:self.view];
+  if(!_lastSynced||_service.failure||_syncError||!_service.ready)[self refresh];
+  return;
+ }
  [_service attach:self.view];[self poll];
  __weak DGMessages *weak=self;
  _timer=[NSTimer scheduledTimerWithTimeInterval:self.conversation?2:DGInboxSyncInterval() repeats:YES block:^(NSTimer *timer){[weak poll];}];
@@ -82,6 +132,7 @@
  [_timer invalidate];_timer=nil;
  if(!active){_listRetry=0;[_service detach];return;}
  [self loadViewIfNeeded];
+ _service.syncHost=host;
  [_service attach:host];
  [self restartSyncTimer];
  [self refresh];
@@ -110,8 +161,8 @@
  else if(!active)text=@"同步已暂停";
  else if(connecting)text=_rows.count?@"正在连接消息服务…（已显示缓存）":@"正在连接消息服务…";
  else if(syncing)text=_rows.count&&!_lastSynced?@"正在同步…（已显示缓存）":@"正在同步…";
- else if(_service.failure||_syncError)text=_rows.count?@"同步暂时失败，保留已有消息":@"同步暂时失败，稍后重试";
- else if(_noticeError)text=@"部分消息同步失败，稍后重试";
+ else if(_service.failure||_syncError)text=_service.failure?:_syncError;
+ else if(_noticeError)text=[@"互动通知：" stringByAppendingString:_noticeError];
  else if(_lastSynced){NSDateFormatter *format=[NSDateFormatter new];format.dateFormat=@"HH:mm";text=[@"已同步 · " stringByAppendingString:[format stringFromDate:_lastSynced]];}
  else text=_rows.count?@"已显示缓存，等待同步":@"等待同步";
  if(![_syncLabel.text isEqualToString:text])_syncLabel.text=text;
@@ -120,7 +171,11 @@
 - (void)keyboard:(NSNotification *)note{CGRect rect=[self.view convertRect:[note.userInfo[UIKeyboardFrameEndUserInfoKey]CGRectValue] fromView:nil];_keyboard=MAX(0,self.view.bounds.size.height-rect.origin.y);[self.view setNeedsLayout];[self.view layoutIfNeeded];}
 - (void)close{[self dismissViewControllerAnimated:YES completion:^{[NSNotificationCenter.defaultCenter postNotificationName:@"DGResumePlayback" object:nil];}];}
 - (void)refresh {
- if(self.conversation){[self query:@"older"];return;}
+ if(self.conversation){
+  if(!_opened||!_service.ready){_listRetry=0;[self poll];}
+  else [self query:@"older"];
+  return;
+ }
  if(self.embedded&&!_syncActive&&!_visible)return;
  if([DGCurrentFeedScope() isEqualToString:@"anonymous"]){[_refresh endRefreshing];return;}
  if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
@@ -168,7 +223,7 @@
  if((!_visible&&!_syncActive)||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){[self updateSyncStatus];return;}
  if(!self.conversation&&[DGCurrentFeedScope() isEqualToString:@"anonymous"])return;
  if(_busy||_sending)return;
- if(_service.failure&&!self.conversation&&!_listRetry)[_service reload];
+ if(_service.failure&&!_listRetry){++_listRetry;[_service reload];}
  if(!_service.ready){
   if(!_service.loading&&!_service.failure)[_service attach:self.embedded?(_syncHost?:self.view):self.view];
   if(!self.conversation)[self retryListWhenReady];
@@ -178,7 +233,11 @@
  [self query:self.conversation?(_opened?@"messages":@"open"):@"list"];
 }
 - (void)retryListWhenReady {
- if(_listRetry>=12)return;
+ if(_listRetry>=12){
+  _waitingForInbox=NO;
+  _syncError=@"私信列表加载超时，点右上角刷新";
+  [_refresh endRefreshing];[self updateSyncStatus];return;
+ }
  ++_listRetry;
  __weak DGMessages *weak=self;
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),dispatch_get_main_queue(),^{[weak poll];});
@@ -187,9 +246,19 @@
  if(_busy||_sending)return;_busy=YES;_syncError=nil;[self updateSyncStatus];NSString *scope=DGCurrentFeedScope();__weak DGMessages *weak=self;
  [_service call:action parameters:@{@"id":self.conversation[@"id"]?:@"",@"name":self.conversation[@"name"]?:@"",@"uid":self.uid?:@""} completion:^(NSDictionary *result,NSString *error){
   DGMessages *self=weak;if(!self)return;self->_busy=NO;[self->_refresh endRefreshing];if(![scope isEqual:DGCurrentFeedScope()]){[self updateSyncStatus];return;}
-  if(error){self->_syncError=error;self->_waitingForInbox=NO;if(self.conversation&&self->_service.ready)self->_opened=NO;if(!self->_rows.count)self->_empty.text=error;[self updateSyncStatus];return;}
+  if(error){
+   self->_syncError=error;self->_waitingForInbox=NO;
+   if(self.conversation)self->_opened=NO;
+   if(!self->_rows.count)self->_empty.text=error;
+   if(!self.conversation&&self->_listRetry<3&&![result[@"requiresLogin"] boolValue]){
+    if([error containsString:@"页面"])[self->_service reload];
+    [self retryListWhenReady];
+   }
+   [self updateSyncStatus];return;
+  }
   self->_waitingForInbox=!self.conversation&&![result[@"ready"]boolValue];if(!self->_waitingForInbox)self->_lastSynced=NSDate.date;[self updateSyncStatus];
   if(self->_waitingForInbox){[self retryListWhenReady];return;}
+  self->_listRetry=0;
   if([action isEqualToString:@"open"]){self->_opened=YES;DGInboxMarkConversationRead(Text(String(self.conversation[@"id"])));}
   NSArray *previous=self->_rows,*incoming=Array(result[@"items"]);BOOL older=[action isEqualToString:@"older"];
   NSArray *rows=DGMergeInboxRows(previous,incoming,!self.conversation||older,self.conversation?200:100);

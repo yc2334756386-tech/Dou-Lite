@@ -37,6 +37,7 @@
 - (BOOL)isWorkZoomed;
 - (void)resetWorkZoom;
 - (UIView *)authorTransitionSource;
+- (UIView *)musicTransitionSource;
 - (void)pagingInMotion:(BOOL)inMotion;
 - (BOOL)hasRenderedMedia;
 - (void)stagePreparedVideo;

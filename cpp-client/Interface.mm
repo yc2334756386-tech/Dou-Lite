@@ -43,8 +43,6 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     UIVisualEffectView *_bar;UISegmentedControl *_navigationTabs;NSMutableSet *_locationRequested;
     UIButton *_settings,*_recommend,*_follow,*_messages,*_account,*_back;
     DGSearchEntry *_search;
-    UIButton *_homeSearchShade;
-    BOOL _homeSearchExpanded;
     DGImage *_accountImage;UIActivityIndicatorView *_accountSpinner;
     __weak UINavigationController *_anchoredPage;
     BOOL _anchoredPageReturning;
@@ -166,18 +164,10 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     _search=[DGSearchEntry new];_search.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
     [_search setCompact:YES animated:NO];
     [_search.icon addTarget:self action:@selector(search) forControlEvents:UIControlEventTouchUpInside];
-    [_search.submit addTarget:self action:@selector(openSearchPage) forControlEvents:UIControlEventTouchUpInside];
-    [_search.field addTarget:self action:@selector(openSearchPage) forControlEvents:UIControlEventEditingDidBegin];
-    _homeSearchShade=[UIButton buttonWithType:UIButtonTypeCustom];
-    _homeSearchShade.backgroundColor=[UIColor colorWithWhite:0 alpha:.27];
-    _homeSearchShade.accessibilityLabel=@"收起搜索";
-    _homeSearchShade.hidden=YES;
-    [_homeSearchShade addTarget:self action:@selector(collapseHomeSearch) forControlEvents:UIControlEventTouchUpInside];
     _messages=Symbol(@"bubble.left.and.bubble.right",self,@selector(messages));_account=Symbol(@"person.crop.circle",self,@selector(account));_account.tintColor=UIColor.whiteColor;
     _accountImage=[DGImage new];_accountImage.contentMode=UIViewContentModeScaleAspectFill;_accountImage.layer.cornerRadius=16;_accountImage.clipsToBounds=YES;_accountImage.userInteractionEnabled=NO;[_account addSubview:_accountImage];
     _accountSpinner=[[UIActivityIndicatorView alloc]initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];_accountSpinner.color=UIColor.whiteColor;_accountSpinner.hidesWhenStopped=YES;_accountSpinner.userInteractionEnabled=NO;[_account addSubview:_accountSpinner];
     _settings.hidden=YES;_navigationTabs=[[UISegmentedControl alloc]initWithItems:@[@"关注",@"推荐",@"信息"]];_navigationTabs.selectedSegmentIndex=1;_navigationTabs.backgroundColor=UIColor.clearColor;[_navigationTabs addTarget:self action:@selector(navigationChanged:) forControlEvents:UIControlEventValueChanged];[_navigationTabs addGestureRecognizer:[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(navigationHold:)]];UITapGestureRecognizer *navigationTap=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(navigationTap:)];navigationTap.cancelsTouchesInView=NO;navigationTap.delegate=self;[_navigationTabs addGestureRecognizer:navigationTap];[_bar.contentView addSubview:_navigationTabs];[self.view addSubview:_account];[self.view addSubview:_search];
-    [self.view insertSubview:_homeSearchShade belowSubview:_search];
     if(!_staticFeed){
       _messageDot=[UIView new];_messageDot.backgroundColor=UIColor.systemRedColor;
       _messageDot.layer.cornerRadius=4;_messageDot.userInteractionEnabled=NO;_messageDot.hidden=YES;
@@ -245,7 +235,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 }
 - (void)viewIsAppearing:(BOOL)animated {
  [super viewIsAppearing:animated];
- if(!_staticFeed||!_foreground||_inactive)return;
+ if((!_staticFeed&&!_anchoredPageReturning)||!_foreground||_inactive)return;
  _visible=YES;
  if(DGMusicPlayer())DGMusicStop();
  [self.view layoutIfNeeded];
@@ -275,7 +265,6 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  _comments.view.center=CGPointMake(size.width/2,MAX(0,panel)/2);
     CGFloat w=MIN(size.width-136,330);_bar.frame=CGRectMake((size.width-w)/2,top+7,w,48);_account.frame=CGRectMake(14,top+7,44,48);_navigationTabs.frame=CGRectMake(5,6,w-10,36);_messageDot.frame=CGRectMake(CGRectGetMaxX(_navigationTabs.frame)-16,CGRectGetMinY(_navigationTabs.frame)+3,8,8);CGFloat refreshX=CGRectGetMinX(_bar.frame)+5+(MAX(0,MIN(1,_navigationTabs.selectedSegmentIndex))+.5)*(w-10)/3;_recommendRefreshGlass.frame=CGRectMake(refreshX-17,top+61,34,34);_recommendRefreshSpinner.center=CGPointMake(17,17);
     UIEdgeInsets safe=self.view.safeAreaInsets;
-    _homeSearchShade.frame=self.view.bounds;
     _search.frame=CGRectMake(safe.left+48,top+9,MAX(44,size.width-safe.left-safe.right-64),44);
  _accountImage.frame=CGRectMake((_account.bounds.size.width-32)/2,8,32,32);_accountSpinner.center=CGPointMake(_account.bounds.size.width/2,_account.bounds.size.height/2);_back.frame=CGRectMake(12,top+4,44,44);_empty.frame=CGRectMake(28,media/2-90,size.width-56,260);_subtitle.preferredMaxLayoutWidth=MIN(size.width-56,420);[self layoutCleanKnob];
  _follow.tintColor=[_operation isEqualToString:@"followFeed"]?UIColor.whiteColor:UIColor.secondaryLabelColor;_recommend.tintColor=[_operation isEqualToString:@"feed"]?UIColor.whiteColor:UIColor.secondaryLabelColor;
@@ -737,7 +726,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  cell.musicAction=^{
   DGFeed *self=weakSelf;if(!self)return;
   UIViewController *page=DGMakeMusic(self->_bridge,@{@"id":record[@"musicID"]?:@"",@"url":record[@"music"]?:@"",@"title":record[@"musicTitle"]?:@"作品原声",@"author":record[@"musicAuthor"]?:@"",@"cover":DGMusicArtworkForRecord(record),@"collected":record[@"musicCollected"]?:@NO,@"shareURL":record[@"musicShareURL"]?:@"",@"contextWork":record});
-  [self presentPage:page scaledFrom:nil anchored:YES searchSource:nil];
+  [self presentPage:page zoomSource:[weakCell musicTransitionSource]];
  };
 }
 - (void)bindVisibleCell:(DGFeedCell *)cell atIndexPath:(NSIndexPath *)path{
@@ -1252,9 +1241,9 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  [self presentPage:page zoomSource:nil];
 }
 - (void)presentPage:(UIViewController *)page zoomSource:(UIView *)source {
- [self presentPage:page scaledFrom:source anchored:source!=nil searchSource:nil];
+ [self presentPage:page zoomSource:source searchSource:nil];
 }
-- (void)presentPage:(UIViewController *)page scaledFrom:(UIView *)source anchored:(BOOL)anchored searchSource:(UIView *)searchSource {
+- (void)presentPage:(UIViewController *)page zoomSource:(UIView *)source searchSource:(UIView *)searchSource {
  if(!page)return;
  if(self.presentedViewController&&!(self.presentedViewController==_anchoredPage&&_anchoredPage.isBeingDismissed))return;
  if(_showingMessages){
@@ -1264,21 +1253,10 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  for(DGFeedCell *cell in _collection.visibleCells)[cell active:NO];
  _anchoredPageReturning=NO;
  UINavigationController *nav=[[DGNavigationController alloc]initWithRootViewController:page];
- if(anchored){
-  __weak DGFeed *weak=self;
+ if(source&&!UIAccessibilityIsReduceMotionEnabled()){
   _anchoredPage=nav;
-  DGConfigureAnchoredTransition(nav,source,^{
-   DGFeed *feed=weak;
-   if(feed){
-    feed->_anchoredPageReturning=YES;feed->_visible=YES;
-    [feed activate];
-   }
-  },^(BOOL completed){
-   DGFeed *feed=weak;if(!feed)return;
-   feed->_anchoredPageReturning=NO;
-   feed->_visible=completed;
-   [feed activate];
-  });
+  nav.modalPresentationStyle=UIModalPresentationFullScreen;
+  DGApplyProfileZoom(nav,source);
  }else if(searchSource){
   DGConfigureSearchTransition(nav,searchSource,DGSearchTransitionBar(page));
  }else DGConfigurePageTransition(nav);
@@ -1286,31 +1264,10 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 }
 - (void)closeMessageDetail{[self dismissViewControllerAnimated:YES completion:^{DGSetEmbeddedMessagesVisible(self->_messageChannel,self->_showingMessages);[self activate];}];}
 - (void)search {
- if(_homeSearchExpanded){[self openSearchPage];return;}
- _homeSearchExpanded=YES;
- [self.view bringSubviewToFront:_homeSearchShade];
- [self.view bringSubviewToFront:_search];
- _homeSearchShade.hidden=NO;
- _homeSearchShade.alpha=0;
- [_search setCompact:NO animated:YES];
- [UIView animateWithDuration:.24 delay:0 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction
-                  animations:^{self->_homeSearchShade.alpha=1;} completion:^(BOOL finished){
-  if(self->_homeSearchExpanded)[self openSearchPage];
- }];
-}
-- (void)collapseHomeSearch {
- if(!_homeSearchExpanded)return;
- _homeSearchExpanded=NO;
- [_search setCompact:YES animated:YES];
- [UIView animateWithDuration:.22 delay:0 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction
-                  animations:^{self->_homeSearchShade.alpha=0;} completion:^(BOOL finished){if(!self->_homeSearchExpanded)self->_homeSearchShade.hidden=YES;}];
-}
-- (void)openSearchPage {
- if(!_homeSearchExpanded||self.presentedViewController)return;
- [_search.field resignFirstResponder];
+ if(self.presentedViewController)return;
  UIViewController *page=DGMakeSearch(_bridge);
  DGFocusSearchOnArrival(page);
- [self presentPage:page scaledFrom:nil anchored:NO searchSource:_search.glass];
+ [self presentPage:page zoomSource:nil searchSource:_search.glass];
 }
 - (void)updateMessageBadge {
  _messageDot.hidden=!DGInboxBadgesEnabled()||!DGInboxHasUnread();

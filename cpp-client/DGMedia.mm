@@ -303,7 +303,7 @@ void DGClearPlayers(){
 }
 static constexpr NSTimeInterval DGHoldRecognitionDelay=.30;
 static constexpr NSTimeInterval DGEdgeHoldRecognitionDelay=.18;
-static constexpr NSTimeInterval DGHoldRateDissolveDuration=.20;
+static constexpr NSTimeInterval DGHoldRateDissolveDuration=.11;
 
 static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value=0;return [NSString stringWithFormat:@"%02ld:%02ld",(long)value/60,(long)value%60];}
 static double DGBufferedAhead(AVPlayerItem *item,double position) {

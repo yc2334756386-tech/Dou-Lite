@@ -1084,59 +1084,40 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     _name.center=CGPointMake(20+nameWidth*.5+motion.shrink*(mid-20-nameWidth*.5),_artworkHeight-44-CGRectGetHeight(_name.bounds)*.5);
     _name.alpha=_stats.alpha=_followingButton.alpha=1-fade;
 
-    const BOOL merging=islandMotion&&motion.merge>0&&motion.merge<1&&!_avatarFlight;
-    if(@available(iOS 26.0,*)){
-        if(_table.topEdgeEffect.hidden!=merging)_table.topEdgeEffect.hidden=merging;
-    }
-    _islandBridge.hidden=YES;
-    if(merging){
-        const CGRect visiblePhoto=[_header convertRect:photo toView:self.view];
-        const CGFloat screenTop=CGRectGetMinY(window.bounds);
-        const CGFloat screenCenter=CGRectGetMidX(window.bounds);
-        const CGPoint islandRoot=[self.view convertPoint:CGPointMake(screenCenter,screenTop+top*.52) fromView:window];
-        // UIKit's top safe area includes a margin below the hardware. Let the
-        // island end visibly cross that margin before both shapes meet.
-        const CGFloat edgeInWindow=screenTop+top-std::clamp(top*.13,6.,10.);
-        const CGFloat islandEdge=[self.view convertPoint:CGPointMake(screenCenter,edgeInWindow) fromView:window].y;
-        const CGFloat avatarEdge=CGRectGetMinY(visiblePhoto);
-        const CGFloat avatarRoot=avatarEdge+MIN(3.,radius*.15);
-        if(avatarRoot<=islandRoot.y+1){
-            [CATransaction commit];
-            return;
-        }
-        const CGFloat avatarX=CGRectGetMidX(visiblePhoto);
-        const CGFloat meetingX=(islandRoot.x+avatarX)*.5;
-        const CGFloat meetingY=std::clamp((islandEdge+avatarEdge)*.5,islandRoot.y,avatarRoot);
-        const CGFloat emerge=std::clamp(motion.merge/.10,0.,1.);
-        const CGFloat reach=std::clamp((motion.merge-.10)/.36,0.,1.);
-        const CGFloat join=std::clamp((motion.merge-.33)/.17,0.,1.);
-        const CGFloat islandShoulder=std::clamp(top*.49,24.,36.);
-        const CGFloat waist=MIN(12.,radius*.55)*join;
-        const CGFloat overlap=.75*std::clamp((motion.merge-.46)/.04,0.,1.);
+    const CGFloat islandRoot=offset+top*.61;
+    const CGFloat islandEdge=offset+top*.74;
+    const CGFloat avatarCenter=CGRectGetMidY(photo);
+    _islandBridge.hidden=!islandMotion||_avatarFlight||motion.merge<=0||avatarCenter<=islandRoot;
+    if(!_islandBridge.hidden){
+        const CGFloat radius=motion.width*.5;
+        const CGFloat avatarEdge=CGRectGetMinY(photo);
+        const CGFloat meeting=std::clamp((islandEdge+avatarEdge)*.5,islandRoot,avatarCenter);
+        const CGFloat emerge=std::clamp(motion.merge/.12,0.,1.);
+        const CGFloat reach=std::clamp((motion.merge-.12)/.29,0.,1.);
+        const CGFloat join=std::clamp((motion.merge-.41)/.23,0.,1.);
+        const CGFloat islandShoulder=std::lerp(34.,MIN(34.,radius+14.),join);
+        const CGFloat avatarShoulder=radius*.99;
+        const CGFloat waist=MIN(16.,radius*.88)*join;
         UIBezierPath *path=[UIBezierPath bezierPath];
-        const auto extend=[&](CGPoint root,CGFloat edge,CGFloat shoulder,CGFloat growthDirection){
-            const CGFloat tipX=std::lerp(root.x,meetingX,reach);
-            const CGFloat tipY=std::lerp(std::lerp(root.y,edge,emerge),meetingY,reach)+growthDirection*overlap;
-            const CGFloat rootControlY=std::lerp(root.y,tipY,.50);
-            const CGFloat tipControlY=std::lerp(root.y,tipY,.94);
-            const CGFloat tipControlWidth=MAX(waist,shoulder*.50);
-            const CGFloat side=growthDirection;
-            [path moveToPoint:CGPointMake(root.x-side*shoulder,root.y)];
-            [path addCurveToPoint:CGPointMake(tipX-side*waist,tipY)
-                   controlPoint1:CGPointMake(root.x-side*shoulder*.84,rootControlY)
-                   controlPoint2:CGPointMake(tipX-side*tipControlWidth,tipControlY)];
-            [path addLineToPoint:CGPointMake(tipX+side*waist,tipY)];
-            [path addCurveToPoint:CGPointMake(root.x+side*shoulder,root.y)
-                   controlPoint1:CGPointMake(tipX+side*tipControlWidth,tipControlY)
-                   controlPoint2:CGPointMake(root.x+side*shoulder*.84,rootControlY)];
+        // Both ends grow from inside their silhouettes. Their tips meet at the
+        // same point and widen together as the avatar moves into the cutout.
+        const auto extend=[&](CGFloat root,CGFloat tip,CGFloat shoulder){
+            const CGFloat rounded=std::lerp(root,tip,.87);
+            [path moveToPoint:CGPointMake(mid-shoulder,root)];
+            [path addCurveToPoint:CGPointMake(mid-waist,tip)
+                   controlPoint1:CGPointMake(mid-shoulder*.51,root)
+                   controlPoint2:CGPointMake(mid-MAX(waist,shoulder*.44),rounded)];
+            [path addLineToPoint:CGPointMake(mid+waist,tip)];
+            [path addCurveToPoint:CGPointMake(mid+shoulder,root)
+                   controlPoint1:CGPointMake(mid+MAX(waist,shoulder*.44),rounded)
+                   controlPoint2:CGPointMake(mid+shoulder*.51,root)];
             [path closePath];
         };
-        extend(islandRoot,islandEdge,islandShoulder,1.);
-        extend(CGPointMake(avatarX,avatarRoot),avatarEdge,MIN(14.,radius*.56),-1.);
-        _islandBridge.frame=self.view.bounds;
+        extend(islandRoot,std::lerp(std::lerp(islandRoot,islandEdge,emerge),meeting,reach),islandShoulder);
+        extend(avatarCenter,std::lerp(std::lerp(avatarCenter,avatarEdge,emerge),meeting,reach),avatarShoulder);
+        _islandBridge.frame=_header.bounds;
         _islandBridge.path=path.CGPath;
-        _islandBridge.opacity=MIN(1.,motion.merge/.08);
-        _islandBridge.hidden=NO;
+        _islandBridge.opacity=MIN(1.,motion.merge*8.);
     }
     [CATransaction commit];
 }
@@ -1619,7 +1600,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
             _avatarIslandMask=[CAShapeLayer layer];
             _islandBridge.fillColor=UIColor.blackColor.CGColor;
             _islandBridge.hidden=YES;
-            [self.view.layer insertSublayer:_islandBridge above:_table.layer];
+            [_header.layer insertSublayer:_islandBridge below:_avatar.layer];
             _name.textColor=_stats.textColor=UIColor.whiteColor;
             _tabs=[[UISegmentedControl alloc] initWithItems:_own?@[@"作品",@"喜欢",@"收藏",@"收藏音乐"]:@[@"作品",@"喜欢"]];_tabs.apportionsSegmentWidthsByContent=YES;_tabs.selectedSegmentIndex=0;
             [_tabs addTarget:self action:@selector(tabChanged) forControlEvents:UIControlEventValueChanged];[_header addSubview:_tabs];

@@ -1,9 +1,7 @@
 (() => {
  if(window.DGChat)return;
  const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
- const props=element=>{const key=Object.keys(element||{}).find(key=>key.startsWith('__reactProps'));return key?element[key]:null;};
  const fiberValue=(element,name)=>{let key=Object.keys(element||{}).find(key=>key.startsWith('__reactFiber'));let node=key&&element[key];for(let i=0;node&&i<12;i++,node=node.return)if(node.memoizedProps&&node.memoizedProps[name])return node.memoizedProps[name];return null;};
- const invoke=element=>{if(!element)return false;for(const node of [element,...element.querySelectorAll('*')]){const p=props(node);if(typeof p?.onClick==='function'){p.onClick({target:node,currentTarget:node,preventDefault(){},stopPropagation(){},nativeEvent:{}});return true;}}element.click();return true;};
  const conversations=()=>[...document.querySelectorAll('[data-e2e="conversation-item"]')].filter(element=>!element.closest('[class*="StrangerConversationList"]'));
  const conversationID=element=>{
   const c=fiberValue(element,'conversation');
@@ -11,31 +9,42 @@
  };
  const conversationTitle=()=>document.querySelector(
   '#ei-conversation-header-info [class*="RightPanelHeadertitle"], [class*="RightPanelHeaderconvHeader"] [class*="RightPanelHeadertitle"]'
- );
+ )||document.getElementById('ei-conversation-header-info');
  const conversationName=row=>row.querySelector('[class*="conversationConversationItemtitle"]')?.textContent?.trim()||
    (row.innerText||'').split('\n')[0].trim();
- const currentConversation=(params,allowName)=>{
+ const activeID=()=>{
   const title=conversationTitle();
   const header=document.getElementById('ei-conversation-header-info')||document.querySelector('[class*="RightPanelHeaderconvHeader"]');
   const input=document.querySelector('[class*="messageMsgInputinputRow"] [contenteditable]');
-  const pane=document.querySelector('[class*="messageMessageListwrapper"]');
-  const viewID=fiberValue(header,'conversation')?.id??fiberValue(input,'conversation')?.id??
-   fiberValue(pane,'conversation')?.id??fiberValue(title,'conversation')?.id;
+  return fiberValue(header,'conversation')?.id??fiberValue(input,'conversation')?.id??
+   fiberValue(messageList(),'conversation')?.id??fiberValue(title,'conversation')?.id??fiberValue(panel(),'conversation')?.id;
+ };
+ const currentConversation=(params,allowName)=>{
+  const viewID=activeID();
   if(viewID!=null)return String(viewID)===params.id;
   const rows=conversations();
   const selected=rows.filter(row=>row.getAttribute('aria-selected')==='true'||/(?:isSelected|itemActive|itemSelected|isActive)/i.test(row.className));
-  const displayed=title?.textContent?.trim();
+  const displayed=conversationTitle()?.textContent?.trim();
   const name=params.name?.trim();
   if(selected.length===1){
    if(conversationID(selected[0])!==params.id)return false;
-   return displayed?displayed===name:allowName&&!!(pane||input);
+   return displayed?displayed===name:allowName&&!!(messageList()||inputRow());
   }
   if(!allowName||!name||displayed!==name)return false;
   const named=rows.filter(row=>conversationName(row)===name);
   return named.length===1&&conversationID(named[0])===params.id;
  };
- const selectConversation=async (identifier,request)=>{
-  const find=()=>{const matches=conversations().filter(row=>conversationID(row)===identifier);return matches.length===1?matches[0]:null;};
+ const selectConversation=async (params,request)=>{
+  const find=()=>{
+   const rows=conversations();
+   const exact=rows.filter(row=>conversationID(row)===params.id);
+   if(exact.length===1)return exact[0];
+   const named=rows.filter(row=>conversationName(row)===params.name&&
+    (params.id===params.name||!fiberValue(row,'conversation')?.id));
+   const sameAvatar=named.filter(row=>params.avatar&&row.querySelector('img')?.src===params.avatar);
+   if(sameAvatar.length===1)return sameAvatar[0];
+   return named.length===1?named[0]:null;
+  };
   let row=find();
   if(!row){
    const wrapper=document.querySelector('[class*="ConversationListwrapper"]');
@@ -65,7 +74,113 @@
  const decoded=message=>{try{return message?.parsedContent||JSON.parse(message?.content||'{}')||{};}catch(_){return {};}};
  const photo=element=>{const images=[...element.querySelectorAll('img')].filter(image=>!/avatar|emoji/i.test(String(image.className))&&image.naturalWidth>50);const image=images[0];if(!image)return '';if(/^https?:/.test(image.src)||image.src.startsWith('data:image/'))return image.src;try{const canvas=document.createElement('canvas');const scale=Math.min(1,900/Math.max(image.naturalWidth,image.naturalHeight));canvas.width=image.naturalWidth*scale;canvas.height=image.naturalHeight*scale;canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);return canvas.toDataURL('image/jpeg',.8);}catch(_){return '';}};
  const readMessages=(uid)=>messageRows().slice(-150).map((element,index)=>{const message=fiberValue(element,'message')||{},content=decoded(message);let text=typeof content.text==='string'?content.text:typeof message.text==='string'?message.text:'';if(!text)text=element.innerText?.trim()||'';const sender=String(message.sender||message.senderId||message.senderUid||'');const mine=message.isSelf===true||message.isMe===true||!!(uid&&sender===uid)||/message-item.*right|selfMessage|isSelf|messageItemSelf/i.test(element.className);return {id:String(message.serverId||message.clientId||message.id||element.getAttribute('data-message-id')||index),text,image:photo(element),mine};}).filter(item=>item.text||item.image);
- window.DGChat={async request(action,params={}){
+ const panel=()=>document.querySelector('[class*="componentsRightPanelwrapper"]');
+ const inputRow=()=>document.querySelector('[class*="messageMsgInputinputRow"]');
+ const messageList=()=>document.querySelector('[class*="messageMessageListwrapper"],[class*="messageMessageListlist"]');
+ let viewport,previousViewport;
+ const close=()=>{
+  window.__dgOpenRequest=(window.__dgOpenRequest||0)+1;
+  window.__dgChatID=null;
+  document.getElementById('dg-chat-only')?.remove();
+  document.querySelectorAll('.dg-chat-sibling').forEach(node=>node.classList.remove('dg-chat-sibling'));
+  if(viewport){
+   if(previousViewport==null)viewport.remove();
+   else viewport.setAttribute('content',previousViewport);
+   viewport=null;
+  }
+  window.dispatchEvent(new Event('resize'));
+ };
+ const showThread=()=>{
+  // Keep the site's message list, scroll container, editor and actions in one live panel.
+  const entry=document.querySelector('[class*="componentsEntrywrapper"]');
+  viewport=document.querySelector('meta[name="viewport"]');
+  previousViewport=viewport?.getAttribute('content');
+  if(!viewport){
+   viewport=document.createElement('meta');
+   viewport.name='viewport';
+   document.head.append(viewport);
+  }
+  viewport.content='width=device-width,initial-scale=1,viewport-fit=cover';
+  const style=document.createElement('style');
+  style.id='dg-chat-only';
+  style.textContent=`
+   html,body { width:100%!important; min-width:0!important; margin:0!important; height:100%!important; overflow:hidden!important; }
+   .dg-chat-sibling,#douyin-temp-sidebar,[class*="componentsEntrywrapper"] > .semi-resizable-resizable {
+    display:none!important;
+   }
+   :is(.chatLight,.chatDark),[class*="componentsEntrywrapper"] {
+    position:fixed!important; inset:0!important; width:100%!important; min-width:0!important;
+    height:100%!important; max-height:none!important; margin:0!important; border:0!important;
+    border-radius:0!important; box-sizing:border-box!important;
+   }
+   [class*="componentsRightPanelwrapper"] {
+    flex:1!important; width:100%!important; max-width:none!important; min-width:0!important;
+    height:100%!important; min-height:0!important;
+   }
+   [class*="componentsRightPanelnotHeaderArea"],[class*="messageMessageListwrapper"] {
+    flex:1!important; min-height:0!important; min-width:0!important;
+   }
+   [class*="componentsRightPanelinputArea"] { padding:6px 10px!important; box-sizing:border-box!important; }
+   [class*="messageMsgInputinputRow"] { padding:4px 8px!important; min-height:44px!important; box-sizing:border-box!important; }
+   [class*="messageEditorimChatEditorContainer"] { min-width:0!important; flex:1!important; }
+   [class*="messageEditorinputArea"] { max-height:130px!important; min-height:28px!important; overflow-y:auto!important; }
+   [class*="messageMsgInputinputAction"] { flex-shrink:0!important; }
+   [contenteditable="true"] { font-size:16px!important; }
+  `;
+  document.head.append(style);
+  for(let node=entry;node?.parentElement&&node!==document.body;node=node.parentElement){
+   for(const other of node.parentElement.children){
+    if(other!==node&&!['STYLE','SCRIPT','LINK','META'].includes(other.tagName))
+     other.classList.add('dg-chat-sibling');
+   }
+  }
+  window.dispatchEvent(new Event('resize'));
+ };
+ const readSnapshot=params=>{
+  try{return readMessages(params.uid||'');}catch(_){return [];}
+ };
+ const openThread=async params=>{
+  close();
+  const request=window.__dgOpenRequest;
+  for(let attempt=0;attempt<20&&!conversations().length;attempt++){
+   await delay(100);
+   if(request!==window.__dgOpenRequest)return {cancelled:true};
+  }
+  const oldList=messageList(),oldInput=inputRow(),oldTitle=conversationTitle()?.textContent?.trim();
+  const oldMessage=oldList?.querySelector('[data-e2e="message-item"]');
+  const alreadyOpen=window.__dgLastOpenID===params.id&&currentConversation(params,true)&&!!(oldList||oldInput);
+  if(!alreadyOpen&&!await selectConversation(params,request))
+   return {error:'找不到该会话，请刷新会话列表',reason:'row_missing'};
+  for(let attempt=0;attempt<32;attempt++){
+   await delay(100);
+   if(request!==window.__dgOpenRequest)return {cancelled:true};
+   const list=messageList(),input=inputRow(),title=conversationTitle()?.textContent?.trim();
+   if(!list&&!input&&!panel())continue;
+   const changed=list!==oldList||input!==oldInput||title!==oldTitle||
+    oldMessage!==list?.querySelector('[data-e2e="message-item"]');
+   const verified=currentConversation(params,alreadyOpen||changed||attempt>=4);
+   // A rendered chat can lack a machine-readable header. Keep the official
+   // header and composer visible, and cache only an identified conversation.
+   const suppliedID=activeID();
+   if(suppliedID!=null&&String(suppliedID)!==params.id)continue;
+   if(!verified&&(!changed||!list||attempt<4))continue;
+   if(!alreadyOpen&&!changed&&attempt<4)continue;
+   if(!list&&!input&&attempt<10)continue;
+   showThread();
+   window.__dgLastOpenID=window.__dgChatID=params.id;
+   await delay(100);
+   if(request!==window.__dgOpenRequest)return {cancelled:true};
+   const latest=activeID();
+   if(latest!=null&&String(latest)!==params.id){
+    close();
+    return {error:'会话已切换，请重新打开',reason:'chat_changed'};
+   }
+   const confirmed=currentConversation(params,true);
+   return {live:true,verified:confirmed,items:confirmed?readSnapshot(params):[]};
+  }
+  return {error:'会话未能打开，点右上角重试',reason:conversationTitle()?'identity_unconfirmed':'header_missing'};
+ };
+ window.DGChat={close,async request(action,params={}){
   try{
    if(!location.pathname.startsWith('/chat')||(!conversations().length&&document.querySelector('[data-e2e="login-modal"],[class*="login-mask"]')))
     return {error:'私信页面需要重新登录',requiresLogin:true};
@@ -77,55 +192,13 @@
      const unread=unreadCount>0||visible&&text!=='0'||c.hasUnread===true||c.has_unread===true;
      return {id:conversationID(element),name,avatar:element.querySelector('img')?.src||'',preview:element.querySelector('[class*="HinttextBox"],[class*="ConversationItemDescleft"]')?.textContent?.trim()||'',badge:unread?(unreadCount>99?'99+':unreadCount>0?String(unreadCount):''):'',unreadCount,unread,time:element.querySelector('[class*="timeStr"],[class*="TimeStr"]')?.textContent?.trim()||''};}).filter(row=>row.id&&row.name);return {items,ready:rows.length>0||!!document.querySelector('[class*="ConversationListwrapper"]')};
    }
-   if(action==='open'){
-    window.__dgChatID=null;
-    const request=window.__dgOpenRequest=(window.__dgOpenRequest||0)+1;
-    const previousEditor=document.querySelector('[class*="messageMsgInputinputRow"] [contenteditable]');
-    const previousTitle=conversationTitle()?.textContent?.trim();
-    const alreadyOpen=params.id===window.__dgLastOpenID&&currentConversation(params,true);
-    if(!alreadyOpen&&!await selectConversation(params.id,request))return {error:'找不到该会话，请刷新会话列表',reason:'row_missing'};
-    for(let attempt=0;attempt<35;attempt++){
-     await delay(120);
-     if(request!==window.__dgOpenRequest)return {error:'会话已变化，请重新打开'};
-     const title=conversationTitle();
-     const editor=document.querySelector('[class*="messageMsgInputinputRow"] [contenteditable]');
-     const settled=alreadyOpen||editor!==previousEditor||title?.textContent?.trim()!==previousTitle||attempt>=9;
-     if(currentConversation(params,settled)&&(editor||messageRows().length||attempt>=12)){
-      window.__dgLastOpenID=window.__dgChatID=params.id;
-      return {items:readMessages(params.uid||'')};
-     }
-    }
-    return {error:'会话未能打开，点右上角重试',reason:conversationTitle()?'identity_unconfirmed':'header_missing'};
-   }
-   if(window.__dgChatID!==params.id||!currentConversation(params,true))return {error:'私信会话已变化，请重新打开',reason:'chat_changed'};
-   if(action==='messages')return {items:readMessages(params.uid||'')};
-   if(action==='older'){
-    const container=document.querySelector('[class*="messageMessageListlist"],[class*="messageChatList"],[class*="MessageList"],[class*="messageList"]');
-    const scroll=container&&[container,...container.querySelectorAll('div')].find(e=>e.scrollHeight>e.clientHeight+40);
-    if(scroll)scroll.scrollTop=0;
-    await delay(500);
-    if(window.__dgChatID!==params.id||!currentConversation(params,true))return {error:'会话已变化，请重新打开'};
-    return {items:readMessages(params.uid||'')};
-   }
-   if(action==='send'){
-    if(window.__dgChatID!==params.id)return {error:'会话已变化，未发送'};
-    const row=document.querySelector('[class*="messageMsgInputinputRow"]'),element=row?.querySelector('[contenteditable]');
-    const editor=element&&fiberValue(element,'editor');if(!editor?.getContentState||!editor?.getText)return {error:'当前会话暂不支持发送，内容已保留'};
-    const raw=()=>editor.getText().replace(/\n$/,'');const before=raw();if(before&&before!==params.text)return {error:'该会话有未发送草稿，请勿覆盖'};
-    if(!before){const state=editor.getContentState(),zone=state.getZoneState('0'),Range=editor.modulesContainer?.get('Range');if(!zone||!Range||!state.replaceText)return {error:'输入状态尚未就绪，未发送'};const point={...zone.offsetToPoint(0),zoneId:'0'};const range=new Range({editor,start:point,end:point});state.replaceText(range,params.text);}
-    for(let attempt=0;attempt<12&&raw()!==params.text;attempt++)await delay(40);
-    if(window.__dgChatID!==params.id||!currentConversation(params,true)||!element.isConnected||raw()!==params.text)return {error:'未能填入消息，未发送'};
-    const send=row.querySelector('.e2e-send-msg-btn');if(!send||send.disabled||send.getAttribute('aria-disabled')==='true')return {error:'发送按钮不可用，未发送'};
-    const ids=new Set(readMessages(params.uid).map(item=>item.id));invoke(send);
-    for(let attempt=0;attempt<22;attempt++){
-     await delay(120);
-     if(window.__dgChatID!==params.id||!element.isConnected)break;
-     const messages=readMessages(params.uid||'');
-     if(messages.some(item=>!ids.has(item.id)&&item.mine&&item.text.trim()===params.text))return {sent:true,items:messages};
-    }
-    return {error:'已提交，但平台结果尚未确认；请查看会话，避免重复发送',unconfirmed:true};
+   if(action==='open')return await openThread(params);
+   if(action==='messages'){
+    if(window.__dgChatID!==params.id)return {error:'会话已变化，请重新打开',reason:'chat_changed'};
+    const verified=currentConversation(params,true);
+    return {live:true,verified,items:verified?readSnapshot(params):[]};
    }
    return {error:'暂不支持此操作'};
-  }catch(error){return {error:action==='list'?'私信列表读取失败，请刷新':action==='send'?'私信发送未确认，请查看会话':'聊天记录读取失败，请刷新'};}
+  }catch(error){return {error:action==='list'?'私信列表读取失败，请刷新':'聊天记录读取失败，请刷新'};}
  }};
 })();

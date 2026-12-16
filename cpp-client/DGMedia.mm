@@ -1207,8 +1207,14 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
      change->requestedRate,change->previousTarget,change->appliedRate,change->upward]];
    if(fabs(change->previousTarget-change->appliedRate)>.01)[_holdDiagnostics event:@"tier_skipped" detail:@"reason=gesture_moved"];
   }
-  if(fabs(change->requestedRate-change->appliedRate)>=.01)
-   [self applyHoldTier:change->ticket requestedAt:CACurrentMediaTime()];
+  // Collapse a rapid swipe across two thresholds into its latest live ticket.
+  if(fabs(change->requestedRate-change->appliedRate)<.01)return;
+  const auto ticket=change->ticket;
+  const auto requestedAt=CACurrentMediaTime();
+  __weak DGFeedCell *weak=self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,25*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+   [weak applyHoldTier:ticket requestedAt:requestedAt];
+  });
  }else if(g.state==UIGestureRecognizerStateEnded||g.state==UIGestureRecognizerStateCancelled||g.state==UIGestureRecognizerStateFailed){
   [self finishHoldBoost:g.state==UIGestureRecognizerStateEnded?@"released":@"cancelled" restoreRate:YES];
  }
@@ -1223,16 +1229,8 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
   [_holdDiagnostics event:waiting?@"start_skipped":@"tier_skipped" detail:detail];
  [_holdDiagnostics endGesture:detail];
  if(restoreRate&&!waiting)[self updateHoldPlaybackRate:NO requestedAt:CACurrentMediaTime()];
- if(_rateAudio.engaged&&restoreRate&&!waiting){
-  // Cover the return to normal speed, then give audio back to AVPlayer.
-  __weak DGFeedCell *weak=self;
-  __weak DGRateAudio *finishing=_rateAudio;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,160*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-   DGFeedCell *cell=weak;
-   if(!cell||cell->_core.boost.active()||cell->_rateAudio!=finishing)return;
-   [cell->_rateAudio stop];cell->_rateAudio=nil;
-  });
- }else{
+ // Keep the same pitch processor for normal playback until pause, seek or item change.
+ if(!_rateAudio.engaged||!restoreRate){
   [_rateAudio stop];_rateAudio=nil;
  }
  _speedBadge.hidden=YES;
@@ -1311,13 +1309,15 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  }
  const auto action=_core.changeRate([self playbackObservation],resumePaused,CACurrentMediaTime());
  if(action==douglass::RateAction::blocked)return;
+ const BOOL independent=(_rateAudio.engaged||(_core.boost.active()&&action==douglass::RateAction::change))&&
+                         [_rateAudio applyRate:(float)desired];
  if(action==douglass::RateAction::unchanged){[_holdDiagnostics event:@"skipped" detail:@"reason=rate_already_set"];return;}
  if(action==douglass::RateAction::start)[self playCurrentVideo];
  else {
   DGDeferPrerolls();
-  const BOOL independent=[_rateAudio applyRate:(float)desired];
   [_holdDiagnostics commandRate:desired path:independent?@"independent_audio":@"native"];
-  [_player playImmediatelyAtRate:(float)desired];
+  if(_player.timeControlStatus==AVPlayerTimeControlStatusPlaying)_player.rate=(float)desired;
+  else [_player playImmediatelyAtRate:(float)desired];
   [_holdDiagnostics commandReturned];
  }
  if(resumePaused){

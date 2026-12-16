@@ -677,7 +677,6 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 - (NSUInteger)workColumns;
 - (void)reloadListForWorkReturn:(BOOL)returning;
 - (UIView *)searchTransitionBar;
-- (CGRect)zoomAlignmentInView:(UIView *)view;
 @property(nonatomic,copy) NSString *sec;
 @property(nonatomic,copy) NSString *uid;
 @property(nonatomic,copy) NSString *displayName;
@@ -753,10 +752,6 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
         [self updateProfileSearchButton];
     }
     _table=[[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];_table.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-    if(_mode==DGExploreProfile){
-        _table.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
-        _table.autoresizingMask=UIViewAutoresizingNone;
-    }
     _table.backgroundColor=UIColor.clearColor;_table.dataSource=self;_table.delegate=self;_table.separatorStyle=UITableViewCellSeparatorStyleNone;
     _table.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;_table.showsVerticalScrollIndicator=NO;_table.sectionHeaderTopPadding=0;
     if(@available(iOS 26.0,*))_table.topEdgeEffect.style=UIScrollEdgeEffectStyle.softStyle;
@@ -876,7 +871,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     if(_libraryQuery.length)[self updateLibraryProgress];
-    [self.navigationController setNavigationBarHidden:_mode==DGExploreSearch animated:animated&&_mode!=DGExploreProfile];
+    [self.navigationController setNavigationBarHidden:_mode==DGExploreSearch animated:animated];
     if(_workCountsChanged&&!self.transitionCoordinator){_workCountsChanged=NO;[self reloadList];}
     id<UIViewControllerTransitionCoordinator> transition=self.transitionCoordinator;
     UIViewController *workPlayer=_zoomPlayer;
@@ -1268,38 +1263,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     }
     [self layoutHeader];_table.tableHeaderView=_header;
 }
-- (void)layoutProfileViewport {
- if(_mode!=DGExploreProfile||!_table)return;
- const CGRect bounds=self.view.bounds;
- const UIEdgeInsets safe=self.view.safeAreaInsets;
- const CGFloat screenTop=self.view.window.safeAreaInsets.top;
- const CGFloat navigationHeight=CGRectGetHeight(self.navigationController.navigationBar.bounds);
- const CGFloat top=MAX(safe.top,screenTop+navigationHeight);
- const CGRect viewport=CGRectMake(0,top,CGRectGetWidth(bounds),MAX(0,CGRectGetHeight(bounds)-top));
- const UIEdgeInsets inset=UIEdgeInsetsMake(0,0,safe.bottom+(_locateGlass?76:0),0);
- if(!UIEdgeInsetsEqualToEdgeInsets(_table.contentInset,inset))_table.contentInset=inset;
- // A work zoom can animate the table transform. Bounds and center stay in
- // the profile coordinate space throughout an interrupted transition.
- if(!CGSizeEqualToSize(_table.bounds.size,viewport.size))
-  _table.bounds=(CGRect){_table.bounds.origin,viewport.size};
- _table.center=CGPointMake(CGRectGetMidX(viewport),CGRectGetMidY(viewport));
-}
-- (void)viewIsAppearing:(BOOL)animated {
- [super viewIsAppearing:animated];
- if(_mode==DGExploreProfile)[UIView performWithoutAnimation:^{
-  [self layoutProfileViewport];
-  [self layoutHeader];
-  [self->_table layoutIfNeeded];
- }];
-}
-- (CGRect)zoomAlignmentInView:(UIView *)view {
- if(!_avatar.superview||_avatar.hidden||![_avatar isDescendantOfView:view])return CGRectNull;
- CGRect rect=[_avatar convertRect:_avatar.bounds toView:view];
- CGRect viewport=[_table convertRect:_table.bounds toView:view];
- if(CGRectIsEmpty(rect)||!CGRectContainsRect(viewport,rect))return CGRectNull;
- return rect;
-}
-- (void)viewDidLayoutSubviews{[super viewDidLayoutSubviews];[self layoutProfileViewport];[self layoutHeader];if(_locateGlass){CGFloat width=self.view.bounds.size.width;_locateGlass.frame=CGRectMake(MAX(16,width-188),self.view.bounds.size.height-self.view.safeAreaInsets.bottom-60,172,44);_locateButton.frame=_locateGlass.bounds;}
+- (void)viewDidLayoutSubviews{[super viewDidLayoutSubviews];[self layoutHeader];if(_locateGlass){CGFloat width=self.view.bounds.size.width;_locateGlass.frame=CGRectMake(MAX(16,width-188),self.view.bounds.size.height-self.view.safeAreaInsets.bottom-60,172,44);_locateButton.frame=_locateGlass.bounds;}
  if(_restoreListPosition&&_table.bounds.size.width>0){
   _restoreListPosition=NO;[_table layoutIfNeeded];CGFloat offset=[self.resumeData[@"offset"]doubleValue];NSString *anchor=DGValue(self.resumeData[@"anchorID"]);NSArray *records=[self listed];
   BOOL people=[self peopleRows];NSUInteger found=[records indexOfObjectPassingTest:^BOOL(NSDictionary *record,NSUInteger i,BOOL *stop){return anchor.length&&[DGValue(record[people?@"sec":@"id"])isEqualToString:anchor];}];
@@ -1324,10 +1288,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     if(_mode==DGExploreFollowing){_name.frame=CGRectMake(20,10,width-40,36);_signature.frame=CGRectMake(20,52,width-40,32);return;}
     _avatar.frame=CGRectMake(20,16,78,78);_avatar.layer.cornerRadius=_mode==DGExploreMusic?18:39;
     _name.frame=CGRectMake(115,15,MAX(30,width-135),60);_signature.frame=CGRectMake(20,111,width-40,38);
-    if(_mode!=DGExploreProfile){
-        _stats.frame=CGRectMake(115,80,MAX(30,width-135),20);
-        _context.frame=CGRectMake(20,160,width-40,33);
-    }
+    _stats.frame=CGRectMake(115,80,MAX(30,width-135),20);_context.frame=CGRectMake(20,_mode==DGExploreProfile?190:160,width-40,33);
     if(_mode==DGExploreProfile){
         _signature.frame=CGRectMake(20,104,width-40,profile.signatureHeight);
         CGFloat followWidth=MAX(66,MIN(100,[_followingButton sizeThatFits:CGSizeMake(100,28)].width+10));
@@ -2412,13 +2373,6 @@ UIViewController *DGMakeProfile(DGBridge *bridge,NSString *sec,NSString *name,NS
 void DGApplyProfileZoom(UIViewController *page,UIView *source){
  if(!source||UIAccessibilityIsReduceMotionEnabled())return;
  UIZoomTransitionOptions *options=[UIZoomTransitionOptions new];
- options.alignmentRectProvider=^CGRect(UIZoomTransitionAlignmentRectContext *context){
-  UIViewController *zoomed=context.zoomedViewController;
-  UIViewController *content=[zoomed isKindOfClass:UINavigationController.class]?
-      ((UINavigationController *)zoomed).topViewController:zoomed;
-  if(![content isKindOfClass:DGExplore.class])return CGRectNull;
-  return [(DGExplore *)content zoomAlignmentInView:zoomed.view];
- };
  options.dimmingVisualEffect=[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
  __weak UIView *anchor=source;
  page.preferredTransition=[UIViewControllerTransition zoomWithOptions:options sourceViewProvider:^UIView *(UIZoomTransitionSourceViewProviderContext *context){

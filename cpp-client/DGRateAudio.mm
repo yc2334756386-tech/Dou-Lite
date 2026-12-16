@@ -137,7 +137,7 @@
     NSTimer *_monitor;
     BOOL _reading,_stopped;
     NSUInteger _queued;
-    double _anchor,_end;
+    double _anchor,_end,_lastAligned;
 }
 - (instancetype)initWithPlayer:(AVPlayer *)player {
     AVPlayerItem *item=player.currentItem;
@@ -192,7 +192,7 @@
     return YES;
 }
 - (void)refill {
-    if(_stopped||_reading||!_stream||_queued>=3)return;
+    if(_stopped||_reading||!_stream||_queued>=(_engaged?4:2))return;
     _reading=YES;
     __weak DGRateAudio *weak=self;
     [_stream read:^(AVAudioPCMBuffer *buffer,double time){
@@ -215,7 +215,7 @@
              });
         }];
         if(start)[self->_node play];
-        if(self->_engaged)[self refill];
+        [self refill];
     }];
 }
 - (BOOL)aligned {
@@ -229,11 +229,30 @@
     const double position=_anchor+audio.sampleTime/audio.sampleRate;
     return std::isfinite(video)&&fabs(position-video)<.125&&video<_end;
 }
+- (void)checkPlayback {
+    AVPlayer *player=_player;
+    if(!player||player.currentItem!=_item||player.muted||player.externalPlaybackActive||
+       !_engine.running||!_node.playing||player.timeControlStatus==AVPlayerTimeControlStatusPaused){
+        [self stop];
+        return;
+    }
+    // A rate command can briefly leave the audio and video clocks on different ticks.
+    const double now=CACurrentMediaTime();
+    if([self aligned])_lastAligned=now;
+    else if(now-_lastAligned>=.15)[self stop];
+}
 - (BOOL)applyRate:(float)rate {
-    if(![self aligned]){[self stop];return NO;}
+    if(_stopped)return NO;
+    const float target=std::clamp(rate,.25f,4.f);
     if(!_engaged){
+        // If the first command beat the warmup, keep preparing for the next tier.
+        if(![self aligned]){
+            _pitch.rate=target;
+            return NO;
+        }
         if(!_audioTrack.enabled||_player.muted){[self stop];return NO;}
         _engaged=YES;
+        _lastAligned=CACurrentMediaTime();
         _audioTrack.enabled=NO;
         _node.volume=_player.volume;
         [self refill];
@@ -241,12 +260,12 @@
         _monitor=[NSTimer timerWithTimeInterval:.08 repeats:YES block:^(NSTimer *timer){
             DGRateAudio *audio=weak;
             if(!audio){[timer invalidate];return;}
-            if(![audio aligned])[audio stop];
+            [audio checkPlayback];
         }];
         [NSRunLoop.mainRunLoop addTimer:_monitor forMode:NSRunLoopCommonModes];
         DGDiagnostic(@"playback.boost.audio",@"path=independent");
     }
-    _pitch.rate=std::clamp(rate,.25f,4.f);
+    if(fabs(_pitch.rate-target)>.001)_pitch.rate=target;
     return YES;
 }
 - (void)stop {

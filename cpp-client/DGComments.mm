@@ -264,6 +264,7 @@ static UIColor *DGReplyLinkColor(void) {
     }];
 }
 @interface DGCommentCell : UITableViewCell<UIGestureRecognizerDelegate>
+@property(nonatomic,copy) NSString *commentID;
 @property(nonatomic,copy) void (^replyAction)(void);
 @property(nonatomic,copy) void (^profileAction)(void);
 @property(nonatomic,copy) dispatch_block_t replyTargetAction;
@@ -402,6 +403,8 @@ static UIColor *DGReplyLinkColor(void) {
     if(!image.stillMotionURL.length)[image remote:url];
 }
 - (void)display:(const Comment &)comment nested:(BOOL)nested expanded:(BOOL)expanded loading:(BOOL)loading workAuthor:(BOOL)workAuthor {
+    self.commentID=Text(comment.id);
+    [self.contentView.layer removeAnimationForKey:@"comment-focus"];
     [_avatar remote:Text(comment.avatar)]; _leading.constant=nested?66:18;
     _avatarWidth.constant=nested?28:36; _avatarHeight.constant=nested?28:36; _avatar.layer.cornerRadius=nested?14:18;
     _avatar.accessibilityLabel=[Text(comment.author) stringByAppendingString:@"的主页"];
@@ -529,6 +532,8 @@ static UIColor *DGReplyLinkColor(void) {
 }
 - (void)prepareForReuse {
     [super prepareForReuse];
+    self.commentID=nil;
+    [self.contentView.layer removeAnimationForKey:@"comment-focus"];
     DGClearReplyDrop(self);
     [_replySpinner stopAnimating];
     _authorReplyBadge.hidden=YES;
@@ -890,10 +895,45 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
  }
 }
 - (void)dgPreviewWillClose{if(_previewReturning)return;_previewReturning=YES;[self restorePreviewPosition];_table.scrollEnabled=YES;}
-- (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView{if(_previewReturning)_previewUserMoved=YES;}
+- (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView{_highlightID=nil;if(_previewReturning)_previewUserMoved=YES;}
 - (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate{if(!decelerate)[self schedulePreviewUpdates];}
 - (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView{[self schedulePreviewUpdates];}
-- (void)scrollViewDidEndScrollingAnimation:(UIScrollView *)scrollView{[self schedulePreviewUpdates];}
+- (void)flashLocatedComment {
+ if(!_highlightID.length)return;
+ for(UITableViewCell *row in _table.visibleCells){
+  if(![row isKindOfClass:DGCommentCell.class]||![((DGCommentCell *)row).commentID isEqualToString:_highlightID])continue;
+  _highlightID=nil;
+  UIColor *blue=[UIColor.systemBlueColor colorWithAlphaComponent:.30];
+  id clear=(id)UIColor.clearColor.CGColor;
+  CAKeyframeAnimation *pulse=[CAKeyframeAnimation animationWithKeyPath:@"backgroundColor"];
+  pulse.values=@[clear,(id)blue.CGColor,clear,(id)blue.CGColor,clear];
+  pulse.keyTimes=@[@0,@.15,@.46,@.61,@1];
+  pulse.duration=1.08;
+  [row.contentView.layer addAnimation:pulse forKey:@"comment-focus"];
+  break;
+ }
+}
+- (void)scrollViewDidEndScrollingAnimation:(UIScrollView *)scrollView{
+ [self flashLocatedComment];
+ [self schedulePreviewUpdates];
+}
+- (void)locateComment:(NSString *)identifier atPath:(NSIndexPath *)path animated:(BOOL)animated {
+ if(path.section>=_table.numberOfSections||path.row>=[_table numberOfRowsInSection:path.section])return;
+ for(UITableViewCell *row in _table.visibleCells)[row.contentView.layer removeAnimationForKey:@"comment-focus"];
+ _highlightID=identifier;
+ [_table scrollToRowAtIndexPath:path atScrollPosition:UITableViewScrollPositionMiddle animated:animated];
+ if(!animated){
+  [_table layoutIfNeeded];
+  [self flashLocatedComment];
+  return;
+ }
+ // UIKit skips the scrolling completion when the target is already centered.
+ __weak DGComments *weak=self;
+ dispatch_after(dispatch_time(DISPATCH_TIME_NOW,450*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+  DGComments *panel=weak;
+  if(panel&&panel->_highlightID==identifier)[panel flashLocatedComment];
+ });
+}
 - (void)openPreview:(NSString *)url source:(UIImageView *)source{
  if(!url.length)return;
  if(_previewOpen&&(!_previewReturning||!DGFinishClosingImagePreview(self)))return;
@@ -910,9 +950,9 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
 }
 - (void)finishFocus:(NSIndexPath *)path {
  if(!path){_focusID=nil;_focusParent=nil;DGToast(self,@"作品已打开，暂未定位到这条评论");return;}
- _highlightID=_focusID;_focusID=nil;_focusParent=nil;
+ NSString *identifier=_focusID;_focusID=nil;_focusParent=nil;
  [_table reloadData];[_table layoutIfNeeded];
- if(path.section<[_table numberOfSections]&&path.row<[_table numberOfRowsInSection:path.section])[_table scrollToRowAtIndexPath:path atScrollPosition:UITableViewScrollPositionMiddle animated:NO];
+ [self locateComment:identifier atPath:path animated:NO];
 }
 - (void)advanceFocus {
  if(!_focusID.length||_loading)return;
@@ -1265,9 +1305,7 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
             auto thread=panel->_replyStates.find(String(parentID));
             if(section==NSNotFound||thread==panel->_replyStates.end())return;
             const auto row=thread->second.rowOf(String(targetID));
-            if(row&&*row<(NSUInteger)[panel->_table numberOfRowsInSection:section])
-                [panel->_table scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:*row inSection:section]
-                                  atScrollPosition:UITableViewScrollPositionMiddle animated:YES];
+            if(row)[panel locateComment:targetID atPath:[NSIndexPath indexPathForRow:*row inSection:section] animated:YES];
         };
     }
     [cell displayMentions:DGCommentMentionLinks(comment)];
@@ -1276,7 +1314,7 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
     [cell setAuthorReplied:[self authorRepliedTo:comment thread:state]];
     __weak DGCommentCell *weakCell=cell;
     cell.mediaLayoutAction=^{[weakSelf mediaLayoutChangedForCell:weakCell];};
-    cell.contentView.backgroundColor=[_highlightID isEqualToString:Text(comment.id)]?[UIColor.systemTealColor colorWithAlphaComponent:.16]:UIColor.clearColor;
+    cell.contentView.backgroundColor=UIColor.clearColor;
     NSString *sec=Text(comment.authorID),*name=Text(comment.author);
     cell.profileAction=^{DGComments *self=weakSelf;if(!self)return;if(!sec.length){DGToast(self,@"平台未提供该用户的主页标识");return;}if(self.profileAction)self.profileAction(sec,name);};
     cell.replyAction=^{[weakSelf toggleReplies:parentID];};

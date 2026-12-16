@@ -25,7 +25,7 @@
 @property(nonatomic,weak) UIView *searchSource,*searchDestination;
 @end
 @implementation DGPageAnimator
-- (NSTimeInterval)transitionDuration:(id<UIViewControllerContextTransitioning>)context{return DGDuration(self.search?.48:.32);}
+- (NSTimeInterval)transitionDuration:(id<UIViewControllerContextTransitioning>)context{return DGDuration(self.search?.42:.32);}
 - (void)animateSearch:(id<UIViewControllerContextTransitioning>)context {
  UIView *container=context.containerView;
  UIViewController *to=[context viewControllerForKey:UITransitionContextToViewControllerKey];
@@ -56,26 +56,14 @@
  blur.frame=container.bounds;
  blur.userInteractionEnabled=NO;
  [container insertSubview:blur belowSubview:front];
- const BOOL reduceMotion=UIAccessibilityIsReduceMotionEnabled();
- UIVisualEffect *effect=reduceMotion?nil:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
- UIView *shade=[[UIView alloc]initWithFrame:container.bounds];
- shade.backgroundColor=UIColor.blackColor;
- shade.userInteractionEnabled=NO;
- shade.alpha=opening?0:.16;
- [container insertSubview:shade aboveSubview:blur];
+ UIVisualEffect *effect=UIAccessibilityIsReduceMotionEnabled()?nil:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
  blur.effect=opening?nil:effect;
  front.alpha=opening?0:1;
- NSTimeInterval duration=[self transitionDuration:context];
- const uint64_t priority=DGBeginAnimationPriority(duration);
- UIViewPropertyAnimator *animation=[[UIViewPropertyAnimator alloc]initWithDuration:duration curve:UIViewAnimationCurveEaseInOut animations:^{
+ DGAnimate(.42,^{
   blur.effect=opening?effect:nil;
-  shade.alpha=opening?.16:0;
+  front.alpha=opening?1:0;
   if(morph)DGLayoutSearchTransitionBar(header,opening?expanded:compact,opening?progress:1);
- }];
- animation.userInteractionEnabled=YES;
- [animation addAnimations:^{front.alpha=opening?1:0;} delayFactor:opening&&!reduceMotion?.32:0];
- [animation addCompletion:^(UIViewAnimatingPosition position){
-  DGEndAnimationPriority(priority);
+ },^(BOOL done){
   const BOOL completed=!context.transitionWasCancelled;
   [UIView performWithoutAnimation:^{
    if(morph){
@@ -85,14 +73,12 @@
     source.hidden=NO;
    }
    if(opening!=completed)[front removeFromSuperview];
-   [shade removeFromSuperview];
    [blur removeFromSuperview];
    front.alpha=1;
   }];
   [context completeTransition:completed];
   if(completed&&!opening)[NSNotificationCenter.defaultCenter postNotificationName:@"DGResumePlayback" object:nil];
- }];
- [animation startAnimation];
+ });
 }
 - (void)animateTransition:(id<UIViewControllerContextTransitioning>)context{
  if(self.search){[self animateSearch:context];return;}

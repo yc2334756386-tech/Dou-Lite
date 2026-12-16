@@ -109,6 +109,14 @@
 - (UIPresentationController *)presentationControllerForPresentedViewController:(UIViewController *)presented presentingViewController:(UIViewController *)presenting sourceViewController:(UIViewController *)source{return [[DGPagePresentation alloc]initWithPresentedViewController:presented presentingViewController:presenting];}
 @end
 static const void *DGPageKey=&DGPageKey;
+BOOL DGCanSwipeToDismissNavigationRoot(UINavigationController *navigation) {
+ UIViewController *root=navigation.topViewController;
+ if(!root||navigation.viewControllers.count!=1||!navigation.presentingViewController||
+    navigation.presentedViewController||navigation.transitionCoordinator||
+    navigation.isBeingDismissed||navigation.modalInPresentation||root.modalInPresentation||
+    !DGWorkAllowsReturnGesture(root)||DGHasInlineImagePreview(root))return NO;
+ return ![root conformsToProtocol:@protocol(DGInPageBack)]||![(id<DGInPageBack>)root dgHasPreviousPage];
+}
 void DGConfigurePageTransition(UIViewController *controller){DGPageTransition *transition=[DGPageTransition new];objc_setAssociatedObject(controller,DGPageKey,transition,OBJC_ASSOCIATION_RETAIN_NONATOMIC);controller.transitioningDelegate=transition;controller.modalPresentationStyle=UIModalPresentationCustom;controller.modalPresentationCapturesStatusBarAppearance=YES;}
 void DGConfigureSearchTransition(UIViewController *controller,UIView *source,UIView *destination){
  DGConfigurePageTransition(controller);
@@ -138,15 +146,18 @@ void DGConfigureSearchTransition(UIViewController *controller,UIView *source,UIV
 - (UIViewController *)childViewControllerForStatusBarHidden{return self.topViewController;}
 - (void)traitCollectionDidChange:(UITraitCollection *)previous{[super traitCollectionDidChange:previous];if([previous hasDifferentColorAppearanceComparedToTraitCollection:self.traitCollection])[self setNeedsStatusBarAppearanceUpdate];}
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture{
- if(gesture!=self.interactivePopGestureRecognizer&&gesture!=_rootBack)return YES;
+ if(gesture==_rootBack){
+  return [objc_getAssociatedObject(self,DGPageKey)isKindOfClass:DGPageTransition.class]&&
+      DGCanSwipeToDismissNavigationRoot(self);
+ }
+ if(gesture!=self.interactivePopGestureRecognizer)return YES;
  UIViewController *top=self.topViewController;
  if(!DGWorkAllowsReturnGesture(top)||DGHasInlineImagePreview(top))return NO;
  if(self.presentedViewController)return NO;
- if(self.transitionCoordinator&&!(gesture==self.interactivePopGestureRecognizer&&top.preferredTransition))return NO;
+ if(self.transitionCoordinator&&!top.preferredTransition)return NO;
  if(self.modalInPresentation||top.modalInPresentation)return NO;
  if([top conformsToProtocol:@protocol(DGInPageBack)]&&[(id<DGInPageBack>)top dgHasPreviousPage])return NO;
- if(gesture==self.interactivePopGestureRecognizer)return self.viewControllers.count>1;
- return self.viewControllers.count==1&&self.presentingViewController&&[objc_getAssociatedObject(self,DGPageKey)isKindOfClass:DGPageTransition.class];
+ return self.viewControllers.count>1;
 }
 - (void)viewDidLayoutSubviews {
  [super viewDidLayoutSubviews];
@@ -159,6 +170,7 @@ void DGConfigureSearchTransition(UIViewController *controller,UIView *source,UIV
  CGFloat fraction=MIN(1,MAX(0,[gesture translationInView:self.view].x/MAX(1,self.view.bounds.size.width)));
  switch(gesture.state){
   case UIGestureRecognizerStateBegan:
+   if(!DGCanSwipeToDismissNavigationRoot(self))return;
    transition.interaction=[UIPercentDrivenInteractiveTransition new];transition.interaction.completionCurve=UIViewAnimationCurveEaseOut;
    {UIViewController *page=self.topViewController;[self dismissViewControllerAnimated:YES completion:^{if(!self.presentingViewController&&[page respondsToSelector:@selector(dgDidReturnToPreviousPage)])[(id<DGInPageBack>)page dgDidReturnToPreviousPage];}];}break;
   case UIGestureRecognizerStateChanged:[transition.interaction updateInteractiveTransition:fraction];break;

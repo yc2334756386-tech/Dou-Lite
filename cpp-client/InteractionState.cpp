@@ -42,25 +42,17 @@ ProfileAvatarLayout profileAvatarLayout(double width,double artworkHeight,double
         return t*t*(3.-2.*t);
     };
     // Leave the name and counters just below the status area as the photo folds away.
-    const double compactAt=std::clamp(artworkHeight*.15,36.,72.);
-    const double travel=std::max(compactAt+116.,artworkHeight-topInset-62.);
+    const double travel=std::max(100.,artworkHeight-topInset-62.);
+    const double compactAt=travel*.63;
     const double shrink=ease(scroll/compactAt);
     const double merge=ease((scroll-compactAt)/(travel-compactAt));
-    const double diameter=std::clamp(artworkHeight*.20,52.,86.);
-    const double size=std::lerp(diameter,20.,merge);
+    const double diameter=std::min(82.,std::max(42.,travel*.26));
+    const double size=std::lerp(diameter,10.,merge);
     const double w=std::lerp(width,size,shrink);
     const double h=std::lerp(artworkHeight,size,shrink);
-    // The first stage changes only the radius and size around a fixed screen center.
-    const double center=std::lerp(artworkHeight*.5,topInset*.48,merge);
-    return {w,h,center-h*.5,shrink*std::min(w,h)*.5,shrink,merge,compactAt,travel};
-}
-double ProfileAvatarLayout::settleOffset(double start,double released,double proposed) const noexcept {
-    if(released<=0)return 0;
-    if(released>=travel)return std::max(travel,proposed);
-    if(released>=compactAt)return compactAt;
-    // Use actual drag distance, so flick inertia cannot skip the small avatar.
-    if(start<compactAt*.5)return released>=10.?compactAt:0.;
-    return released<compactAt-12.?0.:compactAt;
+    const double center=std::lerp(topInset+diameter*.5+8.,topInset*.48,merge);
+    const double top=std::lerp(-scroll,center-h*.5,shrink);
+    return {w,h,top,shrink*std::min(w,h)*.5,shrink,merge,travel};
 }
 
 constexpr double galleryDragStride=28.,galleryVisualStride=38.,galleryFocusGap=8.;

@@ -193,6 +193,7 @@ static inline AVURLAsset *Asset(NSString *url) {
 - (void)dgDidReturnToPreviousPage;
 @end
 void DGConfigurePageTransition(UIViewController *controller);
+BOOL DGCanSwipeToDismissNavigationRoot(UINavigationController *navigation);
 void DGConfigureSearchTransition(UIViewController *controller,UIView *source,UIView *destination);
 CGFloat DGSearchBarCollapse(UIView *header);
 void DGLayoutSearchTransitionBar(UIView *header, CGRect frame, CGFloat collapse);

@@ -168,13 +168,14 @@
     _engine=[AVAudioEngine new];
     _node=[AVAudioPlayerNode new];
     _pitch=[AVAudioUnitTimePitch new];
-    _node.volume=0;
     _pitch.rate=player.rate;
     _pitch.pitch=0;
     [_engine attachNode:_node];
     [_engine attachNode:_pitch];
     [_engine connect:_node to:_pitch format:buffer.format];
     [_engine connect:_pitch to:_engine.mainMixerNode format:buffer.format];
+    // Prewarm behind a closed output even if connecting the nodes reset their gains.
+    _engine.mainMixerNode.outputVolume=0;
     [_engine prepare];
     if(![_engine startAndReturnError:nil])return NO;
     const double now=CMTimeGetSeconds(player.currentTime);
@@ -231,7 +232,7 @@
 }
 - (void)checkPlayback {
     AVPlayer *player=_player;
-    if(!player||player.currentItem!=_item||player.muted||player.externalPlaybackActive||
+    if(!player||player.currentItem!=_item||!player.muted||player.externalPlaybackActive||
        !_engine.running||!_node.playing||player.timeControlStatus==AVPlayerTimeControlStatusPaused){
         [self stop];
         return;
@@ -250,11 +251,16 @@
             _pitch.rate=target;
             return NO;
         }
-        if(!_audioTrack.enabled||_player.muted){[self stop];return NO;}
+        AVPlayer *player=_player;
+        if(!player||!_audioTrack.enabled||player.muted){[self stop];return NO;}
+        // An item can replace its audio track during a rate change. Mute the
+        // player itself before opening the independent engine's output.
+        player.muted=YES;
+        if(!player.muted){[self stop];return NO;}
         _engaged=YES;
         _lastAligned=CACurrentMediaTime();
         _audioTrack.enabled=NO;
-        _node.volume=_player.volume;
+        _engine.mainMixerNode.outputVolume=player.volume;
         [self refill];
         __weak DGRateAudio *weak=self;
         _monitor=[NSTimer timerWithTimeInterval:.08 repeats:YES block:^(NSTimer *timer){
@@ -273,11 +279,14 @@
     _stopped=YES;
     [_stream cancel];
     [_monitor invalidate];_monitor=nil;
-    _node.volume=0;
-    if(_engaged)_audioTrack.enabled=YES;
-    _engaged=NO;
+    _engine.mainMixerNode.outputVolume=0;
     [_node stop];
     [_engine stop];
+    if(_engaged){
+        _engaged=NO;
+        _audioTrack.enabled=YES;
+        _player.muted=NO;
+    }
     _stream=nil;_audioTrack=nil;
     _node=nil;_pitch=nil;_engine=nil;
 }

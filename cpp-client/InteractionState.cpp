@@ -1,6 +1,7 @@
 #include "InteractionState.hpp"
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <utility>
 
 namespace douglass {
@@ -44,7 +45,7 @@ ProfileAvatarLayout profileAvatarLayout(double width,double artworkHeight,double
     // Leave the name and counters just below the status area as the photo folds away.
     const double headerTravel=std::max(100.,artworkHeight-topInset-62.);
     const double compactAt=headerTravel*.63;
-    const double travel=headerTravel+60.;
+    const double travel=headerTravel+100.;
     const double shrink=ease(scroll/compactAt);
     const double merge=ease((scroll-compactAt)/(travel-compactAt));
     const double diameter=std::clamp(headerTravel*.26,42.,82.);
@@ -63,15 +64,14 @@ std::optional<double> ProfileAvatarLayout::settleOffset(double start,double rele
     // The release direction wins when the user reverses within the same drag.
     const bool expanding=velocity < -velocityThreshold||
         (velocity<=velocityThreshold&&released<start-4.);
-    if(expanding)return released>compactAt+8.?compactAt:0.;
-    const bool enteringIsland=released>compactAt+1.;
-    const bool hasMomentum=velocity>=flingSpeed||projected-released>=80.;
-    const bool flingingPastAvatar=hasMomentum&&projected>compactAt+8.;
-    if(enteringIsland||flingingPastAvatar){
-        // Leave the table's projected stopping point intact when it reaches the grid.
-        if(projected>=travel)return std::nullopt;
-        return travel;
+    const bool flingFromLarge=start<compactAt-1.&&!expanding&&
+        (velocity>=flingSpeed||projected-released>=80.)&&projected>compactAt+8.;
+    if(released>compactAt||flingFromLarge){
+        const double halfway=std::midpoint(compactAt,travel);
+        if(released<=halfway&&!flingFromLarge)return compactAt;
+        return projected>=travel?std::nullopt:std::optional<double>{travel};
     }
+    if(expanding)return 0.;
     const bool collapsing=released>=8.||velocity>velocityThreshold;
     return collapsing?compactAt:0.;
 }

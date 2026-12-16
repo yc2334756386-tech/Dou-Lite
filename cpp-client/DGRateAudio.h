@@ -1,10 +1,12 @@
 #pragma once
 #import <AVFoundation/AVFoundation.h>
 
-// One foreground item owns the sound while it changes speed. All calls are on main.
+// One playback item uses the same audio engine at every rate. Calls are on main.
 @interface DGRateAudio : NSObject
-@property(nonatomic,readonly) BOOL engaged;
-- (instancetype)initWithPlayer:(AVPlayer *)player;
-- (BOOL)applyRate:(float)rate;
+@property(nonatomic,readonly) BOOL ready;
+- (instancetype)initWithPlayer:(AVPlayer *)player
+                      prepared:(dispatch_block_t)prepared
+                        failed:(dispatch_block_t)failed;
+- (void)playAtRate:(float)rate;
 - (void)stop;
 @end

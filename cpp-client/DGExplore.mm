@@ -730,6 +730,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     CAShapeLayer *_islandBridge;
     UIImpactFeedbackGenerator *_avatarFeedback;
     UIImageView *_blurredAvatar;
+    UIView *_avatarIslandTint;
     UIImage *_avatarBlurSource;
     CADisplayLink *_avatarSnapClock;
     CFTimeInterval _avatarSnapStartedAt;
@@ -995,7 +996,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
             CIImage *input=[CIImage imageWithCGImage:image.CGImage];
             CGFloat scale=MIN(1.,192./MAX(input.extent.size.width,input.extent.size.height));
             CIImage *small=[input imageByApplyingTransform:CGAffineTransformMakeScale(scale,scale)];
-            CIImage *blurred=[small.imageByClampingToExtent imageByApplyingGaussianBlurWithSigma:20.];
+            CIImage *blurred=[small.imageByClampingToExtent imageByApplyingGaussianBlurWithSigma:7.];
             CGImageRef result=[context createCGImage:blurred fromRect:small.extent];
             if(!result)return;
             UIImage *overlay=[UIImage imageWithCGImage:result scale:1 orientation:image.imageOrientation];
@@ -1030,14 +1031,19 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     const CGFloat mid=width*.5;
     const CGRect photo=CGRectMake(mid-motion.width*.5,offset+motion.top,motion.width,motion.height);
     const CGFloat fade=std::clamp((motion.merge-.78)/.22,0.,1.);
+    const CGFloat blur=std::clamp((motion.merge-.06)/.40,0.,1.);
+    const CGFloat darken=std::clamp((motion.merge-.34)/.40,0.,1.);
+    const BOOL showIslandMotion=island&&!UIAccessibilityIsReduceMotionEnabled();
     if(motion.merge>0&&_avatar.image!=_avatarBlurSource)[self prepareBlurredAvatar:_avatar.image];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _avatar.frame=photo;
     _avatar.layer.cornerRadius=motion.corner;
     _blurredAvatar.frame=_avatar.bounds;
-    _blurredAvatar.alpha=UIAccessibilityIsReduceTransparencyEnabled()?0:MIN(1.,motion.merge*3.);
-    if(!_avatarFlight)_avatar.alpha=1-fade;
+    _blurredAvatar.alpha=UIAccessibilityIsReduceTransparencyEnabled()?0:blur*.55;
+    _avatarIslandTint.frame=_avatar.bounds;
+    _avatarIslandTint.alpha=showIslandMotion?darken*darken*(3.-2.*darken):0;
+    if(!_avatarFlight)_avatar.alpha=showIslandMotion?1:1-fade;
     _avatar.hidden=motion.merge>=1;
     _profileShade.frame=photo;
     _profileShade.cornerRadius=motion.corner;
@@ -1053,24 +1059,38 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     _name.center=CGPointMake(20+nameWidth*.5+motion.shrink*(mid-20-nameWidth*.5),_artworkHeight-44-CGRectGetHeight(_name.bounds)*.5);
     _name.alpha=_stats.alpha=_followingButton.alpha=1-fade;
 
-    // A curved neck narrows between the moving circle and the top cutout.
-    _islandBridge.hidden=!island||motion.merge<=0||motion.merge>=1||UIAccessibilityIsReduceMotionEnabled();
+    const CGFloat islandRoot=offset+top*.61;
+    const CGFloat avatarCenter=CGRectGetMidY(photo);
+    const CGFloat gap=avatarCenter-islandRoot;
+    _islandBridge.hidden=!showIslandMotion||motion.merge<=0||gap<=0;
     if(!_islandBridge.hidden){
         const CGFloat radius=motion.width*.5;
-        const CGFloat y=offset+top*.5;
-        const CGFloat bottom=CGRectGetMidY(photo);
-        const CGFloat shoulder=MIN(radius,24.);
-        const CGFloat waist=shoulder*(.25+.6*motion.merge);
-        const CGFloat control=y+(bottom-y)*.54;
+        const CGFloat meeting=islandRoot+gap*.5;
+        const CGFloat reach=std::clamp(motion.merge/.60,0.,1.);
+        const CGFloat join=std::clamp((motion.merge-.60)/.30,0.,1.);
+        const CGFloat islandShoulder=std::lerp(34.,MIN(34.,radius+14.),join);
+        const CGFloat avatarShoulder=radius*.99;
+        const CGFloat waist=MIN(16.,radius*.88)*join;
         UIBezierPath *path=[UIBezierPath bezierPath];
-        [path moveToPoint:CGPointMake(mid-shoulder,y)];
-        [path addCurveToPoint:CGPointMake(mid-radius,bottom) controlPoint1:CGPointMake(mid-waist,control) controlPoint2:CGPointMake(mid-radius,control)];
-        [path addArcWithCenter:CGPointMake(mid,bottom) radius:radius startAngle:M_PI endAngle:0 clockwise:NO];
-        [path addCurveToPoint:CGPointMake(mid+shoulder,y) controlPoint1:CGPointMake(mid+radius,control) controlPoint2:CGPointMake(mid+waist,control)];
-        [path closePath];
+        // Both ends grow from inside their silhouettes. Their tips meet at the
+        // same point and widen together as the avatar moves into the cutout.
+        const auto extend=[&](CGFloat root,CGFloat tip,CGFloat shoulder){
+            const CGFloat rounded=std::lerp(root,tip,.87);
+            [path moveToPoint:CGPointMake(mid-shoulder,root)];
+            [path addCurveToPoint:CGPointMake(mid-waist,tip)
+                   controlPoint1:CGPointMake(mid-shoulder*.51,root)
+                   controlPoint2:CGPointMake(mid-MAX(waist,shoulder*.44),rounded)];
+            [path addLineToPoint:CGPointMake(mid+waist,tip)];
+            [path addCurveToPoint:CGPointMake(mid+shoulder,root)
+                   controlPoint1:CGPointMake(mid+MAX(waist,shoulder*.44),rounded)
+                   controlPoint2:CGPointMake(mid+shoulder*.51,root)];
+            [path closePath];
+        };
+        extend(islandRoot,std::lerp(islandRoot,meeting,reach),islandShoulder);
+        extend(avatarCenter,std::lerp(avatarCenter,meeting,reach),avatarShoulder);
         _islandBridge.frame=_header.bounds;
         _islandBridge.path=path.CGPath;
-        _islandBridge.opacity=MIN(1.,motion.merge*1.6);
+        _islandBridge.opacity=MIN(1.,motion.merge*8.);
     }
     [CATransaction commit];
 }
@@ -1535,6 +1555,11 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
             _blurredAvatar.userInteractionEnabled=NO;
             _blurredAvatar.alpha=0;
             [_avatar addSubview:_blurredAvatar];
+            _avatarIslandTint=[[UIView alloc]initWithFrame:_avatar.bounds];
+            _avatarIslandTint.backgroundColor=UIColor.blackColor;
+            _avatarIslandTint.userInteractionEnabled=NO;
+            _avatarIslandTint.alpha=0;
+            [_avatar addSubview:_avatarIslandTint];
             __weak DGExplore *weak=self;
             _avatar.imageReady=^(UIImage *image){[weak prepareBlurredAvatar:image];};
             [self prepareBlurredAvatar:_avatar.image];

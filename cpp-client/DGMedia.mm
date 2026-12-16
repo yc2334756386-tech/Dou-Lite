@@ -212,7 +212,7 @@ static DGPrepared *PreparedForWork(const Work &work,AVAudioTimePitchAlgorithm al
 static DGPrepared *Obtain(const Work &work,bool exclusive=false){
  if(work.play.empty())return nil;
  NSString *key=PoolKey(work);
- AVAudioTimePitchAlgorithm algorithm=AVAudioTimePitchAlgorithmTimeDomain;
+ AVAudioTimePitchAlgorithm algorithm=AVAudioTimePitchAlgorithmSpectral;
  DGPrepared *prepared=PreparedForWork(work,algorithm);
  BOOL occupied=exclusive&&prepared.leases>0;
  if(occupied)prepared=nil;
@@ -827,7 +827,6 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  NSNotificationCenter *notifications=NSNotificationCenter.defaultCenter;
  _stallToken=[notifications addObserverForName:AVPlayerItemPlaybackStalledNotification object:_observedItem queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *event){
   DGFeedCell *cell=weak;if(!cell||cell->_observedItem!=event.object||!cell->_core.state().active)return;
-  [cell->_rateAudio stop];cell->_rateAudio=nil;
   [cell->_holdDiagnostics event:@"stall" detail:@"source=AVPlayerItemPlaybackStalledNotification"];
   DGSuspendPrerolls();DGCacheSetIdle(NO);
   DGDiagnostic(@"playback.stalled",[NSString stringWithFormat:@"position=%.2f source=%@ first_frame=%d empty=%d keepup=%d waiting=%@",[cell currentPlaybackPosition],cell->_prepared.sourceKind,cell->_core.state().receivedFirstFrame,cell->_observedItem.playbackBufferEmpty,cell->_observedItem.playbackLikelyToKeepUp,cell->_player.reasonForWaitingToPlay?:@"none"]);
@@ -991,7 +990,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
 }
 - (void)stagePreparedVideo {
  if(_core.state().active||_player||_work.photo()||_work.play.empty()||_core.state().backgroundMode)return;
- DGPrepared *prepared=PreparedForWork(_work,AVAudioTimePitchAlgorithmTimeDomain);
+ DGPrepared *prepared=PreparedForWork(_work,AVAudioTimePitchAlgorithmSpectral);
  if(!prepared||prepared.leases||prepared.retired||prepared.needsBeginning||!prepared.warmed)return;
  // Attach only a prepared source during the transition.
  [self attach:prepared position:0];
@@ -1005,7 +1004,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
   return;
  }
  if(_core.state().active||_player||_work.photo()||_work.isLive||_work.play.empty()||_core.state().appInactive||_core.state().backgroundMode)return;
- if(!PreparedForWork(_work,AVAudioTimePitchAlgorithmTimeDomain))Obtain(_work);
+ if(!PreparedForWork(_work,AVAudioTimePitchAlgorithmSpectral))Obtain(_work);
 }
 - (void)recover {
  if(!NSThread.isMainThread){__weak DGFeedCell *weak=self;dispatch_async(dispatch_get_main_queue(),^{[weak recover];});return;}
@@ -1017,7 +1016,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  DGDiagnostic(@"playback.retry",[NSString stringWithFormat:@"attempt=%u local=%d",plan.attempt,local]);
  if([_holdDiagnostics active])[_holdDiagnostics event:@"retry" detail:[NSString stringWithFormat:@"attempt=%u",plan.attempt]];
  DGPrepared *old=_prepared;
- AVAudioTimePitchAlgorithm algorithm=old.item.audioTimePitchAlgorithm?:AVAudioTimePitchAlgorithmTimeDomain;
+ AVAudioTimePitchAlgorithm algorithm=old.item.audioTimePitchAlgorithm?:AVAudioTimePitchAlgorithmSpectral;
  DGPrepared *replacement=[[DGPrepared alloc]initWithURL:url pitchAlgorithm:algorithm];
  [self attach:replacement position:pos];
  // A failed pooled item must never be offered to the next cell or prewarmed again.
@@ -1243,10 +1242,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
   [_holdDiagnostics event:waiting?@"start_skipped":@"tier_skipped" detail:detail];
  [_holdDiagnostics endGesture:detail];
  if(restoreRate&&!waiting)[self updateHoldPlaybackRate:NO requestedAt:CACurrentMediaTime()];
- // Keep the same pitch processor for normal playback until pause, seek or item change.
- if(!_rateAudio.engaged||!restoreRate){
-  [_rateAudio stop];_rateAudio=nil;
- }
+ [_rateAudio stop];_rateAudio=nil;
  _speedBadge.hidden=YES;
  [self unlock];
 }
@@ -1310,6 +1306,17 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
   else DGHaptic();
  });
 }
+- (void)recoverStalledBoost {
+ if(!_core.boost.active()||_core.boost.waiting()||![self canHoldBoost])return;
+ _pendingBoostCheck.reset();
+ [_holdDiagnostics event:@"stall" detail:@"source=boost_progress"];
+ if(!_core.boost.stepDown(_core.state().rate)){
+  [self finishHoldBoost:@"no_progress" restoreRate:YES];
+  return;
+ }
+ [self updateHoldPlaybackRate:NO requestedAt:CACurrentMediaTime()];
+ _speedText.text=[NSString stringWithFormat:@"%.1f× · 已自动降速",_core.desiredRate()];
+}
 - (void)updateHoldPlaybackRate:(BOOL)resumePaused requestedAt:(CFTimeInterval)requestedAt {
  const double desired=_core.desiredRate();
  if([_holdDiagnostics active])
@@ -1323,18 +1330,21 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  }
  const auto action=_core.changeRate([self playbackObservation],resumePaused,CACurrentMediaTime());
  if(action==douglass::RateAction::blocked)return;
- const BOOL independent=(_rateAudio.engaged||(_core.boost.active()&&action==douglass::RateAction::change))&&
-                         [_rateAudio applyRate:(float)desired];
+ if(_core.boost.active()&&desired>_core.state().rate&&!_work.isLive&&!_pip.pictureInPictureActive){
+  if(![_rateAudio validForPlayer:_player]){
+   [_rateAudio stop];
+   _rateAudio=[[DGRateAudio alloc]initWithPlayer:_player];
+  }
+  __weak DGFeedCell *weak=self;
+  [_rateAudio monitorWithRecovery:^{[weak recoverStalledBoost];}];
+ }
  if(action==douglass::RateAction::unchanged){[_holdDiagnostics event:@"skipped" detail:@"reason=rate_already_set"];return;}
  if(action==douglass::RateAction::start)[self playCurrentVideo];
  else {
   DGDeferPrerolls();
-  [_holdDiagnostics commandRate:desired path:independent?@"independent_audio":@"native"];
-  // A live handoff already has buffered frames and a running audio node.
-  // Use the same command for a tier change and for returning to normal rate.
-  if(independent||_player.timeControlStatus!=AVPlayerTimeControlStatusPlaying)
-   [_player playImmediatelyAtRate:(float)desired];
-  else _player.rate=(float)desired;
+  [_holdDiagnostics commandRate:desired path:@"native_spectral"];
+  if(_player.timeControlStatus==AVPlayerTimeControlStatusPlaying)_player.rate=(float)desired;
+  else [_player playImmediatelyAtRate:(float)desired];
   [_holdDiagnostics commandReturned];
  }
  if(resumePaused){

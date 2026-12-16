@@ -1,10 +1,11 @@
 #pragma once
 #import <AVFoundation/AVFoundation.h>
 
-// One foreground item owns the sound while it changes speed. All calls are on main.
+// Native rate playback and stall monitoring run on the main thread.
 @interface DGRateAudio : NSObject
 @property(nonatomic,readonly) BOOL engaged;
 - (instancetype)initWithPlayer:(AVPlayer *)player;
-- (BOOL)applyRate:(float)rate;
+- (BOOL)validForPlayer:(AVPlayer *)player;
+- (void)monitorWithRecovery:(dispatch_block_t)recovery;
 - (void)stop;
 @end

@@ -19,13 +19,14 @@ std::uint64_t HoldBoost::begin(double originY, double maximum) noexcept {
     waiting_ = true;
     originY_ = originY;
     maximum_ = std::isfinite(maximum) && maximum >= 2 && maximum <= 4 ? maximum : 3;
+    ceiling_ = maximum_;
     target_ = applied_ = startingRate;
     return ++ticket_;
 }
 std::optional<HoldTierChange> HoldBoost::move(double y) noexcept {
     if (!active_ || !std::isfinite(y)) return std::nullopt;
     const double upward = originY_ - y;
-    const double requested = holdRate(upward, maximum_, target_);
+    const double requested = std::min(ceiling_,holdRate(upward, maximum_, target_));
     if (std::abs(requested - target_) < .01) return std::nullopt;
     if (waiting_) {
         target_ = requested;
@@ -54,6 +55,15 @@ std::optional<double> HoldBoost::pendingRate(std::uint64_t ticket) const noexcep
 void HoldBoost::cancelPending() noexcept {
     ++ticket_;
     target_ = applied_;
+}
+bool HoldBoost::stepDown(double normalRate) noexcept {
+    if(!active_||waiting_)return false;
+    const double next=applied_>2.?2.:startingRate;
+    if(next>=applied_||next<=normalRate)return false;
+    // Suppress the failed tier until the user starts a new hold.
+    ceiling_=applied_=next;
+    cancelPending();
+    return true;
 }
 bool HoldBoost::end() noexcept {
     const bool skipped = active_ && (waiting_ || std::abs(target_ - applied_) > .01);

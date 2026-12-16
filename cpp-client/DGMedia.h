@@ -41,7 +41,7 @@
 - (void)pagingInMotion:(BOOL)inMotion;
 - (BOOL)hasRenderedMedia;
 - (void)stagePreparedVideo;
-- (void)prepareVisibleVideo;
+- (void)prepareVisibleGalleryMotion;
 - (double)currentPlaybackPosition;
 - (BOOL)isPlaybackPaused;
 - (BOOL)isPlaybackActive;

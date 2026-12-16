@@ -71,6 +71,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     __weak DGFeedCell *_pagingPlaybackCell;
     uint64_t _pagingPriority;
     NSHashTable<DGFeedCell *> *_departingCells;
+    NSUInteger _pagingCleanupTicket;
     CADisplayLink *_pagingClock;
     CFTimeInterval _pagingStarted,_pagingPrevious,_pagingMaxGap,_pagingRelease;
     NSInteger _pagingStartIndex;
@@ -917,7 +918,8 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  if(height<=0)return;
  const double page=_collection.contentOffset.y/height;
  NSInteger target=llround(page);
- if(target<0||target>=(NSInteger)_feed.works.size()||fabs(page-target)>.45)return;
+ const double activationDistance=_collection.dragging?.30:.45;
+ if(target<0||target>=(NSInteger)_feed.works.size()||fabs(page-target)>activationDistance)return;
  DGFeedCell *cell=(DGFeedCell *)[_collection cellForItemAtIndexPath:[NSIndexPath indexPathForItem:target inSection:0]];
  if(!cell||cell==_pagingPlaybackCell)return;
  DGFeedCell *previous=_pagingPlaybackCell;
@@ -958,21 +960,18 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  }
  _pagingStarted=0;[_pagingClock invalidate];_pagingClock=nil;_pagingMotion=NO;_pagingPlaybackCell=nil;
  NSArray *visible=_collection.visibleCells;
- NSArray<DGFeedCell *> *departing=_departingCells.allObjects;
- [_departingCells removeAllObjects];
  for(DGFeedCell *cell in visible)[cell pagingInMotion:NO];
- if(departing.count){
+ if(_departingCells.count){
+  const NSUInteger ticket=++_pagingCleanupTicket;
   __weak DGFeed *weak=self;
-  dispatch_async(dispatch_get_main_queue(),^{
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,150*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
    DGFeed *feed=weak;
-   if(!feed)return;
+   if(!feed||ticket!=feed->_pagingCleanupTicket||feed->_pagingMotion)return;
    NSArray *visible=feed->_collection.visibleCells;
+   NSArray<DGFeedCell *> *departing=feed->_departingCells.allObjects;
+   [feed->_departingCells removeAllObjects];
    for(DGFeedCell *cell in departing){
     if([visible containsObject:cell]||[cell isPlaybackActive])continue;
-    if(feed->_pagingMotion){
-     [feed->_departingCells addObject:cell];
-     continue;
-    }
     [cell resetWorkZoom];
     [cell discardInactiveMedia];
    }
@@ -1076,7 +1075,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  if(_positioned||!_staticFeed)[self bindVisibleCell:(DGFeedCell *)cell atIndexPath:path];
  if(_foreground&&!_inactive){
   [(DGFeedCell *)cell stagePreparedVideo];
-  if(_pagingMotion&&_visible)[(DGFeedCell *)cell prepareVisibleVideo];
+  if(_pagingMotion&&_visible)[(DGFeedCell *)cell prepareVisibleGalleryMotion];
  }
  if(_pagingMotion)[self playDominantPage];
  if(path.item==_current&&!_pagingMotion){__weak DGFeed *weak=self;dispatch_async(dispatch_get_main_queue(),^{[weak activate];});}

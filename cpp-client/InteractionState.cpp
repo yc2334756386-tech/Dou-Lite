@@ -60,13 +60,17 @@ ProfileAvatarLayout profileAvatarLayout(double width,double artworkHeight,double
 std::optional<double> ProfileAvatarLayout::settleOffset(double start,double released,double velocity,double projected) const noexcept {
     if(released<=0.||released>=travel)return std::nullopt;
     constexpr double velocityThreshold=40.;
-    if(released>compactAt){
-        if(released<=std::midpoint(compactAt,travel))return compactAt;
-        return projected>=travel?std::nullopt:std::optional<double>{travel};
-    }
+    constexpr double flingSpeed=480.;
     // The release direction wins when the user reverses within the same drag.
     const bool expanding=velocity < -velocityThreshold||
         (velocity<=velocityThreshold&&released<start-4.);
+    const bool flingFromLarge=start<compactAt-1.&&!expanding&&
+        (velocity>=flingSpeed||projected-released>=80.)&&projected>compactAt+8.;
+    if(released>compactAt||flingFromLarge){
+        const double halfway=std::midpoint(compactAt,travel);
+        if(released<=halfway&&!flingFromLarge)return compactAt;
+        return projected>=travel?std::nullopt:std::optional<double>{travel};
+    }
     if(expanding)return 0.;
     const bool collapsing=released>=8.||velocity>velocityThreshold;
     return collapsing?compactAt:0.;

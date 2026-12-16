@@ -1033,9 +1033,9 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     const CGFloat blur=std::clamp((motion.merge-.03)/.22,0.,1.);
     const CGFloat darken=std::clamp((motion.merge-.28)/.36,0.,1.);
     const BOOL islandMotion=island&&!UIAccessibilityIsReduceMotionEnabled();
-    const CGFloat flex=std::clamp((motion.merge-.12)/.74,0.,1.);
+    const CGFloat flex=std::clamp((motion.merge-.08)/.83,0.,1.);
     const CGFloat radius=motion.width*.5;
-    const CGFloat stretch=islandMotion?MIN(3.5,radius*.14)*4.*flex*(1.-flex):0;
+    const CGFloat stretch=islandMotion?MIN(6.,radius*.25)*4.*flex*(1.-flex):0;
     const CGRect photo=CGRectMake(mid-motion.width*.5,offset+motion.top-stretch,motion.width,motion.height+stretch);
     if(motion.merge>0&&_avatar.image!=_avatarBlurSource)[self prepareBlurredAvatar:_avatar.image];
     [CATransaction begin];
@@ -1083,38 +1083,42 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     _name.center=CGPointMake(20+nameWidth*.5+motion.shrink*(mid-20-nameWidth*.5),_artworkHeight-44-CGRectGetHeight(_name.bounds)*.5);
     _name.alpha=_stats.alpha=_followingButton.alpha=1-fade;
 
-    const CGFloat islandRoot=offset+top*.61;
-    const CGFloat islandEdge=offset+top*.74;
-    const CGFloat avatarCenter=CGRectGetMaxY(photo)-radius;
-    _islandBridge.hidden=!islandMotion||motion.merge<=0||motion.merge>=1||avatarCenter<=islandRoot;
+    const BOOL merging=islandMotion&&motion.merge>0&&motion.merge<1;
+    if(@available(iOS 26.0,*)){
+        if(_table.topEdgeEffect.hidden!=merging)_table.topEdgeEffect.hidden=merging;
+    }
+    const CGFloat islandRoot=offset+top*.67;
+    const CGFloat islandEdge=offset+top*.79;
+    const CGFloat avatarEdge=CGRectGetMinY(photo);
+    const CGFloat avatarRoot=avatarEdge+radius*.66;
+    _islandBridge.hidden=!merging||avatarRoot<=islandRoot;
     if(!_islandBridge.hidden){
-        const CGFloat avatarEdge=CGRectGetMinY(photo);
-        const CGFloat meeting=std::clamp((islandEdge+avatarEdge)*.5,islandRoot,avatarCenter);
-        const CGFloat emerge=std::clamp(motion.merge/.12,0.,1.);
-        const CGFloat reach=std::clamp((motion.merge-.12)/.29,0.,1.);
-        const CGFloat join=std::clamp((motion.merge-.41)/.23,0.,1.);
+        const CGFloat meeting=std::clamp((islandEdge+avatarEdge)*.5,islandRoot,avatarRoot);
+        const CGFloat emerge=std::clamp(motion.merge/.07,0.,1.);
+        const CGFloat reach=std::clamp((motion.merge-.07)/.48,0.,1.);
+        const CGFloat join=std::clamp((motion.merge-.45)/.21,0.,1.);
         const CGFloat islandShoulder=std::lerp(34.,MIN(34.,radius+14.),join);
-        const CGFloat waist=MIN(17.,radius*.91)*join;
+        const CGFloat waist=MIN(17.,radius*.91);
         UIBezierPath *path=[UIBezierPath bezierPath];
         const auto extend=[&](CGFloat root,CGFloat edge,CGFloat shoulder){
             const CGFloat tip=std::lerp(std::lerp(root,edge,emerge),meeting,reach);
-            const CGFloat control=std::lerp(root,tip,.87);
-            const CGFloat tipControl=MAX(waist,shoulder*.44);
+            const CGFloat control=std::lerp(root,tip,.94);
+            const CGFloat halfTip=waist*join;
             [path moveToPoint:CGPointMake(mid-shoulder,root)];
-            [path addCurveToPoint:CGPointMake(mid-waist,tip)
-                   controlPoint1:CGPointMake(mid-shoulder*.51,root)
-                   controlPoint2:CGPointMake(mid-tipControl,control)];
-            [path addLineToPoint:CGPointMake(mid+waist,tip)];
+            [path addCurveToPoint:CGPointMake(mid-halfTip,tip)
+                   controlPoint1:CGPointMake(mid-shoulder*.85,std::lerp(root,tip,.52))
+                   controlPoint2:CGPointMake(mid-MAX(halfTip,shoulder*.42),control)];
+            [path addLineToPoint:CGPointMake(mid+halfTip,tip)];
             [path addCurveToPoint:CGPointMake(mid+shoulder,root)
-                   controlPoint1:CGPointMake(mid+tipControl,control)
-                   controlPoint2:CGPointMake(mid+shoulder*.51,root)];
+                   controlPoint1:CGPointMake(mid+MAX(halfTip,shoulder*.42),control)
+                   controlPoint2:CGPointMake(mid+shoulder*.85,std::lerp(root,tip,.52))];
             [path closePath];
         };
         extend(islandRoot,islandEdge,islandShoulder);
-        extend(avatarCenter,avatarEdge,radius*.99);
+        extend(avatarRoot,avatarEdge,radius*.83);
         _islandBridge.frame=_header.bounds;
         _islandBridge.path=path.CGPath;
-        _islandBridge.opacity=MIN(1.,motion.merge/.16);
+        _islandBridge.opacity=MIN(1.,motion.merge/.08);
     }
     [CATransaction commit];
 }

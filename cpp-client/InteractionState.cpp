@@ -45,7 +45,7 @@ ProfileAvatarLayout profileAvatarLayout(double width,double artworkHeight,double
     // Leave the name and counters just below the status area as the photo folds away.
     const double headerTravel=std::max(100.,artworkHeight-topInset-62.);
     const double compactAt=headerTravel*.63;
-    const double travel=headerTravel+100.;
+    const double travel=headerTravel+150.;
     const double shrink=ease(scroll/compactAt);
     const double merge=ease((scroll-compactAt)/(travel-compactAt));
     // Leave room for both ends to meet before the avatar moves into the cutout.

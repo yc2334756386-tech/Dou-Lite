@@ -157,7 +157,7 @@ static void DGStopRateEngine(AVAudioEngine *engine,AVAudioPlayerNode *node) {
     dispatch_block_t _prepared,_failed;
     BOOL _reading,_readToEnd,_ready,_stopped,_ownsOutput;
     NSUInteger _queued;
-    double _anchor,_rateChangedAt,_emptySince,_preparedDuration,_outputLatency;
+    double _anchor,_initialPosition,_rateChangedAt,_emptySince,_preparedDuration,_outputLatency;
     float _requestedRate;
 }
 - (instancetype)initWithPlayer:(AVPlayer *)player
@@ -176,19 +176,31 @@ static void DGStopRateEngine(AVAudioEngine *engine,AVAudioPlayerNode *node) {
     if((self=[super init])){
         _player=player;
         _item=item;
+        _initialPosition=CMTimeGetSeconds(time);
         _prepared=[prepared copy];
         _failed=[failed copy];
         _stream=[[DGRateStream alloc]initWithAsset:item.asset track:audio time:time];
         [self refill];
         __weak DGRateAudio *weak=self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,900*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-            DGRateAudio *audio=weak;
-            if(audio&&!audio.ready)[audio fail];
+            [weak expirePreparation];
         });
     }
     return self;
 }
 - (BOOL)ready {return _ready&&!_stopped;}
+- (BOOL)isUsableAtCurrentPosition {
+    AVPlayer *player=_player;
+    return !_stopped&&player&&player.currentItem==_item&&!player.externalPlaybackActive&&
+        std::abs(CMTimeGetSeconds(player.currentTime)-_initialPosition)<=.04;
+}
+- (void)setPreparedHandler:(dispatch_block_t)prepared failureHandler:(dispatch_block_t)failed {
+    _prepared=_ready?nil:[prepared copy];
+    _failed=[failed copy];
+}
+- (void)expirePreparation {
+    if(!_ready)[self fail];
+}
 - (BOOL)alignBuffer:(AVAudioPCMBuffer *)buffer time:(double)time {
     AVPlayer *player=_player;
     if(!player||player.currentItem!=_item)return NO;
@@ -272,8 +284,10 @@ static void DGStopRateEngine(AVAudioEngine *engine,AVAudioPlayerNode *node) {
     [self refill];
 }
 - (void)refill {
-    // Keep a few seconds of decoded audio available for the highest speed tier.
-    if(_stopped||_reading||_readToEnd||_queued>=6)return;
+    // Hold only the opening buffers for an upcoming video. Give the active
+    // video more lookahead for the highest speed tier.
+    const NSUInteger capacity=_ownsOutput?6:3;
+    if(_stopped||_reading||_readToEnd||_queued>=capacity)return;
     _reading=YES;
     __weak DGRateAudio *weak=self;
     [_stream read:^(AVAudioPCMBuffer *buffer,double time,BOOL atEnd){
@@ -350,6 +364,7 @@ static void DGStopRateEngine(AVAudioEngine *engine,AVAudioPlayerNode *node) {
         }];
         [NSRunLoop.mainRunLoop addTimer:_monitor forMode:NSRunLoopCommonModes];
         DGDiagnostic(@"playback.audio",@"path=independent");
+        [self refill];
     }
     [self checkPlayback];
 }

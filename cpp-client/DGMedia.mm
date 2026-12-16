@@ -46,10 +46,13 @@ static BOOL DGPrewarmAllowed=NO;
 @property(nonatomic) uint64_t resourceID;
 @property(nonatomic) CFTimeInterval createdAt;
 @property(nonatomic,copy) NSString *sourceKind;
+@property(nonatomic) BOOL live;
 - (instancetype)initWithURL:(NSString *)url pitchAlgorithm:(AVAudioTimePitchAlgorithm)algorithm;
 - (void)warm;
 - (void)requestWarm;
 - (void)suspendWarm;
+- (DGRateAudio *)takeOpeningAudio;
+- (void)cancelOpeningAudio;
 - (void)retire;
 - (BOOL)acquireLease;
 - (void)releaseLease;
@@ -57,6 +60,8 @@ static BOOL DGPrewarmAllowed=NO;
 @end
 @implementation DGPrepared {
  BOOL _observing,_disposed;
+ BOOL _warmOpeningAudio;
+ DGRateAudio *_openingAudio;
 }
 - (NSUInteger)leases{return lifecycle->leases();}
 - (BOOL)warming{return lifecycle->warming();}
@@ -80,8 +85,36 @@ static BOOL DGPrewarmAllowed=NO;
   DGDiagnostic(@"playback.pipeline.bound",[NSString stringWithFormat:@"ms=%.0f",(CACurrentMediaTime()-_createdAt)*1000]);
  }return self;
 }
+- (void)prepareOpeningAudio {
+    if(!_warmOpeningAudio||_openingAudio||!DGPrewarmAllowed||self.live||self.retired||
+       self.needsBeginning||_item.status!=AVPlayerItemStatusReadyToPlay||
+       UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+    const double position=CMTimeGetSeconds(_player.currentTime);
+    if(_player.rate!=0||!std::isfinite(position)||fabs(position)>.04)return;
+    _warmOpeningAudio=NO;
+    __weak DGPrepared *weak=self;
+    _openingAudio=[[DGRateAudio alloc]initWithPlayer:_player prepared:^{
+        DGDiagnostic(@"playback.audio.preroll",@"result=ready");
+    } failed:^{
+        DGPrepared *prepared=weak;
+        if(prepared)prepared->_openingAudio=nil;
+    }];
+}
+- (void)cancelOpeningAudio {
+    _warmOpeningAudio=NO;
+    [_openingAudio stop];_openingAudio=nil;
+}
+- (DGRateAudio *)takeOpeningAudio {
+    DGRateAudio *audio=_openingAudio;
+    _openingAudio=nil;
+    _warmOpeningAudio=NO;
+    if([audio isUsableAtCurrentPosition])return audio;
+    [audio stop];
+    return nil;
+}
 - (void)warm {
     if(!NSThread.isMainThread){__weak DGPrepared *weak=self;dispatch_async(dispatch_get_main_queue(),^{[weak warm];});return;}
+    [self prepareOpeningAudio];
     const auto ticket=lifecycle->beginWarm(DGPrewarmAllowed,
         UIApplication.sharedApplication.applicationState==UIApplicationStateActive,
         _item.status==AVPlayerItemStatusReadyToPlay&&_player.status==AVPlayerStatusReadyToPlay,_player.rate==0);
@@ -98,7 +131,7 @@ static BOOL DGPrewarmAllowed=NO;
      });
     }];
 }
-- (void)requestWarm{lifecycle->requestWarm();[self warm];}
+- (void)requestWarm{_warmOpeningAudio=YES;lifecycle->requestWarm();[self warm];}
 - (void)suspendWarm{if(lifecycle->suspendWarm())[_player cancelPendingPrerolls];}
 - (BOOL)acquireLease {
  if(!lifecycle->acquire())return NO;
@@ -116,6 +149,7 @@ static BOOL DGPrewarmAllowed=NO;
 - (void)dispose {
  if(_disposed)return;
  _disposed=YES;
+ [self cancelOpeningAudio];
  if(_observing){
   _observing=NO;
   [_player removeObserver:self forKeyPath:@"status"];
@@ -132,6 +166,7 @@ static BOOL DGPrewarmAllowed=NO;
 }
 - (void)retire {
     const BOOL unleased=lifecycle->retire();
+    [self cancelOpeningAudio];
     [_player cancelPendingPrerolls];
     DGReleaseVideoFrameCache(_item);
     if(unleased)[self dispose];
@@ -187,7 +222,13 @@ static void TraceResources(){
  DGDiagnostic(@"playback.resources",[NSString stringWithFormat:@"retained=%lu leased=%lu warming=%lu warmed=%lu",
     (unsigned long)counts.total,(unsigned long)counts.leased,(unsigned long)counts.warming,(unsigned long)counts.ready]);
 }
-void DGSuspendPrerolls(void){DGPrewarmAllowed=NO;for(DGPrepared *prepared in PlayerResources().allValues)[prepared suspendWarm];}
+void DGSuspendPrerolls(void){
+ DGPrewarmAllowed=NO;
+ for(DGPrepared *prepared in PlayerResources().allValues){
+  [prepared suspendWarm];
+  [prepared cancelOpeningAudio];
+ }
+}
 void DGDeferPrerolls(void){DGPrewarmAllowed=NO;}
 static NSString *PlayerURL(const Work &work){
  if(work.originalQualityRequested)return Text(work.play);
@@ -219,6 +260,7 @@ static DGPrepared *Obtain(const Work &work,bool exclusive=false){
  BOOL reused=prepared!=nil;
  if(!prepared){
   prepared=[[DGPrepared alloc]initWithURL:PlayerURL(work) pitchAlgorithm:algorithm];
+  prepared.live=work.isLive;
   TrackResource(prepared,key,work);
   if(occupied)DGDiagnostic(@"playback.pool.isolated",@"reason=existing_reader_lease");
  }
@@ -261,6 +303,7 @@ void DGClearPlayers(){
 }
 static constexpr NSTimeInterval DGHoldRecognitionDelay=.30;
 static constexpr NSTimeInterval DGEdgeHoldRecognitionDelay=.18;
+static constexpr NSTimeInterval DGHoldRateDissolveDuration=.20;
 
 static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value=0;return [NSString stringWithFormat:@"%02ld:%02ld",(long)value/60,(long)value%60];}
 static double DGBufferedAhead(AVPlayerItem *item,double position) {
@@ -924,16 +967,35 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
   if(!_work.isLive&&!_pip.pictureInPictureActive&&!_player.externalPlaybackActive&&
      (!state.appInactive||DGBackgroundAudioEnabled())){
    __weak DGFeedCell *weak=self;
-   _rateAudio=[[DGRateAudio alloc]initWithPlayer:_player prepared:^{
+   dispatch_block_t prepared=^{
     [weak playVideoAllowingPreviewLoop:previewLoop];
-   } failed:^{
+   };
+   dispatch_block_t failed=^{
     DGFeedCell *cell=weak;
     if(!cell)return;
     cell->_rateAudio=nil;
     cell->_rateAudioBypassed=YES;
     DGDiagnostic(@"playback.audio",@"path=native reason=independent_unavailable");
     [cell playVideoAllowingPreviewLoop:previewLoop];
-   }];
+   };
+   _rateAudio=[_prepared takeOpeningAudio];
+   if(_rateAudio){
+    [_rateAudio setPreparedHandler:prepared failureHandler:failed];
+    if(DGDiagnosticEnabled())DGDiagnostic(@"playback.audio.preroll",_rateAudio.ready?@"result=hit":@"result=in_flight");
+   }else if(!state.pagingMotion){
+    _rateAudio=[[DGRateAudio alloc]initWithPlayer:_player prepared:prepared failed:failed];
+   }else{
+    DGDiagnostic(@"playback.audio.preroll",@"result=miss_during_swipe");
+   }
+   if(_rateAudio&&!_rateAudio.ready&&state.pagingMotion){
+    // An unprepared page must not spend the full warmup window motionless.
+    // Give the existing prefetch a short grace period, then keep native audio
+    // for this item if it still cannot start.
+    __weak DGRateAudio *pending=_rateAudio;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,60*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+     [pending expirePreparation];
+    });
+   }
   }
   _rateAudioBypassed=!_rateAudio;
  }
@@ -953,6 +1015,7 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  if(!_core.allows(douglass::PlayerTask::position,[self playbackObservation]))return;
  const uint64_t ticket=_core.start.beginPosition();
  if(!ticket)return;
+ [_prepared cancelOpeningAudio];
  const double target=_core.start.targetPosition();
  const BOOL rewinding=_prepared.needsBeginning;
  DGReleaseVideoFrameCache(_observedItem);
@@ -1365,11 +1428,11 @@ static double DGBufferedAhead(AVPlayerItem *item,double position) {
  CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];
  fade.fromValue=@1;
  fade.toValue=@0;
- fade.duration=.10;
+ fade.duration=DGHoldRateDissolveDuration;
  fade.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
  [dissolve addAnimation:fade forKey:@"hold-rate-dissolve"];
  __weak DGFeedCell *weak=self;
- dispatch_after(dispatch_time(DISPATCH_TIME_NOW,110*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+ dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)((DGHoldRateDissolveDuration+.01)*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
   [dissolve removeFromSuperlayer];
   DGFeedCell *cell=weak;
   if(cell&&cell->_rateDissolve==dissolve)cell->_rateDissolve=nil;

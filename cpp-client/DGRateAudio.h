@@ -7,6 +7,9 @@
 - (instancetype)initWithPlayer:(AVPlayer *)player
                       prepared:(dispatch_block_t)prepared
                         failed:(dispatch_block_t)failed;
+- (void)setPreparedHandler:(dispatch_block_t)prepared failureHandler:(dispatch_block_t)failed;
+- (BOOL)isUsableAtCurrentPosition;
+- (void)expirePreparation;
 - (void)playAtRate:(float)rate;
 - (void)stop;
 @end

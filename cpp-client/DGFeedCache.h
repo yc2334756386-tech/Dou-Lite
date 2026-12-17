@@ -14,7 +14,6 @@ void DGFlushSeen(void);
 
 void DGCacheSetScope(NSString *scope);
 NSArray<NSDictionary *> *DGCacheReadyItems(void);
-NSUInteger DGCachePendingCount(void);
 void DGCacheIngest(NSArray<NSDictionary *> *records);
 void DGCacheSelectWork(NSString *identifier);
 void DGCacheConsume(NSString *identifier);

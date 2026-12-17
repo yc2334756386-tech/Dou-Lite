@@ -147,15 +147,14 @@ static CGFloat DGWorkTileWidth(CGFloat width, NSUInteger columns) {
     _date=Label(10,UIFontWeightRegular);_date.textColor=UIColor.secondaryLabelColor;[self addSubview:_date];_badge=Label(10,UIFontWeightSemibold);_badge.textAlignment=NSTextAlignmentCenter;_badge.textColor=UIColor.whiteColor;_badge.backgroundColor=[UIColor colorWithWhite:0 alpha:.4];_badge.layer.cornerRadius=5;_badge.clipsToBounds=YES;[_poster addSubview:_badge];_recent=Label(10,UIFontWeightSemibold);_recent.text=@"刚刚看过";_recent.backgroundColor=[UIColor colorWithRed:.08 green:.36 blue:.38 alpha:.94];_recent.textColor=UIColor.whiteColor;[_poster addSubview:_recent];_newBadge=Label(11,UIFontWeightBold);_newBadge.text=@"新";_newBadge.textAlignment=NSTextAlignmentCenter;_newBadge.textColor=UIColor.whiteColor;_newBadge.backgroundColor=UIColor.systemPinkColor;_newBadge.layer.cornerRadius=5;_newBadge.clipsToBounds=YES;[_poster addSubview:_newBadge];_pinnedBadge=Label(10,UIFontWeightSemibold);_pinnedBadge.text=@"置顶";_pinnedBadge.textAlignment=NSTextAlignmentCenter;_pinnedBadge.textColor=UIColor.whiteColor;_pinnedBadge.backgroundColor=UIColor.systemPinkColor;_pinnedBadge.layer.cornerRadius=4;_pinnedBadge.clipsToBounds=YES;[_poster addSubview:_pinnedBadge];}return self;}
 - (BOOL)beginTracking:(UITouch *)touch withEvent:(UIEvent *)event {
     _touchOrigin=[touch locationInView:self.window];
-    return [super beginTracking:touch withEvent:event];
+    return YES;
 }
 - (BOOL)continueTracking:(UITouch *)touch withEvent:(UIEvent *)event {
     CGPoint point=[touch locationInView:self.window];
     if(hypot(point.x-_touchOrigin.x,point.y-_touchOrigin.y)>8){
-        [self cancelTrackingWithEvent:event];
         return NO;
     }
-    return [super continueTracking:touch withEvent:event];
+    return YES;
 }
 - (void)layoutSubviews {
     [super layoutSubviews];

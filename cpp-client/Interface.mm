@@ -58,7 +58,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     UIView *_commentHost;CADisplayLink *_commentVideoClock;CGFloat _commentDragOffset,_commentDragStart;BOOL _layingOutCommentOpen,_commentDragging;
     UIViewPropertyAnimator *_commentAnimator;
     NSUInteger _commentAnimationRevision;
-    UIVisualEffectView *_cleanKnob;UIButton *_cleanKnobButton;BOOL _cleanScreen;UIViewController *_messageChannel;BOOL _showingMessages;UIVisualEffectView *_messageRefreshGlass;UIView *_messageDot;
+    UIVisualEffectView *_cleanKnob;UIButton *_cleanKnobButton;UIView *_cleanUpdateDot;BOOL _cleanScreen,_newsRetryQueued;UIViewController *_messageChannel;BOOL _showingMessages;UIVisualEffectView *_messageRefreshGlass;UIView *_messageDot;
     NSDictionary *_profile;NSString *_messageScope;
     BOOL _profileLoading;NSUInteger _accountGeneration,_profileFailures;CFTimeInterval _profileCheckedAt;
     NSString *_operation;
@@ -191,15 +191,24 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     UIButton *moreSettings=[UIButton buttonWithType:UIButtonTypeSystem];[moreSettings setTitle:@"更多设置" forState:UIControlStateNormal];[moreSettings addTarget:self action:@selector(emptySettings) forControlEvents:UIControlEventTouchUpInside];
     _empty=[[UIStackView alloc] initWithArrangedSubviews:@[_spinner,_state,_subtitle,_retry,moreSettings]];_empty.axis=UILayoutConstraintAxisVertical;_empty.spacing=18;_empty.alignment=UIStackViewAlignmentCenter;[self.view addSubview:_empty];
     _cleanKnob=Glass(23);_cleanKnob.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;_cleanKnob.bounds=CGRectMake(0,0,46,46);
-    _cleanKnobButton=Symbol(@"circle.dotted.circle",self,@selector(toggleCleanScreen));
+    _cleanKnobButton=Symbol(@"circle.dotted.circle",self,@selector(tapCleanKnob));
     _cleanKnobButton.accessibilityLabel=@"一键清屏";_cleanKnobButton.accessibilityHint=@"轻点清屏或恢复，拖动可调整位置";
     _cleanKnobButton.frame=_cleanKnob.bounds;[_cleanKnob.contentView addSubview:_cleanKnobButton];
+    _cleanUpdateDot=[[UIView alloc]initWithFrame:CGRectMake(32,5,8,8)];
+    _cleanUpdateDot.backgroundColor=UIColor.systemRedColor;_cleanUpdateDot.layer.cornerRadius=4;_cleanUpdateDot.userInteractionEnabled=NO;
+    [_cleanKnob.contentView addSubview:_cleanUpdateDot];
     UIPanGestureRecognizer *knobPan=[[UIPanGestureRecognizer alloc]initWithTarget:self action:@selector(moveCleanKnob:)];
     knobPan.maximumNumberOfTouches=1;[_cleanKnob addGestureRecognizer:knobPan];
     [self.view addSubview:_cleanKnob];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(syncCleanScreen) name:@"DouGlassSettingsChanged" object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(appearanceChanged) name:@"DGAppearanceChanged" object:nil];
     if(_ownsBridge)[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(presentAppNews) name:DGAppNewsChanged object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateCleanUpdateBadge) name:DGAppNewsChanged object:nil];
+    [self updateCleanUpdateBadge];
+    if(_staticFeed){
+     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(warmListAfterPreparation:) name:@"DGPreparedVideoWarmed" object:nil];
+     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(warmListAfterPreparation:) name:DGListVideoCached object:nil];
+    }
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(pauseForAppNews) name:DGAppNewsWillPresent object:nil];
     [self syncCleanScreen];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(willResignActive) name:UIApplicationWillResignActiveNotification object:nil];
@@ -302,6 +311,10 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  }
 }
 - (void)toggleCleanScreen{_cleanScreen=!_cleanScreen;DGHaptic();[self syncCleanScreen];}
+- (void)tapCleanKnob {
+ if(DGHasAppUpdate())[self presentMoreSettings];
+ else [self toggleCleanScreen];
+}
 - (void)syncCleanScreen {
  NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
  BOOL shortcut=[prefs boolForKey:DGCleanShortcutKey];
@@ -317,8 +330,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  _bar.hidden=_staticFeed||clean;_back.hidden=clean;
  _account.hidden=_staticFeed||_showingMessages||clean;
  _search.hidden=_showingMessages||clean||(_staticFeed&&_comments!=nil);
- [_cleanKnobButton setImage:[UIImage systemImageNamed:_cleanScreen?@"rectangle.expand.vertical":@"circle.dotted.circle"] forState:UIControlStateNormal];
- _cleanKnobButton.accessibilityLabel=_cleanScreen?@"恢复界面":@"一键清屏";
+ [self updateCleanUpdateBadge];
  for(DGFeedCell *cell in _collection.visibleCells)[cell cleanScreen:_cleanScreen];
 }
 - (void)savePlaybackCheckpoint {
@@ -409,18 +421,29 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  _discoveryPrefetchTimer.fireDate=[NSDate dateWithTimeIntervalSinceNow:12];
  [NSRunLoop.mainRunLoop addTimer:_discoveryPrefetchTimer forMode:NSDefaultRunLoopMode];
 }
+- (void)updateCleanUpdateBadge {
+ const BOOL update=DGHasAppUpdate();
+ _cleanUpdateDot.hidden=!update;
+ NSString *icon=update?@"ellipsis":(_cleanScreen?@"rectangle.expand.vertical":@"circle.dotted.circle");
+ [_cleanKnobButton setImage:[UIImage systemImageNamed:icon] forState:UIControlStateNormal];
+ _cleanKnobButton.accessibilityLabel=update?@"更多设置":(_cleanScreen?@"恢复界面":@"一键清屏");
+ _cleanKnobButton.accessibilityHint=update?@"有新版本":@"轻点清屏或恢复，拖动可调整位置";
+}
 - (void)presentAppNews {
- if(!_ownsBridge||_inactive||!self.viewIfLoaded.window)return;
- UIViewController *visible=self;
- while([visible.presentedViewController isKindOfClass:DGNavigationController.class]){
-  DGNavigationController *navigation=(DGNavigationController *)visible.presentedViewController;
-  if(navigation.isBeingPresented||navigation.isBeingDismissed||navigation.transitionCoordinator)return;
-  visible=navigation.visibleViewController;
- }
- if(!visible||DGHasInlineImagePreview(visible))return;
+ if(!_ownsBridge||_inactive||!_foreground||DGAppNewsIsPresented()||!DGHasPendingAnnouncement())return;
+ UIViewController *visible=DGAppNewsPresentationHost();
  DGFeed *feed=[visible isKindOfClass:DGFeed.class]?(DGFeed *)visible:nil;
- if(feed&&(!feed->_visible||feed->_pagingMotion||feed->_comments||feed->_commentTransition))return;
- DGPresentAppNewsIfNeeded(visible);
+ BOOL busy=feed&&(!feed->_visible||feed->_pagingMotion||feed->_comments||feed->_commentTransition);
+ if(visible&&!busy&&!DGHasInlineImagePreview(visible)&&DGPresentAppNewsIfNeeded(visible))return;
+ if(_newsRetryQueued||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+ _newsRetryQueued=YES;
+ __weak DGFeed *weak=self;
+ dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC),dispatch_get_main_queue(),^{
+  DGFeed *page=weak;
+  if(!page)return;
+  page->_newsRetryQueued=NO;
+  [page presentAppNews];
+ });
 }
 - (void)pauseForAppNews {
  if(!_visible||!self.viewIfLoaded.window)return;
@@ -1130,6 +1153,14 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  }
  DGListCachePrefetch(upcoming,retained);
 }
+- (void)warmListAfterPreparation:(NSNotification *)notification {
+ if(!_visible||_inactive||_pagingMotion)return;
+ if([notification.name isEqualToString:DGListVideoCached]){
+  const auto row=_feed.indexOf(String(notification.object));
+  if(!row||*row<=(std::size_t)_current||*row>(std::size_t)_current+2)return;
+ }
+ [self warmAfterSettling];
+}
 - (void)warmAfterSettling {
  if(_inactive||!_foreground)return;
  NSUInteger request=++_warmGeneration,generation=_generation;__weak DGFeed *weak=self;
@@ -1142,8 +1173,9 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   [self retainNearbyWorkModels];
   [self resolveBriefWorkAtIndex:self->_current+1];
   [self ensureWorkAtIndex:self->_current-1];[self ensureWorkAtIndex:self->_current+1];
+  if(self->_staticFeed)[self ensureWorkAtIndex:self->_current+2];
   [self resolveGalleryMotionAtIndex:self->_current+1 priority:NO];
-  if(self->_current<(NSInteger)self->_feed.works.size())DGWarmWorks(self->_feed.works,self->_current);
+  if(self->_current<(NSInteger)self->_feed.works.size())DGWarmWorks(self->_feed.works,self->_current,self->_staticFeed);
   BOOL rendered=photo||[active hasRenderedMedia];
   if(DGDiagnosticEnabled())DGDiagnostic(@"feed.preload",[NSString stringWithFormat:@"page=%ld rendered=%d next_source=%d animation=%d",(long)self->_current,rendered,self->_current+1<(NSInteger)self->_feed.works.size()&&!self->_feed.works[self->_current+1].play.empty(),DGAnimationPriorityActive()]);
   if(rendered&&!DGAnimationPriorityActive())[self requestCurrentMusicArtwork];
@@ -1470,7 +1502,9 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  if(self.presentedViewController)return;
  __weak DGFeed *weak=self;
  UIViewController *settings=DGMakeOptions(_bridge,@{},_profile,^{[weak openLogin];});
- [self presentViewController:settings animated:YES completion:nil];
+ [self presentViewController:settings animated:YES completion:^{
+  dispatch_async(dispatch_get_main_queue(),^{DGPresentSettingsUpdate(settings);});
+ }];
 }
 - (void)settings {
     UIAlertController *menu=[UIAlertController alertControllerWithTitle:@"澄流 · 设置" message:@"长按视频固定 2×，松手恢复 1×\n长按关注可查看关注列表" preferredStyle:UIAlertControllerStyleActionSheet];BOOL enabled=[NSUserDefaults.standardUserDefaults objectForKey:@"douglass.danmaku"]?[NSUserDefaults.standardUserDefaults boolForKey:@"douglass.danmaku"]:YES;

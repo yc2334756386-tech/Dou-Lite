@@ -364,7 +364,7 @@ static NSString *NewsHTML(NSString *body, NSString *message, BOOL compact, BOOL 
         [close.topAnchor constraintEqualToAnchor:closeGlass.contentView.topAnchor],
         [close.bottomAnchor constraintEqualToAnchor:closeGlass.contentView.bottomAnchor]
     ]];
-    if(!standalone){
+    if(!standalone&&!self.announcement){
         UILabel *title=Label(19,UIFontWeightSemibold);
         title.text=self.title;
         title.accessibilityTraits|=UIAccessibilityTraitHeader;
@@ -432,17 +432,17 @@ typedef void (^DGAnnouncementReply)(BOOL);
 typedef void (^DGReleaseCheck)(BOOL);
 
 static NSString *const LaunchAnnouncementTest=@"douglass.news.test.launchAnnouncement";
-static NSString *const LaunchUpdateTest=@"douglass.news.test.launchUpdate";
 static NSString *const InAppAnnouncementTest=@"douglass.news.test.inAppAnnouncement";
 static NSString *const InAppUpdateTest=@"douglass.news.test.inAppUpdate";
 
 @interface DGNewsStore : NSObject
 @property(nonatomic,copy) NSDictionary *content;
 @property(nonatomic,weak) DGNewsPage *page;
+@property(nonatomic,weak) UIWindow *window;
 @property(nonatomic) BOOL refreshingRelease,refreshingAnnouncement,started;
+@property(nonatomic) NSTimeInterval releaseCheckedAt,announcementCheckedAt;
 @property(nonatomic,strong) NSURLSession *session;
 @property(nonatomic,strong) NSTimer *timer;
-@property(nonatomic,strong) NSMutableSet<NSString *> *shownUpdates;
 @property(nonatomic,strong) NSMutableArray *releaseChecks,*announcementChecks;
 @property(nonatomic,strong) NSMutableOrderedSet<NSString *> *pendingTests;
 - (void)fetch:(NSURL *)url accept:(NSString *)type reply:(DGNewsReply)reply;
@@ -466,7 +466,6 @@ static NSString *const InAppUpdateTest=@"douglass.news.test.inAppUpdate";
             for(NSString *key in @[@"tag",@"notes",@"download",@"releaseBase"])[content removeObjectForKey:key];
         }
         _content=content.copy;
-        _shownUpdates=[NSMutableSet set];
         _releaseChecks=[NSMutableArray array];
         _announcementChecks=[NSMutableArray array];
         _pendingTests=[NSMutableOrderedSet orderedSet];
@@ -497,6 +496,7 @@ static NSString *const InAppUpdateTest=@"douglass.news.test.inAppUpdate";
     if(completion)[self.announcementChecks addObject:[completion copy]];
     if(self.refreshingAnnouncement)return;
     self.refreshingAnnouncement=YES;
+    self.announcementCheckedAt=NSProcessInfo.processInfo.systemUptime;
     void (^finish)(NSString *,NSString *)=^(NSString *raw,NSString *base){
         BOOL loaded=raw!=nil;
         if(loaded)[self merge:@{@"announcement":StripComments(raw),@"announcementBase":base}];
@@ -526,6 +526,7 @@ static NSString *const InAppUpdateTest=@"douglass.news.test.inAppUpdate";
     if(completion)[self.releaseChecks addObject:[completion copy]];
     if(self.refreshingRelease)return;
     self.refreshingRelease=YES;
+    self.releaseCheckedAt=NSProcessInfo.processInfo.systemUptime;
     void (^finish)(NSDictionary *,NSString *)=^(NSDictionary *parsed,NSString *base){
         if(parsed){
             NSMutableDictionary *values=parsed.mutableCopy;
@@ -569,12 +570,34 @@ static DGNewsStore *News() {
     dispatch_once(&once,^{store=[DGNewsStore new];});
     return store;
 }
+UIViewController *DGAppNewsPresentationHost(void) {
+    UIViewController *host=News().window.rootViewController;
+    while(host){
+        if(host.isBeingPresented||host.isBeingDismissed||host.transitionCoordinator)return nil;
+        if(host.presentedViewController){host=host.presentedViewController;continue;}
+        if([host isKindOfClass:UINavigationController.class]){
+            host=((UINavigationController *)host).visibleViewController;
+            continue;
+        }
+        return host;
+    }
+    return nil;
+}
 static BOOL CanPresent(UIViewController *host) {
-    return host.viewIfLoaded.window&&!host.presentedViewController&&!host.isBeingDismissed&&
-           !host.transitionCoordinator&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
+    return host.viewIfLoaded.window&&host==DGAppNewsPresentationHost()&&
+           ![host isKindOfClass:UIAlertController.class]&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
 }
 BOOL DGAppNewsIsPresented(void) {
     return News().page!=nil;
+}
+BOOL DGHasPendingAnnouncement(void) {
+    DGNewsStore *store=News();
+    NSString *fingerprint=Fingerprint(StringValue(store.content[@"announcement"]));
+    return (fingerprint.length&&![fingerprint isEqualToString:[NSUserDefaults.standardUserDefaults stringForKey:SeenAnnouncement]])||
+        [store.pendingTests containsObject:LaunchAnnouncementTest]||[store.pendingTests containsObject:InAppAnnouncementTest];
+}
+BOOL DGHasAppUpdate(void) {
+    return IsUpdate(StringValue(News().content[@"tag"]));
 }
 static BOOL PresentPage(UIViewController *host,DGNewsPage *page) {
     DGNewsStore *store=News();
@@ -601,10 +624,10 @@ static BOOL PresentAnnouncement(UIViewController *host,BOOL manual) {
     page.baseURL=[NSURL URLWithString:StringValue(News().content[@"announcementBase"])];
     return PresentPage(host,page);
 }
-static BOOL PresentUpdate(UIViewController *host,BOOL manual) {
+static BOOL PresentUpdate(UIViewController *host) {
     DGNewsStore *store=News();
     NSString *tag=StringValue(store.content[@"tag"]);
-    if(!IsUpdate(tag)||(!manual&&[store.shownUpdates containsObject:tag]))return NO;
+    if(!IsUpdate(tag))return NO;
     DGNewsPage *page=[DGNewsPage new];
     page.updatePrompt=YES;
     page.title=[@"新版本 " stringByAppendingString:[tag hasPrefix:@"v"]?[tag substringFromIndex:1]:tag];
@@ -613,17 +636,15 @@ static BOOL PresentUpdate(UIViewController *host,BOOL manual) {
     if(!page.body.length)page.body=@"暂无更新说明。";
     page.download=StringValue(store.content[@"download"]);
     page.baseURL=[NSURL URLWithString:StringValue(store.content[@"releaseBase"])];
-    if(!PresentPage(host,page))return NO;
-    [store.shownUpdates addObject:tag];
-    return YES;
+    return PresentPage(host,page);
 }
-static BOOL PresentTest(UIViewController *host) {
+static BOOL PresentTest(UIViewController *host, BOOL allowUpdate) {
     DGNewsStore *store=News();
-    while(store.pendingTests.count){
-        NSString *key=store.pendingTests.firstObject;
+    for(NSString *key in store.pendingTests.array){
         if(![NSUserDefaults.standardUserDefaults boolForKey:key]){[store.pendingTests removeObject:key];continue;}
         const BOOL announcement=[key isEqualToString:LaunchAnnouncementTest]||[key isEqualToString:InAppAnnouncementTest];
-        const BOOL launch=[key isEqualToString:LaunchAnnouncementTest]||[key isEqualToString:LaunchUpdateTest];
+        if(!announcement&&!allowUpdate)continue;
+        const BOOL launch=[key isEqualToString:LaunchAnnouncementTest];
         DGNewsPage *page=[DGNewsPage new];
         page.updatePrompt=!announcement;
         page.announcement=announcement;
@@ -649,21 +670,24 @@ static BOOL PresentTest(UIViewController *host) {
     }
     return NO;
 }
-void DGStartAppNews(void) {
+void DGStartAppNews(UIWindow *window) {
     DGNewsStore *store=News();
+    store.window=window;
     if(store.timer)return;
-    store.timer=[NSTimer timerWithTimeInterval:300 repeats:YES block:^(NSTimer *timer){
+    store.timer=[NSTimer timerWithTimeInterval:30 repeats:YES block:^(NSTimer *timer){
+        if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
         [store refreshAnnouncement:nil];
-        [store refreshRelease:nil];
+        if(NSProcessInfo.processInfo.systemUptime-store.releaseCheckedAt>=300)[store refreshRelease:nil];
     }];
     [NSRunLoop.mainRunLoop addTimer:store.timer forMode:NSRunLoopCommonModes];
-    if(!store.started){
+    const BOOL first=!store.started;
+    if(first){
         store.started=YES;
         [store queueTest:LaunchAnnouncementTest];
-        [store queueTest:LaunchUpdateTest];
-        [store refreshAnnouncement:nil];
-        [store refreshRelease:nil];
     }
+    NSTimeInterval now=NSProcessInfo.processInfo.systemUptime;
+    if(first||now-store.announcementCheckedAt>=30)[store refreshAnnouncement:nil];
+    if(first||now-store.releaseCheckedAt>=300)[store refreshRelease:nil];
     [NSNotificationCenter.defaultCenter postNotificationName:DGAppNewsChanged object:nil];
 }
 void DGStopAppNews(void) {
@@ -674,7 +698,7 @@ void DGStopAppNews(void) {
 }
 BOOL DGPresentAppNewsIfNeeded(UIViewController *host) {
     if(News().page||!CanPresent(host))return NO;
-    return PresentTest(host)||PresentAnnouncement(host,NO)||PresentUpdate(host,NO);
+    return PresentTest(host,NO)||PresentAnnouncement(host,NO);
 }
 void DGAppNewsTestChanged(NSString *key,UIViewController *host) {
     DGNewsStore *store=News();
@@ -686,7 +710,10 @@ void DGAppNewsTestChanged(NSString *key,UIViewController *host) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC),dispatch_get_main_queue(),^{
         if(!foreground||store.timer!=foreground||![NSUserDefaults.standardUserDefaults boolForKey:key])return;
         [store.pendingTests addObject:key];
-        if(!PresentTest(weak))[NSNotificationCenter.defaultCenter postNotificationName:DGAppNewsChanged object:nil];
+        if(!PresentTest(weak,YES)){
+            if([key isEqualToString:InAppUpdateTest])[store.pendingTests removeObject:key];
+            else [NSNotificationCenter.defaultCenter postNotificationName:DGAppNewsChanged object:nil];
+        }
     });
 }
 void DGSyncAnnouncement(UIViewController *host) {
@@ -737,7 +764,17 @@ void DGCheckAppUpdate(UIViewController *host) {
     [News() refreshRelease:^(BOOL loaded){
         UIViewController *page=weak;
         if(!CanPresent(page))return;
-        if(PresentUpdate(page,YES))return;
+        if(PresentUpdate(page))return;
         DGToast(page,loaded?@"当前已是最新版本":@"暂时无法检查更新，请稍后再试");
+    }];
+}
+void DGPresentSettingsUpdate(UIViewController *host) {
+    if(!CanPresent(host)||PresentUpdate(host))return;
+    DGNewsStore *store=News();
+    if(!store.refreshingRelease&&NSProcessInfo.processInfo.systemUptime-store.releaseCheckedAt<30)return;
+    __weak UIViewController *weak=host;
+    [store refreshRelease:^(BOOL loaded){
+        UIViewController *page=weak;
+        if(loaded&&CanPresent(page))PresentUpdate(page);
     }];
 }

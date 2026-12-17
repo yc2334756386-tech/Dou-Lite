@@ -1,6 +1,7 @@
 #import "DGFeedCache.h"
 #import "DGDiagnostics.h"
 #include "CachePolicy.hpp"
+NSNotificationName const DGListVideoCached=@"DGListVideoCached";
 
 namespace {
 using douglass::VideoCacheBudget;
@@ -246,7 +247,9 @@ BOOL LooksLikeVideo(NSURL *file){
     if(!self->_budget.insert(String(identifier),size.unsignedLongLongValue)){
      [self->_failed addObject:identifier];Remove(destination);[self pump];return;
     }
-    DGDiagnostic(@"cache.ready",[NSString stringWithFormat:@"files=%lu bytes=%llu",(unsigned long)self->_budget.count(),(unsigned long long)self->_budget.bytes()]);[self pump];
+    DGDiagnostic(@"cache.ready",[NSString stringWithFormat:@"files=%lu bytes=%llu",(unsigned long)self->_budget.count(),(unsigned long long)self->_budget.bytes()]);
+    if(self->_workList)[NSNotificationCenter.defaultCenter postNotificationName:DGListVideoCached object:identifier];
+    [self pump];
    });
   });
  });

@@ -52,7 +52,7 @@
 - (void)restorePlaybackPosition:(double)seconds paused:(BOOL)paused;
 - (CGFloat)notificationTopInView:(UIView *)view;
 @end
-void DGWarmWorks(const std::vector<Work> &works, NSInteger index);
+void DGWarmWorks(const std::vector<Work> &works, NSInteger index, BOOL listPlayback=NO);
 void DGSuspendPrerolls(void);
 void DGDeferPrerolls(void);
 void DGClearPlayers(void);

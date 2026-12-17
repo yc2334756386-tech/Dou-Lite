@@ -16,6 +16,7 @@
 #include "InteractionState.hpp"
 #include "PlaybackPolicy.hpp"
 #include "PlaybackResources.hpp"
+#include "CachePolicy.hpp"
 #include "PlayerCore.hpp"
 #include "DanmakuTimeline.hpp"
 #include "ContrastMap.hpp"

@@ -256,9 +256,9 @@ NSNotificationName const DGVideoDidPlayToEnd=@"DGVideoDidPlayToEnd";
         if(!_softwarePool||!_frame||CVPixelBufferGetWidth(_frame)!=(size_t)width||CVPixelBufferGetHeight(_frame)!=(size_t)height){
             if(_softwarePool)CVPixelBufferPoolRelease(_softwarePool);
             _softwarePool=nullptr;
-            NSDictionary *attributes=@{(id)kCVPixelBufferWidthKey:@(width),(id)kCVPixelBufferHeightKey:@(height),
-                (id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
-                (id)kCVPixelBufferIOSurfacePropertiesKey:@{}};
+            NSDictionary *attributes=@{(__bridge NSString *)kCVPixelBufferWidthKey:@(width),(__bridge NSString *)kCVPixelBufferHeightKey:@(height),
+                (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
+                (__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey:@{}};
             CVPixelBufferPoolCreate(kCFAllocatorDefault,nullptr,(__bridge CFDictionaryRef)attributes,&_softwarePool);
         }
         if(!_softwarePool||CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault,_softwarePool,&pixel)!=kCVReturnSuccess)return NO;

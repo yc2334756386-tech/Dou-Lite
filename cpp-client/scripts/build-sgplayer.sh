@@ -85,7 +85,7 @@ PY
 
 HEADERS="$BUILD_DIR/include/SGPlayer"
 mkdir -p "$HEADERS" "$BUILD_DIR/objects"
-find "$SG/SGPlayer/Classes" -name '*.h' -exec cp {} "$HEADERS/" \;
+find "$SG/SGPlayer/Classes" -name '*.h' -exec ln -sf {} "$HEADERS/" \;
 cd "$BUILD_DIR/objects"
 sources=()
 while IFS= read -r -d '' source; do sources+=("$source"); done < <(
@@ -93,5 +93,7 @@ while IFS= read -r -d '' source; do sources+=("$source"); done < <(
 )
 xcrun --sdk iphoneos clang -O2 -DNDEBUG -DNS_BLOCK_ASSERTIONS=1 -fobjc-arc \
     -arch arm64 -miphoneos-version-min=18.0 -fmodules -Wno-deprecated-declarations \
-    -I"$BUILD_DIR/include" -I"$HEADERS" -I"$PREFIX/include" -c "${sources[@]}"
+    -I"$BUILD_DIR/include" -I"$HEADERS" -I"$PREFIX/include" \
+    -I"$PREFIX/include/libavformat" -I"$PREFIX/include/libavcodec" \
+    -I"$PREFIX/include/libavutil" -I"$PREFIX/include/libswscale" -I"$PREFIX/include/libswresample" -c "${sources[@]}"
 xcrun libtool -static -o "$BUILD_DIR/libSGPlayer.a" ./*.o

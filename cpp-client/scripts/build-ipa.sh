@@ -43,6 +43,7 @@ xcrun --sdk iphoneos clang++ \
   -framework UIKit -framework Foundation -framework WebKit -framework AVFoundation \
   -framework CoreMedia -framework CoreGraphics -framework QuartzCore -framework ImageIO -framework AudioToolbox -framework Photos -framework Security -framework MediaPlayer -framework CoreImage -framework CoreVideo -framework CoreText -framework UniformTypeIdentifiers -lz \
   -o "$APP/DouGlass"
+cp "$CLIENT/current-changelog.md" "$APP/current-changelog.md"
 cp "$CLIENT/bridge.js" "$APP/bridge.js"
 cp "$CLIENT/messages.js" "$APP/messages.js"
 cp "$CLIENT/music-page.js" "$APP/music-page.js"
@@ -67,7 +68,7 @@ info={
   'CFBundleInfoDictionaryVersion':'6.0',
   'CFBundleName':'抖音极简版',
   'CFBundlePackageType':'APPL',
-  'CFBundleShortVersionString':'0.21.77',
+  'CFBundleShortVersionString':'0.21.78',
   'UIBackgroundModes':['audio'],
   'NSPhotoLibraryAddUsageDescription':'保存你选择的视频、图集和评论图片到相册',
   'CFBundleVersion':sys.argv[3],
@@ -91,7 +92,7 @@ with open(app/'Info.plist','wb') as f: plistlib.dump(info,f,fmt=plistlib.FMT_BIN
 PY
 chmod 755 "$APP/DouGlass"
 cd "$OUTPUT"
-rm -f DouGlass-0.21.77-unsigned.ipa
-COPYFILE_DISABLE=1 /usr/bin/zip -qry DouGlass-0.21.77-unsigned.ipa Payload
-shasum -a 256 DouGlass-0.21.77-unsigned.ipa > SHA256.txt
-printf 'Built unsigned IPA: %s\n' "$OUTPUT/DouGlass-0.21.77-unsigned.ipa"
+rm -f DouGlass-0.21.78-unsigned.ipa
+COPYFILE_DISABLE=1 /usr/bin/zip -qry DouGlass-0.21.78-unsigned.ipa Payload
+shasum -a 256 DouGlass-0.21.78-unsigned.ipa > SHA256.txt
+printf 'Built unsigned IPA: %s\n' "$OUTPUT/DouGlass-0.21.78-unsigned.ipa"

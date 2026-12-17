@@ -8,7 +8,6 @@
 #include <string_view>
 
 NSNotificationName const DGAppNewsChanged=@"DGAppNewsChanged";
-NSString *const DGNewsMirrorKey=@"douglass.news.mirror";
 
 namespace {
 NSString *const AnnouncementURL=@"https://raw.githubusercontent.com/yc2334756386-tech/DouGlass/main/docs/announcement.md";
@@ -107,19 +106,29 @@ NSString *InlineMarkdown(NSString *line) {
     return html;
 }
 NSString *Markup(NSString *text) {
-    NSString *trimmed=[text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if([trimmed hasPrefix:@"<"]&&![trimmed hasPrefix:@"<http"]&&![trimmed containsString:@"<style"])return text;
     NSMutableString *html=[NSMutableString string];
-    BOOL list=NO,css=NO;
+    NSString *rawElement=nil;
+    BOOL list=NO,fenced=NO;
     for(NSString *line in [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]){
         NSString *row=[line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-        if(css||[row.lowercaseString hasPrefix:@"<style"]){
+        NSString *lower=row.lowercaseString;
+        if(!fenced&&!rawElement){
+            if([lower hasPrefix:@"<style>"]||[lower hasPrefix:@"<style "])rawElement=@"style";
+            if([lower hasPrefix:@"<script>"]||[lower hasPrefix:@"<script "])rawElement=@"script";
+        }
+        if(rawElement){
             if(list){[html appendString:@"</ul>"];list=NO;}
-            [html appendString:line];
-            [html appendString:@"\n"];
-            css=![row.lowercaseString containsString:@"</style>"];
+            [html appendFormat:@"%@\n",line];
+            if([lower containsString:[NSString stringWithFormat:@"</%@>",rawElement]])rawElement=nil;
             continue;
         }
+        if([row hasPrefix:@"\x60\x60\x60"]||[row hasPrefix:@"~~~"]){
+            if(list){[html appendString:@"</ul>"];list=NO;}
+            [html appendString:fenced?@"</code></pre>":@"<pre><code>"];
+            fenced=!fenced;
+            continue;
+        }
+        if(fenced){[html appendFormat:@"%@\n",EscapeHTML(line)];continue;}
         BOOL bullet=[row hasPrefix:@"- "]||[row hasPrefix:@"* "];
         if(bullet!=list){[html appendString:bullet?@"<ul>":@"</ul>"];list=bullet;}
         if(!row.length)continue;
@@ -129,12 +138,13 @@ NSString *Markup(NSString *text) {
             NSString *heading=[row stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"# "]];
             [html appendFormat:@"<h2>%@</h2>",InlineMarkdown(heading)];
         }else if([row hasPrefix:@"<"]&&![row hasPrefix:@"<http"]){
-            [html appendString:row];
+            [html appendFormat:@"%@\n",line];
         }else{
             [html appendFormat:@"<p>%@</p>",InlineMarkdown(row)];
         }
     }
     if(list)[html appendString:@"</ul>"];
+    if(fenced)[html appendString:@"</code></pre>"];
     return html;
 }
 NSDictionary *JSONObject(NSData *data) {
@@ -155,8 +165,39 @@ NSDictionary *ReleaseContent(NSString *tag, NSString *notes, NSString *download)
 }
 }
 
-@interface DGNewsPage : UIViewController <WKNavigationDelegate,UIAdaptivePresentationControllerDelegate>
-@property(nonatomic) BOOL announcement;
+static NSString *const NewsPolicy=@"<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline' https:; style-src 'unsafe-inline' https:; img-src data: https: blob:; font-src data: https:; media-src https: data: blob:; connect-src https:; object-src 'none'; base-uri 'none'; form-action 'none'\">";
+static NSString *NewsHTML(NSString *body, NSString *message, NSString *download) {
+    NSString *trimmed=[body stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if([trimmed.lowercaseString hasPrefix:@"<!doctype html"]||[trimmed.lowercaseString hasPrefix:@"<html"]){
+        // Keep the author's document intact, including styles and scripts.
+        NSRange head=[trimmed rangeOfString:@"<head(?:\\s[^>]*)?>"
+            options:NSRegularExpressionSearch|NSCaseInsensitiveSearch];
+        NSMutableString *document=trimmed.mutableCopy;
+        if(head.location!=NSNotFound)[document insertString:NewsPolicy atIndex:NSMaxRange(head)];
+        else{
+            NSRange root=[trimmed rangeOfString:@"<html(?:\\s[^>]*)?>"
+                options:NSRegularExpressionSearch|NSCaseInsensitiveSearch];
+            NSString *policyHead=[NSString stringWithFormat:@"<head>%@</head>",NewsPolicy];
+            [document insertString:policyHead atIndex:root.location==NSNotFound?0:NSMaxRange(root)];
+        }
+        return document;
+    }
+    NSMutableString *html=[NSMutableString stringWithString:
+        @"<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width, initial-scale=1'>"];
+    [html appendString:NewsPolicy];
+    [html appendString:@"<style>:root{color-scheme:light dark}body{font: -apple-system-body;font-family:-apple-system,sans-serif;"
+        "font-size:clamp(16px,1.05rem,22px);line-height:1.55;padding:16px 22px 28px;margin:0;overflow-wrap:anywhere;color:CanvasText}"
+        "p,ul,ol{margin:.65em 0}li+li{margin-top:.35em}h2{font-size:1.15em}img{max-width:100%;height:auto}"
+        "a{color:#236bce}@media(prefers-color-scheme:dark){a{color:#82b5ff}}</style></head><body>"];
+    if(message.length)[html appendFormat:@"<p>%@</p>",EscapeHTML(message)];
+    if(body.length)[html appendString:Markup(body)];
+    if(download.length)[html appendFormat:@"<p><a href=\"%@\">打开下载页</a></p>",EscapeHTML(download)];
+    [html appendString:@"</body></html>"];
+    return html;
+}
+
+@interface DGNewsPage : UIViewController <WKNavigationDelegate,WKUIDelegate>
 @property(nonatomic,copy) NSString *body,*message,*download,*acknowledgement,*releaseTag;
 @property(nonatomic,copy) dispatch_block_t didDismiss;
 @property(nonatomic,strong) NSURL *baseURL;
@@ -164,96 +205,170 @@ NSDictionary *ReleaseContent(NSString *tag, NSString *notes, NSString *download)
 
 @implementation DGNewsPage {
     WKWebView *_webView;
-    BOOL _initialLoad;
+    BOOL _initialLoad,_closing;
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor=DGPageBackground();
-    self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc]initWithBarButtonSystemItem:UIBarButtonSystemItemDone
-        target:self action:@selector(close)];
     WKWebViewConfiguration *configuration=[WKWebViewConfiguration new];
     configuration.websiteDataStore=WKWebsiteDataStore.nonPersistentDataStore;
-    configuration.defaultWebpagePreferences.allowsContentJavaScript=NO;
+    configuration.defaultWebpagePreferences.allowsContentJavaScript=YES;
+    configuration.allowsInlineMediaPlayback=YES;
+    configuration.allowsPictureInPictureMediaPlayback=NO;
+    configuration.mediaTypesRequiringUserActionForPlayback=WKAudiovisualMediaTypeAudio;
     _webView=[[WKWebView alloc]initWithFrame:CGRectZero configuration:configuration];
     _webView.navigationDelegate=self;
+    _webView.UIDelegate=self;
     _webView.opaque=NO;
     _webView.backgroundColor=UIColor.clearColor;
     _webView.scrollView.backgroundColor=UIColor.clearColor;
     _webView.translatesAutoresizingMaskIntoConstraints=NO;
     [self.view addSubview:_webView];
+
+    UIVisualEffectView *closeGlass=Glass(22);
+    closeGlass.translatesAutoresizingMaskIntoConstraints=NO;
+    [self.view addSubview:closeGlass];
+    UIButton *close=Symbol(@"xmark",self,@selector(close));
+    close.accessibilityLabel=@"关闭";
+    close.translatesAutoresizingMaskIntoConstraints=NO;
+    [closeGlass.contentView addSubview:close];
+
     UILayoutGuide *safe=self.view.safeAreaLayoutGuide;
+    // Standalone HTML owns the whole canvas. Standard notes use the safe area
+    // so text wraps and scrolls independently of the floating close button.
+    NSString *bodyLower=self.body.lowercaseString;
+    BOOL standalone=[bodyLower hasPrefix:@"<!doctype html"]||[bodyLower hasPrefix:@"<html"];
     [NSLayoutConstraint activateConstraints:@[
-        [_webView.topAnchor constraintEqualToAnchor:safe.topAnchor],
-        [_webView.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
-        [_webView.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
-        [_webView.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor]
+        [_webView.topAnchor constraintEqualToAnchor:standalone?self.view.topAnchor:closeGlass.bottomAnchor
+                                            constant:standalone?0:4],
+        [_webView.bottomAnchor constraintEqualToAnchor:standalone?self.view.bottomAnchor:safe.bottomAnchor],
+        [_webView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [_webView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [closeGlass.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8],
+        [closeGlass.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
+        [closeGlass.widthAnchor constraintEqualToConstant:44],
+        [closeGlass.heightAnchor constraintEqualToConstant:44],
+        [close.leadingAnchor constraintEqualToAnchor:closeGlass.contentView.leadingAnchor],
+        [close.trailingAnchor constraintEqualToAnchor:closeGlass.contentView.trailingAnchor],
+        [close.topAnchor constraintEqualToAnchor:closeGlass.contentView.topAnchor],
+        [close.bottomAnchor constraintEqualToAnchor:closeGlass.contentView.bottomAnchor]
     ]];
-    NSMutableString *html=[NSMutableString stringWithString:
-        @"<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
-        "<meta name='viewport' content='width=device-width, initial-scale=1'>"
-        "<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline' https:; img-src data: https:; base-uri 'none'; form-action 'none'\">"
-        "<style>:root{color-scheme:light dark}body{font: -apple-system-body; font-family:-apple-system,sans-serif;"
-        "font-size:clamp(16px,1.05rem,22px);line-height:1.55;padding:12px 22px 28px;margin:0;overflow-wrap:anywhere;color:CanvasText}"
-        "p,ul,ol{margin:.65em 0}li+li{margin-top:.35em}h2{font-size:1.15em}img{max-width:100%;height:auto}"
-        "a{color:#236bce}a.download{display:inline-block;margin-top:12px;padding:10px 14px;border-radius:10px;"
-        "background:#236bce;color:white;text-decoration:none}@media(prefers-color-scheme:dark){a{color:#82b5ff}}</style></head><body>"];
-    if(self.message.length)[html appendFormat:@"<p>%@</p>",EscapeHTML(self.message)];
-    if(self.body.length)[html appendString:Markup(self.body)];
-    if(self.download.length)[html appendFormat:@"<a class='download' href=\"%@\">打开下载页</a>",EscapeHTML(self.download)];
-    [html appendString:@"</body></html>"];
+    if(!standalone){
+        UILabel *title=Label(19,UIFontWeightSemibold);
+        title.text=self.title;
+        title.accessibilityTraits|=UIAccessibilityTraitHeader;
+        title.translatesAutoresizingMaskIntoConstraints=NO;
+        [self.view addSubview:title];
+        [NSLayoutConstraint activateConstraints:@[
+            [title.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:22],
+            [title.trailingAnchor constraintLessThanOrEqualToAnchor:closeGlass.leadingAnchor constant:-12],
+            [title.centerYAnchor constraintEqualToAnchor:closeGlass.centerYAnchor]
+        ]];
+    }else if(self.download.length){
+        UIButton *download=[UIButton buttonWithType:UIButtonTypeSystem];
+        [download setTitle:@"打开下载页" forState:UIControlStateNormal];
+        [download addTarget:self action:@selector(openDownload) forControlEvents:UIControlEventTouchUpInside];
+        download.translatesAutoresizingMaskIntoConstraints=NO;
+        [self.view addSubview:download];
+        [NSLayoutConstraint activateConstraints:@[
+            [download.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
+            [download.centerYAnchor constraintEqualToAnchor:closeGlass.centerYAnchor]
+        ]];
+    }
+    if(standalone)_webView.scrollView.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
     _initialLoad=YES;
-    [_webView loadHTMLString:html baseURL:self.baseURL];
+    [_webView loadHTMLString:NewsHTML(self.body?:@"",self.message,self.download) baseURL:self.baseURL];
+}
+- (void)openDownload {
+    NSURL *url=[NSURL URLWithString:self.download];
+    if(WebURL(url))[UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+}
+- (BOOL)allowLink:(WKNavigationAction *)action {
+    NSURL *url=action.request.URL;
+    if(!WebURL(url))return NO;
+    NSURL *document=_webView.URL;
+    if(url.fragment.length&&document){
+        NSURLComponents *link=[NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:YES];
+        NSURLComponents *current=[NSURLComponents componentsWithURL:document resolvingAgainstBaseURL:YES];
+        link.fragment=nil;
+        current.fragment=nil;
+        if([link.URL isEqual:current.URL])return YES;
+    }
+    [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+    return NO;
 }
 - (void)webView:(WKWebView *)webView decidePolicyForNavigationAction:(WKNavigationAction *)action
     decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
-    NSURL *url=action.request.URL;
-    if(action.navigationType==WKNavigationTypeLinkActivated&&WebURL(url)){
-        [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
-    }else if(_initialLoad&&action.navigationType==WKNavigationTypeOther&&action.targetFrame.isMainFrame){
+    BOOL allow=NO;
+    if(action.navigationType==WKNavigationTypeLinkActivated)allow=[self allowLink:action];
+    else if(_initialLoad&&action.navigationType==WKNavigationTypeOther&&action.targetFrame.isMainFrame){
         _initialLoad=NO;
-        decisionHandler(WKNavigationActionPolicyAllow);
-        return;
+        allow=YES;
     }
-    decisionHandler(WKNavigationActionPolicyCancel);
+    decisionHandler(allow?WKNavigationActionPolicyAllow:WKNavigationActionPolicyCancel);
 }
-- (void)acknowledge {
-    if(self.announcement&&self.acknowledgement.length)
-        [NSUserDefaults.standardUserDefaults setObject:self.acknowledgement forKey:SeenAnnouncement];
-}
-- (void)notifyDismissal {
-    if(self.didDismiss)self.didDismiss();
-    [NSNotificationCenter.defaultCenter postNotificationName:@"DGResumePlayback" object:nil];
-}
-- (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
-    [self acknowledge];
-    [self notifyDismissal];
+- (WKWebView *)webView:(WKWebView *)webView createWebViewWithConfiguration:(WKWebViewConfiguration *)configuration
+    forNavigationAction:(WKNavigationAction *)action windowFeatures:(WKWindowFeatures *)features {
+    if(action.navigationType==WKNavigationTypeLinkActivated)[self allowLink:action];
+    return nil;
 }
 - (void)close {
-    [self acknowledge];
-    [self dismissViewControllerAnimated:YES completion:^{[self notifyDismissal];}];
+    if(_closing)return;
+    _closing=YES;
+    if(self.acknowledgement.length)
+        [NSUserDefaults.standardUserDefaults setObject:self.acknowledgement forKey:SeenAnnouncement];
+    [_webView stopLoading];
+    [_webView pauseAllMediaPlaybackWithCompletionHandler:nil];
+    [self dismissViewControllerAnimated:YES completion:^{
+        [self->_webView removeFromSuperview];
+        self->_webView=nil;
+        if(self.didDismiss)self.didDismiss();
+        [NSNotificationCenter.defaultCenter postNotificationName:@"DGResumePlayback" object:nil];
+    }];
 }
 @end
 
 typedef void (^DGNewsReply)(NSData *,NSInteger);
+typedef void (^DGAnnouncementReply)(BOOL);
 typedef void (^DGReleaseCheck)(BOOL);
+
+static NSString *const LaunchAnnouncementTest=@"douglass.news.test.launchAnnouncement";
+static NSString *const LaunchUpdateTest=@"douglass.news.test.launchUpdate";
+static NSString *const InAppAnnouncementTest=@"douglass.news.test.inAppAnnouncement";
+static NSString *const InAppUpdateTest=@"douglass.news.test.inAppUpdate";
 
 @interface DGNewsStore : NSObject
 @property(nonatomic,copy) NSDictionary *content;
 @property(nonatomic,weak) DGNewsPage *page;
-@property(nonatomic) BOOL refreshing;
+@property(nonatomic) BOOL refreshingRelease,refreshingAnnouncement;
 @property(nonatomic,strong) NSURLSession *session;
 @property(nonatomic,strong) NSTimer *timer;
 @property(nonatomic,strong) NSMutableSet<NSString *> *shownUpdates;
-@property(nonatomic,strong) NSMutableArray *checkCompletions;
-- (void)refresh;
+@property(nonatomic,strong) NSMutableArray *releaseChecks,*announcementChecks;
+@property(nonatomic,strong) NSMutableOrderedSet<NSString *> *pendingTests;
+- (void)fetch:(NSURL *)url accept:(NSString *)type reply:(DGNewsReply)reply;
+- (void)refreshRelease:(DGReleaseCheck)completion;
+- (void)refreshAnnouncement:(DGAnnouncementReply)completion;
+- (void)queueTest:(NSString *)key;
 @end
 
 @implementation DGNewsStore
 - (instancetype)init {
     if((self=[super init])){
-        _content=[NSUserDefaults.standardUserDefaults dictionaryForKey:CacheKey]?:@{};
+        NSDictionary *saved=[NSUserDefaults.standardUserDefaults dictionaryForKey:CacheKey];
+        NSMutableDictionary *content=saved.mutableCopy?:[NSMutableDictionary dictionary];
+        if(![StringValue(content[@"announcementBase"]) isEqualToString:AnnouncementURL]){
+            [content removeObjectForKey:@"announcement"];
+            [content removeObjectForKey:@"announcementBase"];
+        }
+        if(content[@"releaseBase"]){
+            for(NSString *key in @[@"tag",@"notes",@"download",@"releaseBase"])[content removeObjectForKey:key];
+        }
+        _content=content.copy;
         _shownUpdates=[NSMutableSet set];
-        _checkCompletions=[NSMutableArray array];
+        _releaseChecks=[NSMutableArray array];
+        _announcementChecks=[NSMutableArray array];
+        _pendingTests=[NSMutableOrderedSet orderedSet];
         NSURLSessionConfiguration *options=NSURLSessionConfiguration.ephemeralSessionConfiguration;
         options.timeoutIntervalForRequest=6;
         options.timeoutIntervalForResource=10;
@@ -271,73 +386,51 @@ typedef void (^DGReleaseCheck)(BOOL);
         dispatch_async(dispatch_get_main_queue(),^{reply(data,status);});
     }]resume];
 }
-- (void)finish:(NSDictionary *)content releaseLoaded:(BOOL)loaded {
-    self.refreshing=NO;
-    self.content=content.copy;
+- (void)merge:(NSDictionary *)values {
+    NSMutableDictionary *updated=self.content.mutableCopy;
+    [updated addEntriesFromDictionary:values];
+    self.content=updated;
     [NSUserDefaults.standardUserDefaults setObject:self.content forKey:CacheKey];
-    NSArray *checks=self.checkCompletions.copy;
-    [self.checkCompletions removeAllObjects];
-    for(DGReleaseCheck check in checks)check(loaded);
-    [NSNotificationCenter.defaultCenter postNotificationName:DGAppNewsChanged object:nil];
 }
-- (void)refreshGitHub {
-    NSMutableDictionary *result=self.content.mutableCopy;
-    dispatch_group_t pending=dispatch_group_create();
-    __block BOOL releaseLoaded=NO;
-    void (^saveAnnouncement)(NSData *,NSInteger)=^(NSData *data,NSInteger status){
-        if(status==404){
-            result[@"announcement"]=@"";
-            [result removeObjectForKey:@"announcementBase"];
-        }else if(status==200&&data.length<=65536){
-            NSString *body=[[NSString alloc]initWithData:data encoding:NSUTF8StringEncoding];
-            if(body){
-                result[@"announcement"]=StripComments(body);
-                result[@"announcementBase"]=AnnouncementURL;
-            }
-        }
+- (void)refreshAnnouncement:(DGAnnouncementReply)completion {
+    if(completion)[self.announcementChecks addObject:[completion copy]];
+    if(self.refreshingAnnouncement)return;
+    self.refreshingAnnouncement=YES;
+    DGNewsReply receive=^(NSData *data,NSInteger status){
+        NSString *raw=status==200&&data.length<=262144?[[NSString alloc]initWithData:data encoding:NSUTF8StringEncoding]:nil;
+        BOOL loaded=raw!=nil||status==404;
+        if(loaded)[self merge:@{@"announcement":StripComments(raw?:@""),@"announcementBase":AnnouncementURL}];
+        self.refreshingAnnouncement=NO;
+        NSArray *checks=self.announcementChecks.copy;
+        [self.announcementChecks removeAllObjects];
+        for(DGAnnouncementReply check in checks)check(loaded);
+        [NSNotificationCenter.defaultCenter postNotificationName:DGAppNewsChanged object:nil];
     };
-    dispatch_group_enter(pending);
     [self fetch:[NSURL URLWithString:AnnouncementURL] accept:nil reply:^(NSData *data,NSInteger status){
-        if(status==200){saveAnnouncement(data,status);dispatch_group_leave(pending);return;}
-        [self fetch:[NSURL URLWithString:AnnouncementAPI] accept:@"application/vnd.github.raw+json"
-            reply:^(NSData *fallback,NSInteger code){saveAnnouncement(fallback,code);dispatch_group_leave(pending);}];
+        if(status==200){receive(data,status);return;}
+        [self fetch:[NSURL URLWithString:AnnouncementAPI] accept:@"application/vnd.github.raw+json" reply:receive];
     }];
-    dispatch_group_enter(pending);
+}
+- (void)refreshRelease:(DGReleaseCheck)completion {
+    if(completion)[self.releaseChecks addObject:[completion copy]];
+    if(self.refreshingRelease)return;
+    self.refreshingRelease=YES;
     [self fetch:[NSURL URLWithString:ReleasesAPI] accept:@"application/vnd.github+json" reply:^(NSData *data,NSInteger status){
         NSDictionary *release=status==200?JSONObject(data):nil;
-        if(release&&![release[@"draft"]boolValue]&&![release[@"prerelease"]boolValue]){
-            NSDictionary *parsed=ReleaseContent(StringValue(release[@"tag_name"]),StringValue(release[@"body"]),@"");
-            if(parsed){
-                [result addEntriesFromDictionary:parsed];
-                [result removeObjectForKey:@"releaseBase"];
-                releaseLoaded=YES;
-            }
-        }
-        dispatch_group_leave(pending);
+        NSDictionary *parsed=release&&![release[@"draft"]boolValue]&&![release[@"prerelease"]boolValue]
+            ?ReleaseContent(StringValue(release[@"tag_name"]),StringValue(release[@"body"]),@""):nil;
+        if(parsed)[self merge:parsed];
+        self.refreshingRelease=NO;
+        NSArray *checks=self.releaseChecks.copy;
+        [self.releaseChecks removeAllObjects];
+        for(DGReleaseCheck check in checks)check(parsed!=nil);
+        [NSNotificationCenter.defaultCenter postNotificationName:DGAppNewsChanged object:nil];
     }];
-    dispatch_group_notify(pending,dispatch_get_main_queue(),^{[self finish:result releaseLoaded:releaseLoaded];});
 }
-- (void)refresh {
-    if(self.refreshing)return;
-    self.refreshing=YES;
-    NSURL *mirror=[NSURL URLWithString:[NSUserDefaults.standardUserDefaults stringForKey:DGNewsMirrorKey]?:@""];
-    if(!WebURL(mirror)||![mirror.scheme.lowercaseString isEqualToString:@"https"]){[self refreshGitHub];return;}
-    [self fetch:mirror accept:@"application/json" reply:^(NSData *data,NSInteger status){
-        NSDictionary *document=status==200?JSONObject(data):nil;
-        id announcement=document[@"announcement"];
-        id release=document[@"release"];
-        NSDictionary *notes=[release isKindOfClass:NSDictionary.class]
-            ?ReleaseContent(StringValue(release[@"version"]),StringValue(release[@"notes"]),StringValue(release[@"download"])):nil;
-        if(![announcement isKindOfClass:NSString.class]||(!notes&&release!=NSNull.null)){
-            [self refreshGitHub];
-            return;
-        }
-        NSMutableDictionary *content=notes.mutableCopy?:[NSMutableDictionary dictionary];
-        content[@"announcement"]=Bounded(StripComments(announcement),65536);
-        content[@"announcementBase"]=mirror.absoluteString;
-        content[@"releaseBase"]=mirror.absoluteString;
-        [self finish:content releaseLoaded:YES];
-    }];
+- (void)queueTest:(NSString *)key {
+    if(![NSUserDefaults.standardUserDefaults boolForKey:key])return;
+    [self.pendingTests addObject:key];
+    [NSNotificationCenter.defaultCenter postNotificationName:DGAppNewsChanged object:nil];
 }
 @end
 
@@ -351,81 +444,153 @@ static BOOL CanPresent(UIViewController *host) {
     return host.viewIfLoaded.window&&!host.presentedViewController&&!host.isBeingDismissed&&
            !host.transitionCoordinator&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
 }
-static BOOL Present(UIViewController *host, BOOL announcement) {
+static BOOL PresentPage(UIViewController *host,DGNewsPage *page) {
     DGNewsStore *store=News();
     if(store.page||!CanPresent(host))return NO;
-
-    NSDictionary *content=store.content;
-    DGNewsPage *page=[DGNewsPage new];
-    page.announcement=announcement;
-    if(announcement){
-        page.title=@"公告";
-        page.body=StringValue(content[@"announcement"]);
-        page.acknowledgement=Fingerprint(page.body);
-        NSString *base=StringValue(content[@"announcementBase"]);
-        page.baseURL=[NSURL URLWithString:base.length?base:AnnouncementURL];
-        if(!page.body.length)page.message=@"暂无公告";
-    }else{
-        NSString *tag=StringValue(content[@"tag"]);
-        if(!IsUpdate(tag))return NO;
-        NSString *version=[tag hasPrefix:@"v"]?[tag substringFromIndex:1]:tag;
-        page.title=[@"新版本 " stringByAppendingString:version];
-        page.message=[@"当前版本 " stringByAppendingString:InstalledVersion()];
-        page.body=StringValue(content[@"notes"]);
-        page.download=StringValue(content[@"download"]);
-        if(!WebURL([NSURL URLWithString:page.download]))page.download=[ReleasesPage stringByAppendingFormat:@"/tag/%@",tag];
-        NSString *base=StringValue(content[@"releaseBase"]);
-        page.baseURL=[NSURL URLWithString:base.length?base:page.download];
-        page.releaseTag=tag;
-        [store.shownUpdates addObject:tag];
-    }
     store.page=page;
     __weak DGNewsStore *weakStore=store;
     page.didDismiss=^{weakStore.page=nil;};
-    UINavigationController *navigation=[[UINavigationController alloc]initWithRootViewController:page];
-    navigation.modalPresentationStyle=UIModalPresentationPageSheet;
-    navigation.sheetPresentationController.detents=@[UISheetPresentationControllerDetent.largeDetent];
-    navigation.sheetPresentationController.prefersGrabberVisible=YES;
-    navigation.presentationController.delegate=page;
-    [host presentViewController:navigation animated:YES completion:nil];
+    page.modalPresentationStyle=UIModalPresentationFullScreen;
+    page.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
+    [host presentViewController:page animated:YES completion:nil];
     return YES;
+}
+static BOOL PresentAnnouncement(UIViewController *host,BOOL manual) {
+    NSString *body=StringValue(News().content[@"announcement"]);
+    NSString *fingerprint=Fingerprint(body);
+    NSString *seen=[NSUserDefaults.standardUserDefaults stringForKey:SeenAnnouncement];
+    if(!body.length||(!manual&&[fingerprint isEqualToString:seen]))return NO;
+    DGNewsPage *page=[DGNewsPage new];
+    page.title=@"公告";
+    page.body=body;
+    page.acknowledgement=fingerprint;
+    page.baseURL=[NSURL URLWithString:AnnouncementURL];
+    return PresentPage(host,page);
+}
+static BOOL PresentUpdate(UIViewController *host,BOOL manual) {
+    DGNewsStore *store=News();
+    NSString *tag=StringValue(store.content[@"tag"]);
+    if(!IsUpdate(tag)||(!manual&&[store.shownUpdates containsObject:tag]))return NO;
+    DGNewsPage *page=[DGNewsPage new];
+    page.title=[@"新版本 " stringByAppendingString:[tag hasPrefix:@"v"]?[tag substringFromIndex:1]:tag];
+    page.message=[@"当前版本 " stringByAppendingString:InstalledVersion()];
+    page.body=StringValue(store.content[@"notes"]);
+    page.download=StringValue(store.content[@"download"]);
+    page.baseURL=[NSURL URLWithString:page.download];
+    page.releaseTag=tag;
+    if(!PresentPage(host,page))return NO;
+    [store.shownUpdates addObject:tag];
+    return YES;
+}
+static BOOL PresentTest(UIViewController *host) {
+    DGNewsStore *store=News();
+    while(store.pendingTests.count){
+        NSString *key=store.pendingTests.firstObject;
+        if(![NSUserDefaults.standardUserDefaults boolForKey:key]){[store.pendingTests removeObject:key];continue;}
+        const BOOL announcement=[key isEqualToString:LaunchAnnouncementTest]||[key isEqualToString:InAppAnnouncementTest];
+        const BOOL launch=[key isEqualToString:LaunchAnnouncementTest]||[key isEqualToString:LaunchUpdateTest];
+        DGNewsPage *page=[DGNewsPage new];
+        page.title=announcement?@"测试公告":@"测试新版本";
+        page.message=launch?@"打开 App 时获取":@"在 App 内获取";
+        page.body=announcement
+            ?@"<p>点下面的按钮，测试网页互动和音效。</p>"
+              "<button id='sound' style='font:inherit;padding:10px 16px'>播放测试音效</button><p id='result'></p>"
+              "<script>let audio;document.getElementById('sound').onclick=async()=>{"
+              "let result=document.getElementById('result');result.textContent='已收到点击';"
+              "try{const Audio=window.AudioContext||window.webkitAudioContext;"
+              "audio=audio||new Audio();await audio.resume();const tone=audio.createOscillator(),gain=audio.createGain();"
+              "tone.frequency.value=660;gain.gain.setValueAtTime(.18,audio.currentTime);"
+              "gain.gain.exponentialRampToValueAtTime(.001,audio.currentTime+.24);"
+              "tone.connect(gain);gain.connect(audio.destination);tone.start();tone.stop(audio.currentTime+.25);"
+              "result.textContent='已收到点击并播放音效';}"
+              "catch(e){result.textContent='点击正常，音效播放失败';}};</script>"
+            :@"## 测试更新日志\n- 已收到模拟的新版本。\n- 可检查全屏更新提示和下载入口。";
+        if(!announcement)page.download=ReleasesPage;
+        if(!PresentPage(host,page))return NO;
+        [store.pendingTests removeObject:key];
+        return YES;
+    }
+    return NO;
 }
 void DGStartAppNews(void) {
     DGNewsStore *store=News();
     if(store.timer)return;
     [store.shownUpdates removeAllObjects];
     if(store.page.releaseTag.length)[store.shownUpdates addObject:store.page.releaseTag];
-    store.timer=[NSTimer timerWithTimeInterval:300 repeats:YES block:^(NSTimer *timer){[store refresh];}];
+    store.timer=[NSTimer timerWithTimeInterval:300 repeats:YES block:^(NSTimer *timer){
+        [store refreshAnnouncement:nil];
+        [store refreshRelease:nil];
+    }];
     [NSRunLoop.mainRunLoop addTimer:store.timer forMode:NSRunLoopCommonModes];
-    [store refresh];
+    [store queueTest:LaunchAnnouncementTest];
+    [store queueTest:LaunchUpdateTest];
+    [store refreshAnnouncement:nil];
+    [store refreshRelease:nil];
     [NSNotificationCenter.defaultCenter postNotificationName:DGAppNewsChanged object:nil];
 }
 void DGStopAppNews(void) {
     DGNewsStore *store=News();
     [store.timer invalidate];
     store.timer=nil;
+    [store.pendingTests removeAllObjects];
 }
 BOOL DGPresentAppNewsIfNeeded(UIViewController *host) {
-    DGNewsStore *store=News();
-    NSString *announcement=Fingerprint(StringValue(store.content[@"announcement"]));
-    NSString *seen=[NSUserDefaults.standardUserDefaults stringForKey:SeenAnnouncement];
-    if(announcement.length&&![announcement isEqualToString:seen])return Present(host,YES);
-    NSString *tag=StringValue(store.content[@"tag"]);
-    if(![store.shownUpdates containsObject:tag]&&IsUpdate(tag))return Present(host,NO);
-    return NO;
+    if(News().page||!CanPresent(host))return NO;
+    return PresentTest(host)||PresentAnnouncement(host,NO)||PresentUpdate(host,NO);
 }
-void DGShowAnnouncement(UIViewController *host) {
-    Present(host,YES);
-}
-void DGCheckAppUpdate(UIViewController *host) {
+void DGAppNewsTestChanged(NSString *key,UIViewController *host) {
     DGNewsStore *store=News();
+    [store.pendingTests removeObject:key];
+    if(![key isEqualToString:InAppAnnouncementTest]&&![key isEqualToString:InAppUpdateTest])return;
+    if(![NSUserDefaults.standardUserDefaults boolForKey:key])return;
+    NSTimer *foreground=store.timer;
     __weak UIViewController *weak=host;
-    DGReleaseCheck complete=^(BOOL loaded){
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        if(!foreground||store.timer!=foreground||![NSUserDefaults.standardUserDefaults boolForKey:key])return;
+        [store.pendingTests addObject:key];
+        if(!PresentTest(weak))[NSNotificationCenter.defaultCenter postNotificationName:DGAppNewsChanged object:nil];
+    });
+}
+void DGSyncAnnouncement(UIViewController *host) {
+    __weak UIViewController *weak=host;
+    [News() refreshAnnouncement:^(BOOL loaded){
         UIViewController *page=weak;
         if(!CanPresent(page))return;
-        if(IsUpdate(StringValue(store.content[@"tag"]))){Present(page,NO);return;}
+        if(loaded&&PresentAnnouncement(page,YES))return;
+        DGToast(page,loaded?@"公告已同步，当前暂无公告":@"公告同步失败，请稍后再试");
+    }];
+}
+void DGShowCurrentChangelog(UIViewController *host) {
+    if(!CanPresent(host))return;
+    NSString *version=InstalledVersion();
+    if(!ParseVersion(version))return;
+    NSString *tag=[@"v" stringByAppendingString:version];
+    NSString *api=[@"https://api.github.com/repos/yc2334756386-tech/DouGlass/releases/tags/" stringByAppendingString:tag];
+    __weak UIViewController *weak=host;
+    [News() fetch:[NSURL URLWithString:api] accept:@"application/vnd.github+json" reply:^(NSData *data,NSInteger status){
+        UIViewController *visible=weak;
+        if(!CanPresent(visible))return;
+        NSDictionary *release=status==200?JSONObject(data):nil;
+        NSString *notes=[StringValue(release[@"tag_name"]) isEqualToString:tag]
+            ?Bounded(StripComments(StringValue(release[@"body"])),32000):@"";
+        if(!notes.length){
+            NSURL *bundled=[NSBundle.mainBundle URLForResource:@"current-changelog" withExtension:@"md"];
+            if(bundled)notes=[NSString stringWithContentsOfURL:bundled encoding:NSUTF8StringEncoding error:nil]?:@"";
+        }
+        DGNewsPage *page=[DGNewsPage new];
+        page.title=[@"更新日志 " stringByAppendingString:version];
+        page.message=notes.length?nil:@"暂时没有当前版本的更新日志";
+        page.body=notes;
+        page.baseURL=[NSURL URLWithString:[ReleasesPage stringByAppendingFormat:@"/tag/%@",tag]];
+        PresentPage(visible,page);
+    }];
+}
+void DGCheckAppUpdate(UIViewController *host) {
+    __weak UIViewController *weak=host;
+    [News() refreshRelease:^(BOOL loaded){
+        UIViewController *page=weak;
+        if(!CanPresent(page))return;
+        if(PresentUpdate(page,YES))return;
         DGToast(page,loaded?@"当前已是最新版本":@"暂时无法检查更新，请稍后再试");
-    };
-    [store.checkCompletions addObject:[complete copy]];
-    [store refresh];
+    }];
 }

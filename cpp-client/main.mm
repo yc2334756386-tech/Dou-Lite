@@ -6,6 +6,7 @@
 #import "DGDiagnostics.h"
 #import "DGAppearance.h"
 #import "DGNavigationResume.h"
+#import "DGAppNews.h"
 #include <cmath>
 UIViewController *DGMakeFeedController(void);
 
@@ -24,7 +25,7 @@ UIViewController *DGMakeFeedController(void);
 - (void)sceneWillResignActive:(UIScene *)scene {DGSaveNavigationResume(self.window);DGDiagnostic(@"scene.inactive",nil);}
 - (void)sceneDidEnterBackground:(UIScene *)scene {DGDiagnostic(@"scene.background",nil);}
 - (void)sceneWillEnterForeground:(UIScene *)scene {DGDiagnostic(@"scene.entering_foreground",nil);}
-- (void)sceneDidBecomeActive:(UIScene *)scene {DGDiagnostic(@"scene.active",nil);}
+- (void)sceneDidBecomeActive:(UIScene *)scene {DGDiagnostic(@"scene.active",nil);DGRefreshAppNews();}
 - (void)sceneDidDisconnect:(UIScene *)scene {DGDiagnostic(@"scene.disconnected",nil);}
 @end
 

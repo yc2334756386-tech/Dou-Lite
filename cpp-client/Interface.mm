@@ -11,6 +11,7 @@
 #import "DGWorkDetails.h"
 #import "DGMusicIndex.h"
 #import "DGPreferences.h"
+#import "DGAppNews.h"
 #include "ChannelState.hpp"
 static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &sec,const std::string &uid,long long status){
  if(!douglass::matchesAuthor(String(record[@"authorID"]),String(record[@"authorUID"]),sec,uid))return record;
@@ -197,6 +198,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     [self.view addSubview:_cleanKnob];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(syncCleanScreen) name:@"DouGlassSettingsChanged" object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(appearanceChanged) name:@"DGAppearanceChanged" object:nil];
+    if(_ownsBridge)[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(presentAppNews) name:DGAppNewsChanged object:nil];
     [self syncCleanScreen];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(willResignActive) name:UIApplicationWillResignActiveNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(background) name:UIApplicationDidEnterBackgroundNotification object:nil];[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(foreground) name:UIApplicationDidBecomeActiveNotification object:nil];[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(resume) name:@"DGResumePlayback" object:nil];
@@ -246,7 +248,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  [self activate];
  DGDiagnostic(@"playback.work_entry",nil);
 }
-- (void)viewDidAppear:(BOOL)animated{[super viewDidAppear:animated];_visible=YES;if(_showingMessages)DGSetEmbeddedMessagesVisible(_messageChannel,YES);_navigationTabs.selectedSegmentIndex=_showingMessages?2:[_operation isEqualToString:@"followFeed"]?0:1;__weak DGFeed *weak=self;dispatch_async(dispatch_get_main_queue(),^{DGFeed *page=weak;if(!page||!page->_visible||!page.viewIfLoaded.window||(page.navigationController&&page.navigationController.topViewController!=page)||page.presentedViewController)return;DGMusicStop();[page activate];if(page->_ownsBridge&&DGRestoreNavigationResume(page,page->_bridge))return;DGSaveNavigationResume(page.view.window);if(page->_noticeComment.length&&page->_current<(NSInteger)page->_feed.works.size()&&!page->_comments)[page showComments:Text(page->_feed.works[page->_current].id)];});}
+- (void)viewDidAppear:(BOOL)animated{[super viewDidAppear:animated];_visible=YES;if(_showingMessages)DGSetEmbeddedMessagesVisible(_messageChannel,YES);_navigationTabs.selectedSegmentIndex=_showingMessages?2:[_operation isEqualToString:@"followFeed"]?0:1;__weak DGFeed *weak=self;dispatch_async(dispatch_get_main_queue(),^{DGFeed *page=weak;if(!page||!page->_visible||!page.viewIfLoaded.window||(page.navigationController&&page.navigationController.topViewController!=page)||page.presentedViewController)return;DGMusicStop();[page activate];if(page->_ownsBridge&&DGRestoreNavigationResume(page,page->_bridge))return;DGSaveNavigationResume(page.view.window);if(page->_noticeComment.length&&page->_current<(NSInteger)page->_feed.works.size()&&!page->_comments)[page showComments:Text(page->_feed.works[page->_current].id)];else [page presentAppNews];});}
 - (void)viewWillDisappear:(BOOL)animated{[super viewWillDisappear:animated];if(!_staticFeed)DGCacheSetIdle(NO);if(DGOptionsKeepsPlayback(self.presentedViewController?:self.navigationController.presentedViewController))return;if(_staticFeed)[self.navigationController setNavigationBarHidden:NO animated:animated];_visible=NO;[self finishPaging];for(DGFeedCell *cell in _collection.visibleCells)[cell active:NO];}
 - (void)viewDidDisappear:(BOOL)animated {
  [super viewDidDisappear:animated];
@@ -405,7 +407,14 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  _discoveryPrefetchTimer.fireDate=[NSDate dateWithTimeIntervalSinceNow:12];
  [NSRunLoop.mainRunLoop addTimer:_discoveryPrefetchTimer forMode:NSDefaultRunLoopMode];
 }
-- (void)resume{dispatch_async(dispatch_get_main_queue(),^{[self activate];});}
+- (void)presentAppNews {
+ if(!_ownsBridge||!_visible||_inactive||_pagingMotion||_comments||_commentTransition||
+    !self.viewIfLoaded.window||self.presentedViewController||self.transitionCoordinator)return;
+ if(DGPresentAppNewsIfNeeded(self)){
+  for(DGFeedCell *cell in _collection.visibleCells)[cell active:NO];
+ }
+}
+- (void)resume{dispatch_async(dispatch_get_main_queue(),^{[self activate];[self presentAppNews];});}
 - (void)workStateChanged:(NSNotification *)notification {
     NSDictionary *state=notification.userInfo;std::string identifier=String(state[@"id"]);if(identifier.empty())return;
     if(const auto found=_feed.indexOf(identifier)){
@@ -1064,10 +1073,10 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 }
 - (BOOL)scrollViewShouldScrollToTop:(UIScrollView *)scrollView{return NO;}
 - (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView{[self beginPaging];}
-- (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView{[self finishPaging];[self activate];}
+- (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView{[self finishPaging];[self activate];[self presentAppNews];}
 - (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {
  if(_pagingStarted>0){_pagingRelease=CACurrentMediaTime();DGDiagnostic(@"swipe.release",[NSString stringWithFormat:@"decelerates=%d",decelerate]);}
- if(!decelerate){[self finishPaging];[self activate];}
+ if(!decelerate){[self finishPaging];[self activate];[self presentAppNews];}
 }
 - (void)scrollViewDidEndScrollingAnimation:(UIScrollView *)scrollView{[self finishPaging];[self activate];}
 - (void)warmAfterSettling {

@@ -67,7 +67,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     NSInteger _selected,_current;
     NSUInteger _generation,_warmGeneration,_feedRequest,_refreshFeedback;
     NSUInteger _manualFeedRetries;
-    BOOL _pagingMotion,_cachedBootstrap,_manualRecommendationRefresh;
+    BOOL _pagingMotion,_pagingPlaybackQueued,_cachedBootstrap,_manualRecommendationRefresh;
     NSInteger _pagingOrigin;
     __weak DGFeedCell *_pagingPlaybackCell;
     uint64_t _pagingPriority;
@@ -931,7 +931,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  const double activationDistance=_collection.dragging?.30:.45;
  if(target<0||target>=(NSInteger)_feed.works.size()||fabs(page-target)>activationDistance)return;
  DGFeedCell *cell=(DGFeedCell *)[_collection cellForItemAtIndexPath:[NSIndexPath indexPathForItem:target inSection:0]];
- if(!cell||cell==_pagingPlaybackCell)return;
+ if(!cell||cell==_pagingPlaybackCell||![cell hasRenderedMedia])return;
  DGFeedCell *previous=_pagingPlaybackCell;
  if([previous hasRenderedMedia]){
   const auto index=_feed.indexOf(String([previous workIdentifier]));
@@ -941,6 +941,17 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  _pagingPlaybackCell=cell;
  [cell active:YES];
  if(DGDiagnosticEnabled())DGDiagnostic(@"swipe.play_during_motion",[NSString stringWithFormat:@"page=%ld",(long)target]);
+}
+- (void)queuePagingPlayback {
+ if(!_pagingMotion||_pagingPlaybackQueued)return;
+ _pagingPlaybackQueued=YES;
+ __weak DGFeed *weak=self;
+ dispatch_async(dispatch_get_main_queue(),^{
+  DGFeed *feed=weak;
+  if(!feed)return;
+  feed->_pagingPlaybackQueued=NO;
+  [feed playDominantPage];
+ });
 }
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
  if(scrollView!=_collection)return;
@@ -952,7 +963,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
    if(path)[cell applyPagingDepth:page-path.item direction:direction];
   }
  }
- [self playDominantPage];
+ [self queuePagingPlayback];
 }
 - (void)samplePagingFrame:(CADisplayLink *)link {
  if(!_pagingMotion||!DGDiagnosticEnabled()){[_pagingClock invalidate];_pagingClock=nil;return;}
@@ -1094,9 +1105,9 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  if(_positioned||!_staticFeed)[self bindVisibleCell:(DGFeedCell *)cell atIndexPath:path];
  if(_foreground&&!_inactive){
   [(DGFeedCell *)cell stagePreparedVideo];
-  if(_pagingMotion&&_visible)[(DGFeedCell *)cell prepareVisibleGalleryMotion];
+  if(!_pagingMotion&&_visible)[(DGFeedCell *)cell prepareVisibleGalleryMotion];
  }
- if(_pagingMotion)[self playDominantPage];
+ [self queuePagingPlayback];
  if(path.item==_current&&!_pagingMotion){__weak DGFeed *weak=self;dispatch_async(dispatch_get_main_queue(),^{[weak activate];});}
 }
 - (void)collectionView:(UICollectionView *)collectionView didEndDisplayingCell:(UICollectionViewCell *)cell forItemAtIndexPath:(NSIndexPath *)path{

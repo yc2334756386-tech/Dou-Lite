@@ -1,5 +1,6 @@
 #import "DGVideoPlayer.h"
 #import "DGCommon.h"
+#import "DGAnimation.h"
 #import "DGDiagnostics.h"
 #import "SGPlayer.h"
 #import "SGClock+Internal.h"
@@ -33,12 +34,13 @@ NSNotificationName const DGVideoDidPlayToEnd=@"DGVideoDidPlayToEnd";
     __weak DGVideoPlayer *_player;
     AVSampleBufferDisplayLayer *_sampleLayer;
     CGRect _transitionVideoRect;
+    CGRect _lastVideoLayout;
     NSString *_videoGravity;
 }
 - (instancetype)init {
     if((self=[super init])){
         _sampleLayer=[AVSampleBufferDisplayLayer layer];
-        _transitionVideoRect=CGRectNull;
+        _transitionVideoRect=_lastVideoLayout=CGRectNull;
         self.videoGravity=AVLayerVideoGravityResizeAspect;
         [self addSublayer:_sampleLayer];
     }
@@ -47,27 +49,55 @@ NSNotificationName const DGVideoDidPlayToEnd=@"DGVideoDidPlayToEnd";
 - (AVSampleBufferDisplayLayer *)sampleLayer {return _sampleLayer;}
 - (void)layoutSublayers {
     [super layoutSublayers];
+    const CGRect picture=self.videoRect;
+    const BOOL hasGeometry=!CGRectIsEmpty(picture);
+    const CGRect frame=hasGeometry?picture:self.bounds;
+    NSString *gravity=hasGeometry?AVLayerVideoGravityResize:_videoGravity;
+    if(CGRectEqualToRect(_lastVideoLayout,frame)&&[_sampleLayer.videoGravity isEqualToString:gravity])return;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _sampleLayer.frame=CGRectIsNull(_transitionVideoRect)?self.bounds:_transitionVideoRect;
+    _sampleLayer.videoGravity=gravity;
+    _sampleLayer.frame=frame;
+    _lastVideoLayout=frame;
     [CATransaction commit];
 }
 - (NSString *)videoGravity {return _videoGravity;}
-- (void)setVideoGravity:(NSString *)gravity {
+- (void)setVideoGravity:(NSString *)gravity {[self setVideoGravity:gravity animated:NO];}
+- (void)setVideoGravity:(NSString *)gravity animated:(BOOL)animated {
+    if([_videoGravity isEqualToString:gravity])return;
+    const CALayer *visible=_sampleLayer.presentationLayer?:_sampleLayer;
+    const CGRect previousBounds=visible.bounds;
+    const CGPoint previousPosition=visible.position;
+    [_sampleLayer removeAnimationForKey:@"video-gravity"];
     _videoGravity=gravity.copy;
-    if(CGRectIsNull(_transitionVideoRect)&&![_sampleLayer.videoGravity isEqualToString:gravity])_sampleLayer.videoGravity=gravity;
+    [self layoutSublayers];
+    if(!animated||!CGRectIsNull(_transitionVideoRect)||CGRectIsEmpty(previousBounds)||
+       CGRectEqualToRect(previousBounds,_sampleLayer.bounds))return;
+
+    CABasicAnimation *size=[CABasicAnimation animationWithKeyPath:@"bounds"];
+    size.fromValue=[NSValue valueWithCGRect:previousBounds];
+    size.toValue=[NSValue valueWithCGRect:_sampleLayer.bounds];
+    CABasicAnimation *position=[CABasicAnimation animationWithKeyPath:@"position"];
+    position.fromValue=[NSValue valueWithCGPoint:previousPosition];
+    position.toValue=[NSValue valueWithCGPoint:_sampleLayer.position];
+    const NSTimeInterval duration=DGDuration(.24);
+    size.duration=position.duration=duration;
+    CAAnimationGroup *transition=[CAAnimationGroup animation];
+    transition.animations=@[size,position];
+    transition.duration=duration;
+    transition.timingFunction=DGTiming();
+    [_sampleLayer addAnimation:transition forKey:@"video-gravity"];
 }
 - (void)setTransitionVideoRect:(CGRect)rect {
+    [_sampleLayer removeAnimationForKey:@"video-gravity"];
     _transitionVideoRect=rect;
-    NSString *gravity=CGRectIsNull(rect)?_videoGravity:AVLayerVideoGravityResize;
-    if(![_sampleLayer.videoGravity isEqualToString:gravity])_sampleLayer.videoGravity=gravity;
     [self layoutSublayers];
 }
 - (CGRect)videoRect {
     if(!CGRectIsNull(_transitionVideoRect))return _transitionVideoRect;
-    CGSize size=_player.presentationSize;
+    const CGSize size=_player.presentationSize;
     if(size.width<=0||size.height<=0)return CGRectZero;
-    if([self.videoGravity isEqualToString:AVLayerVideoGravityResizeAspect]){
+    if([_videoGravity isEqualToString:AVLayerVideoGravityResizeAspect]){
         return AVMakeRectWithAspectRatioInsideRect(size,self.bounds);
     }
     const CGFloat scale=MAX(self.bounds.size.width/size.width,self.bounds.size.height/size.height);
@@ -79,6 +109,8 @@ NSNotificationName const DGVideoDidPlayToEnd=@"DGVideoDidPlayToEnd";
     if(_player==player)return;
     if(_player.displayLayer==self)_player.displayLayer=nil;
     _player=player;
+    [_sampleLayer removeAnimationForKey:@"video-gravity"];
+    [self layoutSublayers];
     self.readyForDisplay=NO;
     [_sampleLayer flushAndRemoveImage];
     _sampleLayer.controlTimebase=player.timebase;
@@ -324,7 +356,13 @@ NSNotificationName const DGVideoDidPlayToEnd=@"DGVideoDidPlayToEnd";
     if(_frame)CVPixelBufferRelease(_frame);
     _frame=pixel;
     const SGRational size=frame.descriptor.presentationSize;
-    _presentationSize=CGSizeMake(size.num,size.den);
+    const CGSize presentation=CGSizeMake(size.num,size.den);
+    if(!CGSizeEqualToSize(_presentationSize,presentation)){
+        _presentationSize=presentation;
+        DGVideoLayer *layer=self.displayLayer;
+        if(layer.presentationSizeChanged)layer.presentationSizeChanged();
+        [layer layoutSublayers];
+    }
     _frameTime=frame.timeStamp;
     return YES;
 }

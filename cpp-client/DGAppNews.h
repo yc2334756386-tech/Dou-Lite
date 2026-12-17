@@ -2,10 +2,11 @@
 #import <UIKit/UIKit.h>
 
 extern NSNotificationName const DGAppNewsChanged;
-extern NSString *const DGNewsMirrorKey;
 
 void DGStartAppNews(void);
 void DGStopAppNews(void);
 BOOL DGPresentAppNewsIfNeeded(UIViewController *host);
-void DGShowAnnouncement(UIViewController *host);
+void DGAppNewsTestChanged(NSString *key,UIViewController *host);
+void DGShowCurrentChangelog(UIViewController *host);
+void DGSyncAnnouncement(UIViewController *host);
 void DGCheckAppUpdate(UIViewController *host);

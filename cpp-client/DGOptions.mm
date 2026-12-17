@@ -81,7 +81,7 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
     return actions;
 }
 
-@implementation DGOptions{UITableView *_table;UIVisualEffectView *_glass;UILabel *_title;UIButton *_close;UIView *_appIdentity;NSArray<NSDictionary *> *_sections;NSTimer *_refreshStatusTimer;std::vector<DGWorkAction> _workActions;}
+@implementation DGOptions{UITableView *_table;UIVisualEffectView *_glass;UILabel *_title;UIButton *_close;NSArray<NSDictionary *> *_sections;NSTimer *_refreshStatusTimer;std::vector<DGWorkAction> _workActions;}
 - (void)dealloc{[_refreshStatusTimer invalidate];[NSNotificationCenter.defaultCenter removeObserver:self];}
 - (void)viewDidAppear:(BOOL)animated{
  [super viewDidAppear:animated];if(self.actions)return;
@@ -113,7 +113,7 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
 - (id<UIViewControllerAnimatedTransitioning>)animationControllerForPresentedController:(UIViewController *)presented presentingController:(UIViewController *)presenting sourceController:(UIViewController *)source{DGOptionsAnimator *animation=[DGOptionsAnimator new];animation.presenting=YES;return animation;}
 - (id<UIViewControllerAnimatedTransitioning>)animationControllerForDismissedController:(UIViewController *)dismissed{return [DGOptionsAnimator new];}
 - (UIPresentationController *)presentationControllerForPresentedViewController:(UIViewController *)presented presentingViewController:(UIViewController *)presenting sourceViewController:(UIViewController *)source{return [[DGOptionsPresentation alloc]initWithPresentedViewController:presented presentingViewController:presenting];}
-- (void)viewDidLoad{[super viewDidLoad];if(self.actions)_workActions=DGWorkActions(Array(self.work[@"images"]).count,!String(self.work[@"selectedMotion"]).empty());self.view.backgroundColor=UIColor.clearColor;UIButton *dismiss=[UIButton buttonWithType:UIButtonTypeCustom];dismiss.frame=self.view.bounds;dismiss.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;[dismiss addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];[self.view addSubview:dismiss];_glass=self.actions?Glass(28):DGGlassCard(28);[self.view addSubview:_glass];_title=Label(21,UIFontWeightSemibold);_title.text=self.actions?@"作品操作":@"更多设置";[_glass.contentView addSubview:_title];_close=Symbol(@"xmark.circle.fill",self,@selector(close));[_glass.contentView addSubview:_close];_table=[[UITableView alloc]initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];_table.backgroundColor=UIColor.clearColor;_table.dataSource=self;_table.delegate=self;[_glass.contentView addSubview:_table];if(!self.actions)[self installAppIdentity];}
+- (void)viewDidLoad{[super viewDidLoad];if(self.actions)_workActions=DGWorkActions(Array(self.work[@"images"]).count,!String(self.work[@"selectedMotion"]).empty());self.view.backgroundColor=UIColor.clearColor;UIButton *dismiss=[UIButton buttonWithType:UIButtonTypeCustom];dismiss.frame=self.view.bounds;dismiss.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;[dismiss addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];[self.view addSubview:dismiss];_glass=self.actions?Glass(28):DGGlassCard(28);[self.view addSubview:_glass];_title=Label(21,UIFontWeightSemibold);_title.text=self.actions?@"作品操作":@"更多设置";[_glass.contentView addSubview:_title];_close=Symbol(@"xmark.circle.fill",self,@selector(close));[_glass.contentView addSubview:_close];_table=[[UITableView alloc]initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];_table.backgroundColor=UIColor.clearColor;_table.dataSource=self;_table.delegate=self;[_glass.contentView addSubview:_table];}
 - (NSArray<NSDictionary *> *)sections {
  if(!_sections)_sections=@[
   @{@"title":@"推荐过滤",@"rows":@[Switch(@"过滤广告",@"douglass.filter.ads",@"",NO),Switch(@"过滤直播间",@"douglass.filter.live",@"",YES)]},
@@ -134,33 +134,7 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
  NSArray<NSDictionary *> *sections=[self sections];
  return section>=0&&section<(NSInteger)sections.count?sections[section][@"rows"]:@[];
 }
-- (void)installAppIdentity {
- _appIdentity=[UIView new];
- _appIdentity.userInteractionEnabled=NO;
- _appIdentity.layer.cornerRadius=14;
- _appIdentity.layer.borderWidth=1;
- _appIdentity.layer.borderColor=UIColor.separatorColor.CGColor;
- _appIdentity.backgroundColor=DGPageBackground();
- _appIdentity.isAccessibilityElement=YES;
- _appIdentity.accessibilityLabel=@"抖音 Lite";
- UIImageView *icon=[[UIImageView alloc]initWithImage:[UIImage imageNamed:@"DouGlassBadge"]];
- icon.frame=CGRectMake(8,5,18,18);icon.layer.cornerRadius=5;icon.clipsToBounds=YES;
- [_appIdentity addSubview:icon];
- UILabel *name=Label(13,UIFontWeightSemibold);
- name.text=@"抖音 Lite";name.frame=CGRectMake(32,0,70,28);
- [_appIdentity addSubview:name];
- [self.view addSubview:_appIdentity];
-}
-- (void)layoutAppIdentity {
- if(!_appIdentity)return;
- const CGFloat top=self.view.window.safeAreaInsets.top;
- const BOOL phone=self.traitCollection.userInterfaceIdiom==UIUserInterfaceIdiomPhone;
- _appIdentity.hidden=!phone||top<44||self.view.bounds.size.width>=self.view.bounds.size.height;
- _appIdentity.frame=CGRectMake(CGRectGetMidX(self.view.bounds)-52,top+4,104,28);
- _appIdentity.backgroundColor=DGPageBackground();
- _appIdentity.layer.borderColor=UIColor.separatorColor.CGColor;
-}
-- (void)viewDidLayoutSubviews{[super viewDidLayoutSubviews];[self layoutAppIdentity];CGFloat h=self.view.bounds.size.height,panel=self.actions?MIN(h*.68,460):h*.82;_glass.bounds=CGRectMake(0,0,self.view.bounds.size.width,panel);_glass.center=CGPointMake(self.view.bounds.size.width/2,h-panel/2);_title.frame=CGRectMake(24,18,self.view.bounds.size.width-92,34);_close.frame=CGRectMake(self.view.bounds.size.width-62,12,44,44);_table.frame=CGRectMake(0,60,self.view.bounds.size.width,panel-60);_table.contentInset=UIEdgeInsetsMake(0,0,self.view.safeAreaInsets.bottom,0);}
+- (void)viewDidLayoutSubviews{[super viewDidLayoutSubviews];CGFloat h=self.view.bounds.size.height,panel=self.actions?MIN(h*.68,460):h*.82;_glass.bounds=CGRectMake(0,0,self.view.bounds.size.width,panel);_glass.center=CGPointMake(self.view.bounds.size.width/2,h-panel/2);_title.frame=CGRectMake(24,18,self.view.bounds.size.width-92,34);_close.frame=CGRectMake(self.view.bounds.size.width-62,12,44,44);_table.frame=CGRectMake(0,60,self.view.bounds.size.width,panel-60);_table.contentInset=UIEdgeInsetsMake(0,0,self.view.safeAreaInsets.bottom,0);}
 - (void)viewDidDisappear:(BOOL)animated{[super viewDidDisappear:animated];[NSNotificationCenter.defaultCenter postNotificationName:@"DGResumePlayback" object:nil];}
 - (void)close{[self dismissViewControllerAnimated:YES completion:nil];}
 - (void)finish:(void (^)(UIViewController *host))action{UIViewController *host=self.presentingViewController;[self dismissViewControllerAnimated:YES completion:^{if(action)action(host);}];}

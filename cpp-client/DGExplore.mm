@@ -1085,11 +1085,43 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     const CGFloat blur=ease(.03,.50,motion.merge);
     const CGFloat darken=ease(.24,.84,motion.merge);
     const BOOL showIslandMotion=island&&!UIAccessibilityIsReduceMotionEnabled();
+    const CGFloat stretch=showIslandMotion?ease(.015,.47,motion.merge)*(1-ease(.74,1.,motion.merge)):0;
+    const CGFloat radius=motion.width*.5;
+    const CGFloat lift=radius*.22*stretch;
+    CGRect avatarFrame=photo;
+    avatarFrame.origin.y-=lift;
+    avatarFrame.size.height+=lift;
     if(motion.merge>0&&_avatar.image!=_avatarBlurSource)[self prepareBlurredAvatar:_avatar.image];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _avatar.frame=photo;
+    _avatar.frame=avatarFrame;
     _avatar.layer.cornerRadius=motion.corner;
+    if(showIslandMotion&&motion.merge>0&&motion.merge<1){
+        // The upper quarters start at the same circle drawn by cornerRadius.
+        // Move their control points with the scroll progress as the top rises.
+        constexpr CGFloat circleHandle=.55228475;
+        const CGFloat middleY=radius+lift;
+        const CGFloat topHandle=radius*std::lerp(circleHandle,.26,stretch);
+        const CGFloat topHandleY=lift*.48;
+        const CGFloat sideHandleY=middleY-radius*std::lerp(circleHandle,.67,stretch);
+        UIBezierPath *outline=[UIBezierPath bezierPath];
+        [outline moveToPoint:CGPointMake(radius,0)];
+        [outline addCurveToPoint:CGPointMake(2*radius,middleY)
+                  controlPoint1:CGPointMake(radius+topHandle,topHandleY)
+                  controlPoint2:CGPointMake(2*radius,sideHandleY)];
+        [outline addArcWithCenter:CGPointMake(radius,middleY) radius:radius
+                       startAngle:0 endAngle:M_PI clockwise:YES];
+        [outline addCurveToPoint:CGPointMake(radius,0)
+                  controlPoint1:CGPointMake(0,sideHandleY)
+                  controlPoint2:CGPointMake(radius-topHandle,topHandleY)];
+        [outline closePath];
+        _avatarMorphMask.frame=_avatar.bounds;
+        _avatarMorphMask.path=outline.CGPath;
+        _avatar.layer.cornerRadius=0;
+        if(_avatar.layer.mask!=_avatarMorphMask)_avatar.layer.mask=_avatarMorphMask;
+    }else if(_avatar.layer.mask==_avatarMorphMask){
+        _avatar.layer.mask=nil;
+    }
     _blurredAvatar.frame=_avatar.bounds;
     _blurredAvatar.alpha=UIAccessibilityIsReduceTransparencyEnabled()?0:blur*.90;
     _avatarIslandTint.frame=_avatar.bounds;
@@ -1147,27 +1179,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     // widens with contact, so both edges read as a single curved silhouette.
     const CGFloat islandBottom=offset+top*.75;
     const CGFloat rootY=islandBottom-2;
-    const CGFloat radius=motion.width*.5;
-    const CGFloat gap=CGRectGetMinY(photo)-islandBottom;
-    const CGFloat stretch=showIslandMotion?ease(.08,.42,motion.merge)*(1-ease(.76,1.,motion.merge)):0;
-    if(stretch>.001){
-        const CGFloat r=MIN(CGRectGetWidth(_avatar.bounds),CGRectGetHeight(_avatar.bounds))*.5;
-        const CGFloat y=r*(.50-.22*stretch);
-        UIBezierPath *outline=[UIBezierPath bezierPath];
-        [outline moveToPoint:CGPointMake(r,0)];
-        [outline addCurveToPoint:CGPointMake(2*r,r)
-                  controlPoint1:CGPointMake(r*1.38,y) controlPoint2:CGPointMake(2*r,r*.28)];
-        [outline addArcWithCenter:CGPointMake(r,r) radius:r startAngle:0 endAngle:M_PI clockwise:YES];
-        [outline addCurveToPoint:CGPointMake(r,0)
-                  controlPoint1:CGPointMake(0,r*.28) controlPoint2:CGPointMake(r*.62,y)];
-        [outline closePath];
-        _avatarMorphMask.frame=_avatar.bounds;
-        _avatarMorphMask.path=outline.CGPath;
-        _avatar.layer.cornerRadius=0;
-        _avatar.layer.mask=_avatarMorphMask;
-    }else if(_avatar.layer.mask==_avatarMorphMask){
-        _avatar.layer.mask=nil;
-    }
+    const CGFloat gap=CGRectGetMinY(avatarFrame)-islandBottom;
     const CGFloat contact=ease(0.,1.,1.-gap/MAX(1.,radius*.72));
     const CGFloat connected=contact*ease(0.,.30,motion.merge)*(1-ease(.88,1.,motion.merge));
     _islandBridge.hidden=!showIslandMotion||connected<=0||gap>radius*.72||CGRectGetMaxY(photo)<=islandBottom;
@@ -1176,7 +1188,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
         const CGFloat angle=std::lerp(.38,1.10,swell);
         const CGFloat shoulder=std::lerp(radius*.53,MIN(34.,radius+11.),swell);
         const CGFloat circleX=radius*std::sin(angle);
-        const CGFloat circleY=MAX(rootY+1,CGRectGetMinY(photo)+radius*(.22+.14*stretch));
+        const CGFloat circleY=MAX(rootY+1,CGRectGetMinY(avatarFrame)+lift+radius*(.22+.14*stretch));
         const CGFloat length=MAX(0.,circleY-rootY);
         const CGFloat waist=std::lerp(circleX*.60,circleX*.94,swell);
         UIBezierPath *neck=[UIBezierPath bezierPath];
@@ -1185,7 +1197,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
                 controlPoint1:CGPointMake(mid-waist,rootY+1)
                 controlPoint2:CGPointMake(mid-waist,rootY+length*.55)];
         [neck addQuadCurveToPoint:CGPointMake(mid+circleX,circleY)
-                    controlPoint:CGPointMake(mid,CGRectGetMinY(photo)-1)];
+                    controlPoint:CGPointMake(mid,CGRectGetMinY(avatarFrame)-1)];
         [neck addCurveToPoint:CGPointMake(mid+shoulder,rootY)
                 controlPoint1:CGPointMake(mid+waist,rootY+length*.55)
                 controlPoint2:CGPointMake(mid+waist,rootY+1)];

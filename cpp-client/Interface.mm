@@ -409,10 +409,18 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  [NSRunLoop.mainRunLoop addTimer:_discoveryPrefetchTimer forMode:NSDefaultRunLoopMode];
 }
 - (void)presentAppNews {
- if(!_ownsBridge||!_visible||_inactive||_pagingMotion||_comments||_commentTransition||
-    !self.viewIfLoaded.window||self.presentedViewController||self.transitionCoordinator)return;
- if(DGPresentAppNewsIfNeeded(self)){
-  for(DGFeedCell *cell in _collection.visibleCells)[cell active:NO];
+ if(!_ownsBridge||_inactive||!self.viewIfLoaded.window)return;
+ UIViewController *visible=self;
+ while([visible.presentedViewController isKindOfClass:DGNavigationController.class]){
+  DGNavigationController *navigation=(DGNavigationController *)visible.presentedViewController;
+  if(navigation.isBeingPresented||navigation.isBeingDismissed||navigation.transitionCoordinator)return;
+  visible=navigation.visibleViewController;
+ }
+ if(!visible||DGHasInlineImagePreview(visible))return;
+ DGFeed *feed=[visible isKindOfClass:DGFeed.class]?(DGFeed *)visible:nil;
+ if(feed&&(!feed->_visible||feed->_pagingMotion||feed->_comments||feed->_commentTransition))return;
+ if(DGPresentAppNewsIfNeeded(visible)&&feed){
+  for(DGFeedCell *cell in feed->_collection.visibleCells)[cell active:NO];
  }
 }
 - (void)resume{dispatch_async(dispatch_get_main_queue(),^{[self activate];[self presentAppNews];});}

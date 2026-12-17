@@ -285,7 +285,10 @@ typedef void (^DGReleaseCheck)(BOOL);
     dispatch_group_t pending=dispatch_group_create();
     __block BOOL releaseLoaded=NO;
     void (^saveAnnouncement)(NSData *,NSInteger)=^(NSData *data,NSInteger status){
-        if(status==200&&data.length<=65536){
+        if(status==404){
+            result[@"announcement"]=@"";
+            [result removeObjectForKey:@"announcementBase"];
+        }else if(status==200&&data.length<=65536){
             NSString *body=[[NSString alloc]initWithData:data encoding:NSUTF8StringEncoding];
             if(body){
                 result[@"announcement"]=StripComments(body);

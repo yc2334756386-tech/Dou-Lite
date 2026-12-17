@@ -4,21 +4,22 @@
 
 <p align="center">在 iPhone 和 iPad 上刷视频、同屏读评论，也能搜回以前收藏的作品。</p>
 
-<p align="center"><a href="https://github.com/yc2334756386-tech/DouGlass/releases/download/v0.21.68/DouGlass-0.21.68-unsigned.ipa"><strong>下载 0.21.68 未签名 IPA</strong></a> · <a href="https://github.com/yc2334756386-tech/DouGlass/releases/tag/v0.21.68">发行说明与校验文件</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="PRIVACY.md">隐私说明</a></p>
+<p align="center"><a href="https://github.com/yc2334756386-tech/DouGlass/releases/download/v0.22.5/DouGlass-0.22.5-unsigned.ipa"><strong>下载 0.22.5 未签名 IPA</strong></a> · <a href="https://github.com/yc2334756386-tech/DouGlass/releases/tag/v0.22.5">发行说明与校验文件</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="PRIVACY.md">隐私说明</a></p>
 
 DouGlass 是基于 [DouDuo](https://github.com/81199000/DouDuo) 独立维护的 iOS 和 iPadOS 客户端，保留推荐、关注、搜索、点赞和收藏。安装需要 iOS 或 iPadOS 18 及以上，系统液态玻璃需要 26 及以上。
 
-## 0.21.68 更新
+## 0.22.5 更新
 
-- **Telegram 风格个人主页。** 采用大头像布局，上滑时头像逐渐缩小，继续滑动收进灵动岛，向下滑动可展开。
-- **长按加速。** 优化长按加速、上滑换档和松手恢复时的播放衔接。目前看，卡顿有所缓解，欢迎反馈实际表现。
-- **评论子回复。** 加强缩进和回复关系的展示，让对话层级与回复对象更容易看清。
-- **更多动画效果。** 为主页、头像、搜索等交互加入更多过渡动画。
-- **私聊消息修复。** 参考 DouDuo 的私信接入，修复私聊中查找不到消息的问题。 [DouDuo 项目](https://github.com/81199000/DouDuo)
-- **搜索页「猜您想看」。** 在搜索页浏览推荐作品，支持双列展示和继续加载。
-- **双指缩放作品。** 双指缩放进入清屏，单指拖动画面，查看作品细节。
+- **修复变速卡顿。** 作品播放由 iOS 原生播放器切换到 **SGPlayer**，解决长按加速、调整倍速和松手恢复时的音画顿挫。
+- **上滑无级变速。** 长按后上滑，倍速随手指移动线性变化，松手恢复原速。
+- **改善画质与音质。** 实际试用中，可感受到换用 SGPlayer 后画面细节和声音表现的改善。
+- 更多设置已移除画中画。
 
-更多功能请前往项目下载页体验。 [下载 0.21.68](https://github.com/yc2334756386-tech/DouGlass/releases/tag/v0.21.68)
+- 优化首页推荐排序，推荐结果更接近官方客户端的体验。
+- 优化页面过渡和作品切换动画，提升整体流畅度与稳定性。
+- 公告与版本状态自动同步。「更多设置」的关于区可查看当前版本的更新日志。
+
+[0.22.5 发行说明与下载](https://github.com/yc2334756386-tech/DouGlass/releases/tag/v0.22.5)
 
 ## 界面预览
 
@@ -37,7 +38,7 @@ DouGlass 是基于 [DouDuo](https://github.com/81199000/DouDuo) 独立维护的 
 
 拖动进度条时可预览目标画面，松手后跳转。目标画面准备较慢时会显示缓冲提示。在「更多设置」可切换智能、高清和原画，原画由平台提供。
 
-双指缩放可进入清屏，清屏时可以用单指拖动画面，点恢复即可退出。还可按需开启后台音频、画中画和自动上滑，并调整弹幕的范围、大小、颜色和字体。
+双指缩放可进入清屏，清屏时可以用单指拖动画面，点恢复即可退出。还可按需开启后台音频和自动上滑，并调整弹幕的范围、大小、颜色和字体。
 
 ## 视频和评论留在同一屏
 
@@ -59,12 +60,12 @@ DouGlass 是基于 [DouDuo](https://github.com/81199000/DouDuo) 独立维护的 
 
 ## 下载与安装
 
-1. 下载 `DouGlass-0.21.68-unsigned.ipa`，可用同页的 `SHA256.txt` 校验文件。 [0.21.68 发行页](https://github.com/yc2334756386-tech/DouGlass/releases/tag/v0.21.68)
+1. 下载 `DouGlass-0.22.5-unsigned.ipa`，可用同页的 `SHA256.txt` 校验文件。 [0.22.5 发行页](https://github.com/yc2334756386-tech/DouGlass/releases/tag/v0.22.5)
 2. 使用适合自己设备的签名方式安装。IPA 为 arm64 未签名包。
 3. 需要账号的功能请在应用内打开的抖音官方页面完成登录和验证。
 
 ## 源码与许可
 
-项目使用 C++20 实现播放策略、搜索索引和交互逻辑，并通过 Objective-C++ 接入 iOS 系统框架。 [0.21.68 源码](https://github.com/yc2334756386-tech/DouGlass/tree/v0.21.68)
+项目使用 C++20 实现播放策略、搜索索引和交互逻辑，并通过 Objective-C++ 接入 iOS 系统框架。 [0.22.5 源码](https://github.com/yc2334756386-tech/DouGlass/tree/v0.22.5)
 
 DouGlass 基于 DouDuo 的 MIT 版本独立维护，与抖音无隶属关系。 [上游项目](https://github.com/81199000/DouDuo) · [LICENSE](LICENSE) · [NOTICE](NOTICE.md)

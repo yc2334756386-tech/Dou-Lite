@@ -1128,7 +1128,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     _name.transform=CGAffineTransformMakeScale(nameScale,nameScale);
     _stats.transform=_followingButton.transform=CGAffineTransformMakeScale(detailScale,detailScale);
     const CGFloat textBlur=UIAccessibilityIsReduceTransparencyEnabled()?0:ease(.28,.91,motion.merge)*.85;
-    if(textBlur>0)[self prepareProfileTextBlur];
+    if(identity>=.95)[self prepareProfileTextBlur];
     for(NSUInteger i=0;i<2;++i){
         UIImageView *soft=i?_blurredStats:_blurredName;
         UILabel *sharp=i?_stats:_name;
@@ -1152,7 +1152,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     const CGFloat stretch=showIslandMotion?ease(.08,.42,motion.merge)*(1-ease(.76,1.,motion.merge)):0;
     if(stretch>.001){
         const CGFloat r=MIN(CGRectGetWidth(_avatar.bounds),CGRectGetHeight(_avatar.bounds))*.5;
-        const CGFloat y=r*.34*stretch;
+        const CGFloat y=r*(.50-.22*stretch);
         UIBezierPath *outline=[UIBezierPath bezierPath];
         [outline moveToPoint:CGPointMake(r,0)];
         [outline addCurveToPoint:CGPointMake(2*r,r)

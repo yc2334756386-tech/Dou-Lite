@@ -12,6 +12,7 @@
 #import "DGTimeline.h"
 #import "DGDanmaku.h"
 #import "DGImageMotion.h"
+#import "DGAppNews.h"
 #include "InteractionState.hpp"
 #include "PlaybackPolicy.hpp"
 #include "PlaybackResources.hpp"
@@ -192,7 +193,8 @@ static DGPrepared *PreparedForWork(const Work &work){
  // decoded stream instead of discarding its preroll to open the new local file.
  NSString *streamKey=[NSString stringWithFormat:@"%@|%@",Text(work.id),Text(work.play)];
  prepared=PlayerResources()[@(ResourcePolicy.find(String(streamKey)))];
- return MatchesPreparation(prepared)&&(prepared.warmed||prepared.warming||prepared.player.status==AVPlayerItemStatusReadyToPlay)?prepared:nil;
+ const BOOL listFile=DGListCacheLocalVideo(Text(work.id),Text(work.play))!=nil&&!work.originalQualityRequested;
+ return MatchesPreparation(prepared)&&(prepared.warmed||(!listFile&&(prepared.warming||prepared.player.status==AVPlayerItemStatusReadyToPlay)))?prepared:nil;
 }
 static DGPrepared *Obtain(const Work &work,bool exclusive=false){
  if(work.play.empty())return nil;
@@ -210,7 +212,7 @@ static DGPrepared *Obtain(const Work &work,bool exclusive=false){
  if(DGDiagnosticEnabled())DGDiagnostic(@"playback.prepare",[NSString stringWithFormat:@"reuse=%d source=%@ ready=%d warmed=%d pool=%lu",reused,prepared.sourceKind,prepared.player.status==AVPlayerItemStatusReadyToPlay,prepared.warmed,(unsigned long)ResourcePolicy.counts().total]);
  return prepared;
 }
-void DGWarmWorks(const std::vector<Work>&works,NSInteger index){
+void DGWarmWorks(const std::vector<Work>&works,NSInteger index,BOOL listPlayback){
  if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||index<0||index>=(NSInteger)works.size())return;
  if(NSProcessInfo.processInfo.lowPowerModeEnabled){
   DGDeferPrerolls();
@@ -220,11 +222,17 @@ void DGWarmWorks(const std::vector<Work>&works,NSInteger index){
  DGPrewarmAllowed=YES;
  std::vector<std::string> nearby;
  nearby.reserve(3);
- // Retain the previous prepared item without starting another download behind the user.
- for(NSInteger i=MAX(0,index-1);i<=MIN((NSInteger)works.size()-1,index+1);++i)nearby.push_back(works[i].id);
- NSInteger next=index+1;
- if(next<(NSInteger)works.size()&&!works[next].photo()&&!works[next].play.empty())[Obtain(works[next]) requestWarm];
+ const NSInteger first=listPlayback?index:MAX(0,index-1);
+ const NSInteger last=MIN((NSInteger)works.size()-1,index+(listPlayback?2:1));
+ for(NSInteger row=first;row<=last;++row)nearby.push_back(works[row].id);
  ReleaseResources(ResourcePolicy.retainWindow(nearby));
+ for(NSInteger row=index+1;row<=last;++row){
+  const Work &work=works[row];
+  if(work.photo()||(listPlayback&&work.isLive)||work.play.empty())continue;
+  DGPrepared *prepared=Obtain(work);
+  [prepared requestWarm];
+  if(!prepared.warmed)break;
+ }
  TraceResources();
 }
 void DGResetWorkPlayback(NSString *identifier) {
@@ -275,7 +283,7 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
  UIImpactFeedbackGenerator *_boostFeedback;
  std::optional<uint64_t> _pendingBoostCheck;
  BOOL _playbackQualityPending;
- UIVisualEffectView *_rail,*_moreGlass,*_photoGlass,*_previewGlass;UIButton *_avatarButton,*_likeButton,*_commentButton,*_collectButton,*_fillButton,*_moreButton,*_musicButton;UIImageView *_previewImage;
+ UIVisualEffectView *_rail,*_moreGlass,*_photoGlass,*_previewGlass;UIButton *_avatarButton,*_likeButton,*_commentButton,*_collectButton,*_fillButton,*_moreButton,*_musicButton;UIImageView *_previewImage;UIView *_updateDot;
  UIVisualEffect *_playbackControlsEffect;
  UILongPressGestureRecognizer *_cleanShortcutHold,*_actionHold,*_edgeHold;
  UIAccessibilityCustomAction *_openMoreAccessibilityAction;
@@ -336,6 +344,11 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
  _cleanShortcutHold.enabled=NO;
  _cleanShortcutHold.delegate=self;
  [_moreGlass addGestureRecognizer:_cleanShortcutHold];
+ _updateDot=[[UIView alloc]initWithFrame:CGRectMake(37,6,8,8)];
+ _updateDot.backgroundColor=UIColor.systemRedColor;_updateDot.layer.cornerRadius=4;_updateDot.userInteractionEnabled=NO;
+ [_moreGlass.contentView addSubview:_updateDot];
+ [self updateVersionBadge];
+ [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateCleanShortcut) name:DGAppNewsChanged object:nil];
  __weak DGFeedCell *shortcutCell=self;
  _openMoreAccessibilityAction=[[UIAccessibilityCustomAction alloc]initWithName:@"更多设置" actionHandler:^BOOL(UIAccessibilityCustomAction *action){
   return [shortcutCell openMoreFromCleanShortcut];
@@ -1538,16 +1551,23 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
   _moreButton.accessibilityLabel=@"恢复原始大小";
   _moreButton.accessibilityHint=nil;
   _moreButton.accessibilityCustomActions=nil;
+  [self updateVersionBadge];
   return;
  }
  const BOOL enabled=[NSUserDefaults.standardUserDefaults boolForKey:DGCleanShortcutKey];
  if(_cleanShortcutHold.enabled!=enabled)_cleanShortcutHold.enabled=enabled;
- NSString *symbol=enabled?(_cleanScreen?@"rectangle.expand.vertical":@"circle.dotted.circle"):@"ellipsis";
+ const BOOL settingsButton=!enabled||DGHasAppUpdate();
+ NSString *symbol=settingsButton?@"ellipsis":(_cleanScreen?@"rectangle.expand.vertical":@"circle.dotted.circle");
  UIImageSymbolConfiguration *size=[UIImageSymbolConfiguration configurationWithPointSize:21 weight:UIImageSymbolWeightMedium];
  [_moreButton setImage:[UIImage systemImageNamed:symbol withConfiguration:size] forState:UIControlStateNormal];
- _moreButton.accessibilityLabel=enabled?(_cleanScreen?@"恢复界面":@"一键清屏"):@"更多选项";
- _moreButton.accessibilityHint=enabled?@"长按打开更多设置":nil;
- _moreButton.accessibilityCustomActions=enabled?@[_openMoreAccessibilityAction]:nil;
+ _moreButton.accessibilityLabel=settingsButton?@"更多设置":(_cleanScreen?@"恢复界面":@"一键清屏");
+ _moreButton.accessibilityHint=settingsButton?nil:@"长按打开更多设置";
+ _moreButton.accessibilityCustomActions=settingsButton?nil:@[_openMoreAccessibilityAction];
+ [self updateVersionBadge];
+}
+- (void)updateVersionBadge {
+ _updateDot.hidden=!DGHasAppUpdate()||self.isWorkZoomed;
+ _moreButton.accessibilityValue=_updateDot.hidden?nil:@"有新版本";
 }
 - (BOOL)openMoreFromCleanShortcut {
  if(!_cleanShortcutHold.enabled||!self.moreAction||_moreGlass.hidden)return NO;
@@ -1561,6 +1581,7 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
 - (void)more {
  if(self.isWorkZoomed){[self resetWorkZoomAnimated:YES];return;}
  if(_cleanShortcutHold.enabled){
+  if(DGHasAppUpdate()&&[self openMoreFromCleanShortcut])return;
   if(self.cleanScreenAction)self.cleanScreenAction();
   return;
  }

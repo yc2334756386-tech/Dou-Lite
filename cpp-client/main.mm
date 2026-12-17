@@ -25,7 +25,7 @@ UIViewController *DGMakeFeedController(void);
 - (void)sceneWillResignActive:(UIScene *)scene {DGSaveNavigationResume(self.window);DGDiagnostic(@"scene.inactive",nil);}
 - (void)sceneDidEnterBackground:(UIScene *)scene {DGStopAppNews();DGDiagnostic(@"scene.background",nil);}
 - (void)sceneWillEnterForeground:(UIScene *)scene {DGDiagnostic(@"scene.entering_foreground",nil);}
-- (void)sceneDidBecomeActive:(UIScene *)scene {DGDiagnostic(@"scene.active",nil);DGStartAppNews();}
+- (void)sceneDidBecomeActive:(UIScene *)scene {DGDiagnostic(@"scene.active",nil);DGStartAppNews(self.window);}
 - (void)sceneDidDisconnect:(UIScene *)scene {DGStopAppNews();DGDiagnostic(@"scene.disconnected",nil);}
 @end
 

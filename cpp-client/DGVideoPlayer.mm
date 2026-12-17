@@ -11,7 +11,6 @@ extern "C" {
 }
 
 NSNotificationName const DGVideoDidPlayToEnd=@"DGVideoDidPlayToEnd";
-NSNotificationName const DGVideoForegroundFrameReady=@"DGVideoForegroundFrameReady";
 
 @interface SGPlayer (DGClockAccess)
 - (SGClock *)clock;
@@ -33,11 +32,14 @@ NSNotificationName const DGVideoForegroundFrameReady=@"DGVideoForegroundFrameRea
 @implementation DGVideoLayer {
     __weak DGVideoPlayer *_player;
     AVSampleBufferDisplayLayer *_sampleLayer;
+    CGRect _transitionVideoRect;
+    NSString *_videoGravity;
 }
 - (instancetype)init {
     if((self=[super init])){
         _sampleLayer=[AVSampleBufferDisplayLayer layer];
-        _sampleLayer.videoGravity=AVLayerVideoGravityResizeAspect;
+        _transitionVideoRect=CGRectNull;
+        self.videoGravity=AVLayerVideoGravityResizeAspect;
         [self addSublayer:_sampleLayer];
     }
     return self;
@@ -47,12 +49,22 @@ NSNotificationName const DGVideoForegroundFrameReady=@"DGVideoForegroundFrameRea
     [super layoutSublayers];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _sampleLayer.frame=self.bounds;
+    _sampleLayer.frame=CGRectIsNull(_transitionVideoRect)?self.bounds:_transitionVideoRect;
     [CATransaction commit];
 }
-- (NSString *)videoGravity {return _sampleLayer.videoGravity;}
-- (void)setVideoGravity:(NSString *)gravity {_sampleLayer.videoGravity=gravity;}
+- (NSString *)videoGravity {return _videoGravity;}
+- (void)setVideoGravity:(NSString *)gravity {
+    _videoGravity=gravity.copy;
+    if(CGRectIsNull(_transitionVideoRect)&&![_sampleLayer.videoGravity isEqualToString:gravity])_sampleLayer.videoGravity=gravity;
+}
+- (void)setTransitionVideoRect:(CGRect)rect {
+    _transitionVideoRect=rect;
+    NSString *gravity=CGRectIsNull(rect)?_videoGravity:AVLayerVideoGravityResize;
+    if(![_sampleLayer.videoGravity isEqualToString:gravity])_sampleLayer.videoGravity=gravity;
+    [self layoutSublayers];
+}
 - (CGRect)videoRect {
+    if(!CGRectIsNull(_transitionVideoRect))return _transitionVideoRect;
     CGSize size=_player.presentationSize;
     if(size.width<=0||size.height<=0)return CGRectZero;
     if([self.videoGravity isEqualToString:AVLayerVideoGravityResizeAspect]){
@@ -89,8 +101,7 @@ NSNotificationName const DGVideoForegroundFrameReady=@"DGVideoForegroundFrameRea
     void (^_preroll)(BOOL);
     void (^_seek)(BOOL);
     NSUInteger _seekRevision;
-    BOOL _closed,_ended,_seekDemuxed,_displaySuspended,_awaitingForegroundFrame;
-    CMTime _foregroundMinimum;
+    BOOL _closed,_ended,_seekDemuxed;
     float _rate;
 }
 - (instancetype)initWithAsset:(AVURLAsset *)asset {
@@ -110,7 +121,7 @@ NSNotificationName const DGVideoForegroundFrameReady=@"DGVideoForegroundFrameRea
         __weak DGVideoPlayer *weak=self;
         _player.videoRenderer.frameOutput=^(SGVideoFrame *frame){
             DGVideoPlayer *player=weak;
-            if(!player||player->_closed||player->_displaySuspended||(!player->_seekDemuxed&&player->_seek))return;
+            if(!player||player->_closed||(!player->_seekDemuxed&&player->_seek))return;
             if(![player useFrame:frame])return;
             [player presentCurrentFrame];
             [player finishPreroll:YES];
@@ -175,7 +186,7 @@ NSNotificationName const DGVideoForegroundFrameReady=@"DGVideoForegroundFrameRea
         CMTimebaseSetRateAndAnchorTime(_timebase,activity==AVPlayerTimeControlStatusPlaying?_rate:0,
             self.currentTime,CMClockGetTime(CMClockGetHostTimeClock()));
     }
-    if(finished&&!_ended){
+    if(finished&&!_ended&&!_seek&&!(state.playback&SGPlaybackStateSeeking)){
         _ended=YES;
         [NSNotificationCenter.defaultCenter postNotificationName:DGVideoDidPlayToEnd object:self];
     }
@@ -193,7 +204,7 @@ NSNotificationName const DGVideoForegroundFrameReady=@"DGVideoForegroundFrameRea
 - (void)cancelPendingPrerolls {[self finishPreroll:NO];}
 - (void)playImmediatelyAtRate:(float)rate {self.rate=rate;}
 - (void)setRate:(float)rate {
-    if(_closed||_rate==rate)return;
+    if(_closed||(_rate==rate&&(rate==0||_player.wantsToPlay)))return;
     _rate=rate;
     if(rate>0){
         _player.rate=rate;
@@ -221,7 +232,6 @@ NSNotificationName const DGVideoForegroundFrameReady=@"DGVideoForegroundFrameRea
     _seek=completion ?: ^(BOOL finished){};
     _seekPosition=time;
     _ended=NO;
-    _awaitingForegroundFrame=NO;
     _seekDemuxed=NO;
     const NSUInteger revision=++_seekRevision;
     __weak DGVideoPlayer *weak=self;
@@ -251,31 +261,9 @@ NSNotificationName const DGVideoForegroundFrameReady=@"DGVideoForegroundFrameRea
     ++_seekRevision;
     [self finishSeek:NO];
 }
-- (BOOL)awaitingForegroundFrame {return _awaitingForegroundFrame;}
-- (void)suspendVideoDisplay {
-    _displaySuspended=YES;
-}
-- (void)resumeVideoDisplay {
-    if(!_displaySuspended)return;
-    _displaySuspended=NO;
-    if(!_rate||!self.displayLayer){
-        _awaitingForegroundFrame=NO;
-        return;
-    }
-    const CMTime current=self.currentTime;
-    const double lag=CMTimeGetSeconds(CMTimeSubtract(current,_frameTime));
-    if(std::isfinite(lag)&&lag<=.12){
-        [self presentCurrentFrame];
-        return;
-    }
-    _foregroundMinimum=CMTimeSubtract(current,CMTimeMakeWithSeconds(.10,600));
-    _awaitingForegroundFrame=YES;
-    [self.displayLayer.sampleLayer flush];
-}
 - (void)presentCurrentFrame {
     DGVideoLayer *layer=self.displayLayer;
-    if(!_frame||!layer||_displaySuspended)return;
-    if(_awaitingForegroundFrame&&CMTimeCompare(_frameTime,_foregroundMinimum)<0)return;
+    if(!_frame||!layer)return;
     if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
     AVSampleBufferDisplayLayer *display=layer.sampleLayer;
     if(display.status==AVQueuedSampleBufferRenderingStatusFailed)[display flush];
@@ -291,10 +279,6 @@ NSNotificationName const DGVideoForegroundFrameReady=@"DGVideoForegroundFrameRea
     [display enqueueSampleBuffer:sample];
     CFRelease(sample);
     if(!layer.readyForDisplay)layer.readyForDisplay=YES;
-    if(_awaitingForegroundFrame){
-        _awaitingForegroundFrame=NO;
-        [NSNotificationCenter.defaultCenter postNotificationName:DGVideoForegroundFrameReady object:self];
-    }
 }
 - (BOOL)useFrame:(SGVideoFrame *)frame {
     CVPixelBufferRef pixel=frame.pixelBuffer;

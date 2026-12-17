@@ -256,6 +256,7 @@ typedef void (^DGWorkPageCompletion)(NSArray<NSDictionary *> *works, BOOL more);
 typedef void (^DGWorkPageLoader)(DGWorkPageCompletion completion);
 void DGConfigureWorkContinuation(UIViewController *player, DGWorkPageLoader loader);
 NSString *DGCurrentWorkID(UIViewController *player);
+NSDictionary *DGCurrentWorkRecord(UIViewController *player);
 UIViewController *DGMakeProfile(DGBridge *bridge, NSString *sec, NSString *name, NSString *locate);
 UIViewController *DGMakeSearch(DGBridge *bridge);
 UIView *DGSearchTransitionBar(UIViewController *page);

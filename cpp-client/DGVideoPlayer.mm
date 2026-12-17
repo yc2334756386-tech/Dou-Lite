@@ -196,7 +196,7 @@ NSNotificationName const DGVideoDidPlayToEnd=@"DGVideoDidPlayToEnd";
         if(completion)completion(NO);
         return;
     }
-    _seek=[completion copy]?:^(BOOL finished){};
+    _seek=completion ?: ^(BOOL finished){};
     _seekPosition=time;
     _ended=NO;
     _seekDemuxed=NO;

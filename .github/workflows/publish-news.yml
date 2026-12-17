@@ -55,10 +55,6 @@ jobs:
             cat "$response"
             rm -f "$response"
           }
-          if [[ ! "$CLOUDFLARE_API_TOKEN" =~ ^[A-Za-z0-9_-]+$ || ${#CLOUDFLARE_API_TOKEN} -lt 35 ]]; then
-            echo "::error::CLOUDFLARE_API_TOKEN must contain only the Cloudflare API token value."
-            exit 1
-          fi
           projects="accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects"
           records="zones/$CLOUDFLARE_ZONE_ID/dns_records"
           project="$projects/$PAGES_PROJECT"

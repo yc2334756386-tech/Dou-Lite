@@ -80,7 +80,7 @@ NSNotificationName const DGVideoForegroundFrameReady=@"DGVideoForegroundFrameRea
     SGPlayer *_player;
     AVURLAsset *_asset;
     CMTimebaseRef _timebase;
-    CMTime _frameTime,_seekPosition;
+    CMTime _frameTime,_seekPosition,_deferredSeekTime;
     CGSize _presentationSize;
     CVPixelBufferRef _frame;
     CVPixelBufferPoolRef _softwarePool;
@@ -96,7 +96,7 @@ NSNotificationName const DGVideoForegroundFrameReady=@"DGVideoForegroundFrameRea
 - (instancetype)initWithAsset:(AVURLAsset *)asset {
     if((self=[super init])){
         _asset=asset;
-        _frameTime=_seekPosition=kCMTimeInvalid;
+        _frameTime=_seekPosition=_deferredSeekTime=kCMTimeInvalid;
         CMTimebaseCreateWithSourceClock(kCFAllocatorDefault,CMClockGetHostTimeClock(),&_timebase);
         CMTimebaseSetTime(_timebase,kCMTimeZero);
 
@@ -155,6 +155,13 @@ NSNotificationName const DGVideoForegroundFrameReady=@"DGVideoForegroundFrameRea
     }
     if(state.player==SGPlayerStateReady&&self.status!=AVPlayerItemStatusReadyToPlay){
         self.status=AVPlayerItemStatusReadyToPlay;
+        if(CMTIME_IS_NUMERIC(_deferredSeekTime)){
+            const CMTime time=_deferredSeekTime;
+            void (^completion)(BOOL)=_seek;
+            _seek=nil;
+            _seekPosition=_deferredSeekTime=kCMTimeInvalid;
+            [self seekToTime:time completionHandler:completion];
+        }
     }
     AVPlayerTimeControlStatus activity=AVPlayerTimeControlStatusPaused;
     const BOOL finished=(state.playback&SGPlaybackStateFinished)!=0;
@@ -201,6 +208,12 @@ NSNotificationName const DGVideoForegroundFrameReady=@"DGVideoForegroundFrameRea
 - (void)pause {self.rate=0;}
 - (void)seekToTime:(CMTime)time completionHandler:(void (^)(BOOL))completion {
     [self cancelPendingSeeks];
+    if(CMTIME_IS_NUMERIC(time)&&!_closed&&self.status==AVPlayerItemStatusUnknown){
+        _deferredSeekTime=time;
+        _seekPosition=time;
+        _seek=completion ?: ^(BOOL finished){};
+        return;
+    }
     if(!CMTIME_IS_NUMERIC(time)||self.status!=AVPlayerItemStatusReadyToPlay||![_player seekable]){
         if(completion)completion(NO);
         return;
@@ -231,7 +244,7 @@ NSNotificationName const DGVideoForegroundFrameReady=@"DGVideoForegroundFrameRea
     void (^completion)(BOOL)=_seek;
     if(!completion)return;
     _seek=nil;
-    _seekPosition=kCMTimeInvalid;
+    _seekPosition=_deferredSeekTime=kCMTimeInvalid;
     completion(finished);
 }
 - (void)cancelPendingSeeks {

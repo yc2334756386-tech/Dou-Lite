@@ -1091,7 +1091,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     const CGFloat detailY=_name.center.y+CGRectGetHeight(_name.bounds)*nameScale*.5+9*detailScale;
     _stats.center=CGPointMake(std::lerp(_stats.center.x,mid+(_stats.center.x-mid)*detailScale,identity),
                              std::lerp(_stats.center.y,detailY,identity));
-    _followingButton.center=CGPointMake(mid+(_followingButton.center.x-mid)*detailScale,
+    _followingButton.center=CGPointMake(std::lerp(_followingButton.center.x,mid+(_followingButton.center.x-mid)*detailScale,identity),
                                         std::lerp(_followingButton.center.y,detailY,identity));
     _name.transform=CGAffineTransformMakeScale(nameScale,nameScale);
     _stats.transform=_followingButton.transform=CGAffineTransformMakeScale(detailScale,detailScale);
@@ -1107,7 +1107,8 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     const CGFloat radius=motion.width*.5;
     const CGFloat center=CGRectGetMidY(photo);
     const CGFloat gap=CGRectGetMinY(photo)-islandBottom;
-    const CGFloat connected=ease(0.,.30,motion.merge)*(1-ease(.88,1.,motion.merge));
+    const CGFloat contact=ease(0.,1.,1.-gap/MAX(1.,radius*.72));
+    const CGFloat connected=contact*ease(0.,.30,motion.merge)*(1-ease(.88,1.,motion.merge));
     _islandBridge.hidden=!showIslandMotion||connected<=0||gap>radius*.72||CGRectGetMaxY(photo)<=islandBottom;
     if(!_islandBridge.hidden){
         const CGFloat swell=ease(.09,.64,motion.merge);

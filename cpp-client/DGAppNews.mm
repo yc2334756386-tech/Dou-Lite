@@ -2,7 +2,6 @@
 #import "DGCommon.h"
 #import <WebKit/WebKit.h>
 #import <CommonCrypto/CommonDigest.h>
-#include <algorithm>
 #include <array>
 #include <charconv>
 #include <optional>
@@ -50,14 +49,9 @@ std::optional<Version> ParseVersion(NSString *value) {
 NSString *InstalledVersion() {
     return StringValue([NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]);
 }
-bool LegacyRelease(const Version &version) {
-    // These releases predate the version reset to 0.21.5.
-    constexpr std::array<Version,4> legacy{Version{0,21,24},Version{0,21,31},Version{0,21,42},Version{0,21,68}};
-    return std::find(legacy.begin(),legacy.end(),version)!=legacy.end();
-}
 BOOL IsUpdate(NSString *tag) {
     const auto remote=ParseVersion(tag),installed=ParseVersion(InstalledVersion());
-    return remote&&installed&&!LegacyRelease(*remote)&&*remote>*installed;
+    return remote&&installed&&*remote>*installed;
 }
 NSString *ReplacePattern(NSString *text, NSString *pattern, NSString *value, NSRegularExpressionOptions options=0) {
     NSRegularExpression *regex=[NSRegularExpression regularExpressionWithPattern:pattern options:options error:nil];
@@ -542,8 +536,7 @@ typedef void (^DGReleaseCheck)(BOOL);
                 ?ReleaseContent(tag,StringValue(release[@"body"]),@""):nil;
             const auto cached=ParseVersion(StringValue(self.content[@"tag"]));
             const auto fetched=ParseVersion(tag);
-            if(cached&&fetched&&!LegacyRelease(*cached)&&
-               (LegacyRelease(*fetched)||*fetched<=*cached)&&[StringValue(self.content[@"releaseBase"]) hasPrefix:HostedReleasesURL]){
+            if(cached&&fetched&&*fetched<=*cached&&[StringValue(self.content[@"releaseBase"]) hasPrefix:HostedReleasesURL]){
                 finish(nil,nil);
                 return;
             }

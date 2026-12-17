@@ -30,6 +30,16 @@ bool FeedPagination::accept(std::string cursor, std::size_t added, bool more) {
     empty_ = added ? 0 : std::min(5, empty_ + 1);
     return more && empty_ < 5;
 }
+void RecommendationRefill::complete(std::size_t added, bool blocked) noexcept {
+    consecutiveMisses_ = added ? 0 : std::min(5u, consecutiveMisses_ + 1);
+    blocked_ = blocked;
+}
+std::optional<unsigned> RecommendationRefill::delayMilliseconds(std::size_t ahead, bool more) const noexcept {
+    const std::size_t refillThreshold = consecutiveMisses_ >= 3 ? 3 : 16;
+    if (blocked_ || ahead > refillThreshold) return std::nullopt;
+    if (more && consecutiveMisses_ == 0) return 0;
+    return 500u << (consecutiveMisses_ ? consecutiveMisses_ - 1 : 0);
+}
 bool ChannelSessions::setScope(std::string scope) {
     if(scope_==scope)return false;
     states_.clear();scope_=std::move(scope);return true;

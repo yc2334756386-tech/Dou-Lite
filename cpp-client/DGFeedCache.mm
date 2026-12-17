@@ -26,7 +26,6 @@ BOOL LooksLikeVideo(NSURL *file){
 - (instancetype)initForWorkList:(BOOL)workList;
 - (void)setScope:(NSString *)scope;
 - (NSArray<NSDictionary *> *)ready;
-- (NSUInteger)pendingCount;
 - (void)ingest:(NSArray<NSDictionary *> *)records;
 - (void)select:(NSString *)identifier;
 - (void)consume:(NSString *)identifier;
@@ -103,11 +102,6 @@ BOOL LooksLikeVideo(NSURL *file){
   [items addObject:_records[Text(work.id)]];
  }
  return items;
-}
-- (NSUInteger)pendingCount {
- NSUInteger count=0;
- for(const Work &work:_queue.works())if(_budget.contains(work.id)||![_failed containsObject:Text(work.id)])++count;
- return count;
 }
 - (void)persist {
  if(_persistQueued||!_folder)return;_persistQueued=YES;NSUInteger generation=_generation;
@@ -269,7 +263,6 @@ static DGUnwatchedCache *Cache(){static DGUnwatchedCache *cache;static dispatch_
 static DGUnwatchedCache *ListCache;
 void DGCacheSetScope(NSString *scope){[Cache() setScope:scope];[ListCache setScope:scope];}
 NSArray<NSDictionary *> *DGCacheReadyItems(void){return [Cache() ready];}
-NSUInteger DGCachePendingCount(void){return [Cache() pendingCount];}
 void DGCacheIngest(NSArray<NSDictionary *> *records){[Cache() ingest:records];}
 void DGCacheSelectWork(NSString *identifier){[Cache() select:identifier];}
 void DGCacheConsume(NSString *identifier){[Cache() consume:identifier];}

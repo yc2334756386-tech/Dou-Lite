@@ -25,6 +25,15 @@ private:
     std::string cursor_ = "0";
     int refresh_ = 1, empty_ = 0;
 };
+class RecommendationRefill {
+public:
+    void reset() noexcept { consecutiveMisses_=0; blocked_=false; }
+    void complete(std::size_t added, bool blocked=false) noexcept;
+    std::optional<unsigned> delayMilliseconds(std::size_t ahead, bool more) const noexcept;
+private:
+    unsigned consecutiveMisses_=0;
+    bool blocked_=false;
+};
 class ChannelSessions {
 public:
     bool setScope(std::string scope);

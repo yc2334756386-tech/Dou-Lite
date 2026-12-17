@@ -7,6 +7,7 @@
 #import "DGDiagnostics.h"
 #import "DGAppearance.h"
 #import "DGPreferences.h"
+#import "DGAppNews.h"
 @interface DGOptions:UIViewController<UITableViewDataSource,UITableViewDelegate,UIViewControllerTransitioningDelegate,UIFontPickerViewControllerDelegate,UIDocumentPickerDelegate>
 @property(nonatomic,strong) DGBridge *bridge;
 @property(nonatomic,strong) NSDictionary *work;
@@ -125,6 +126,7 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
    Segments(@"评论区背景",DGCommentMaterialKey,@[@"纯色",@"毛玻璃"],DGCommentMaterialPlain,@"纯色跟随深浅模式"),
    Switch(@"播放器右侧玻璃",DGPlaybackControlsGlassKey,@"控制右侧操作栏和下方圆钮的玻璃背景",YES)]},
   @{@"title":@"信息",@"rows":@[Range(@"消息同步间隔",@"douglass.inbox.minutes",1,60,10,1,@"使用应用时自动同步，旧消息保留在本机"),Switch(@"显示新消息红点",@"douglass.inbox.badges",@"在信息入口和未读消息旁提醒",YES)]},
+  @{@"title":@"关于",@"rows":@[Action(@"公告与更新",@"appNews",@"查看公告、版本更新说明和下载入口")]},
   @{@"title":@"诊断日志",@"rows":@[Switch(@"启用日志",@"douglass.diagnostics",@"记录应用运行、内存和长按变速诊断",NO),Action(@"查看日志",@"logsView",@"在应用内查看最近记录"),Action(@"导出日志",@"logsExport",@"通过系统分享面板保存到文件"),Action(@"清空日志目录",@"logsClear",@"")]}
  ];
  NSDictionary *account=[self hasAccount]?Action(@"退出当前账号",@"logout",@""):Action(@"登录账号",@"login",@"");
@@ -241,6 +243,7 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
   chooser.popoverPresentationController.sourceView=tableView;chooser.popoverPresentationController.sourceRect=[tableView rectForRowAtIndexPath:path];[self presentViewController:chooser animated:YES completion:nil];return;
  }
 
+ if([action isEqualToString:@"appNews"]){DGShowAppNews(self);return;}
  if([action isEqualToString:@"logsView"]){[self finish:^(UIViewController *host){DGDiagnosticShow(host);}];return;}
  if([action isEqualToString:@"logsExport"]){[self finish:^(UIViewController *host){DGDiagnosticExport(host);}];return;}
  if([action isEqualToString:@"logsClear"]){DGDiagnosticClear(self);return;}

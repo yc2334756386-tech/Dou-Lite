@@ -19,6 +19,8 @@ void DGCacheIngest(NSArray<NSDictionary *> *records);
 void DGCacheSelectWork(NSString *identifier);
 void DGCacheConsume(NSString *identifier);
 NSURL *DGCacheLocalVideo(NSString *identifier);
+NSURL *DGListCacheLocalVideo(NSString *identifier, NSString *source);
+void DGListCachePrefetch(NSArray<NSDictionary *> *upcoming, NSArray<NSString *> *retained);
 void DGCacheSetIdle(BOOL idle);
 
 void DGCacheCancelPrefetch(void);

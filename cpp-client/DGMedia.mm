@@ -178,7 +178,7 @@ void DGDeferPrerolls(void){DGPrewarmAllowed=NO;}
 static NSString *PlayerURL(const Work &work){
  if(work.originalQualityRequested)return Text(work.play);
  NSString *identifier=Text(work.id);
- NSURL *file=DGCacheLocalVideo(identifier)?:DGPlaybackResumeLocalVideo(identifier);
+ NSURL *file=DGListCacheLocalVideo(identifier,Text(work.play))?:DGCacheLocalVideo(identifier)?:DGPlaybackResumeLocalVideo(identifier);
  return file.absoluteString?:Text(work.play);
 }
 static NSString *PoolKey(const Work &work){return [NSString stringWithFormat:@"%@|%@",Text(work.id),PlayerURL(work)];}

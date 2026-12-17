@@ -1,0 +1,84 @@
+name: Publish DouGlass on Cloudflare
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - docs/announcement.md
+      - .github/workflows/publish-news.yml
+      - .github/scripts/publish-news.sh
+  release:
+    types: [published, edited, deleted]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: douglass-cloudflare-production
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PAGES_PROJECT: douglass-yuyunapi
+      NEWS_DOMAIN: yuyunapi.online
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Prepare the announcement and releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/publish-news.sh
+      - name: Publish and bind the domain
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ZONE_ID: ${{ vars.CLOUDFLARE_ZONE_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          api() {
+            local method="$1" path="$2" response
+            shift 2
+            response=$(mktemp)
+            if ! curl --silent --show-error --fail-with-body --max-time 25 \
+              --request "$method" --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              --header 'Content-Type: application/json' --output "$response" "$@" \
+              "https://api.cloudflare.com/client/v4/$path"; then
+              jq -c '{codes:[.errors[]? | .code],details:[.errors[]? | .error_chain[]? | .code]}' "$response" >&2 || true
+              rm -f "$response"
+              return 1
+            fi
+            cat "$response"
+            rm -f "$response"
+          }
+          projects="accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects"
+          records="zones/$CLOUDFLARE_ZONE_ID/dns_records"
+          project="$projects/$PAGES_PROJECT"
+          dns=$(api GET "$records?name=$NEWS_DOMAIN&per_page=100")
+          existing=$(jq -r '[.result[] | select(.type=="A" or .type=="AAAA" or .type=="CNAME")]' <<< "$dns")
+          project_list=$(api GET "$projects")
+          if ! jq -e --arg name "$PAGES_PROJECT" '.result | any(.name == $name)' <<< "$project_list" >/dev/null; then
+            api POST "$projects" --data "$(jq -nc --arg name "$PAGES_PROJECT" '{name:$name,production_branch:"main"}')"
+          fi
+          target=$(api GET "$project" | jq -er '.result.subdomain')
+          if ! jq -e --arg target "$target" 'all(.type=="CNAME" and .content==$target)' <<< "$existing" >/dev/null; then
+            echo "::error::The domain already points to a different origin."
+            exit 1
+          fi
+          npx --yes wrangler@4.54.0 pages deploy "$RUNNER_TEMP/douglass-pages" \
+            --project-name "$PAGES_PROJECT" --branch main --commit-dirty=true
+          curl --fail --silent --show-error --retry 4 --max-time 20 "https://$target/releases/latest.json" \
+            | jq -e '.tag and .download'
+          domains=$(api GET "$project/domains")
+          if ! jq -e --arg name "$NEWS_DOMAIN" '.result | any(.name == $name)' <<< "$domains" >/dev/null; then
+            api POST "$project/domains" --data "$(jq -nc --arg name "$NEWS_DOMAIN" '{name:$name}')"
+          fi
+          if jq -e 'length == 0' <<< "$existing" >/dev/null; then
+            api POST "$records" --data "$(jq -nc --arg name "$NEWS_DOMAIN" --arg target "$target" \
+              '{type:"CNAME",name:$name,content:$target,proxied:true,ttl:1}')"
+          fi
+          api GET "$project/domains/$NEWS_DOMAIN" | jq '.result | {name,status,verification_data,validation_data}'

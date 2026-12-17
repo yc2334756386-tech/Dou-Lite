@@ -22,6 +22,7 @@ BOOL LooksLikeVideo(NSURL *file){
 }
 }
 @interface DGUnwatchedCache:NSObject<NSURLSessionDownloadDelegate>
+- (instancetype)initForWorkList:(BOOL)workList;
 - (void)setScope:(NSString *)scope;
 - (NSArray<NSDictionary *> *)ready;
 - (NSUInteger)pendingCount;
@@ -31,6 +32,8 @@ BOOL LooksLikeVideo(NSURL *file){
 - (NSURL *)urlFor:(NSString *)identifier;
 - (void)setIdle:(BOOL)idle;
 - (void)cancelPrefetch;
+- (void)prefetch:(NSArray<NSDictionary *> *)upcoming retaining:(NSArray<NSString *> *)retained;
+- (NSURL *)urlFor:(NSString *)identifier source:(NSString *)source;
 @end
 @implementation DGUnwatchedCache {
  NSString *_scope,*_current,*_downloading;
@@ -41,11 +44,12 @@ BOOL LooksLikeVideo(NSURL *file){
  NSMutableSet<NSString *> *_failed,*_staging;
  NSURLSession *_session;
  NSURLSessionDownloadTask *_task;
- BOOL _idle,_suspended,_persistQueued;
+ BOOL _idle,_suspended,_persistQueued,_workList;
  NSUInteger _generation;
 }
-- (instancetype)init {
+- (instancetype)initForWorkList:(BOOL)workList {
  if((self=[super init])){
+  _workList=workList;
   NSURLSessionConfiguration *config=NSURLSessionConfiguration.ephemeralSessionConfiguration;
   config.URLCache=nil;config.HTTPCookieStorage=nil;config.HTTPShouldSetCookies=NO;
   config.timeoutIntervalForRequest=25;config.timeoutIntervalForResource=60;config.HTTPMaximumConnectionsPerHost=1;
@@ -55,6 +59,9 @@ BOOL LooksLikeVideo(NSURL *file){
  }
  return self;
 }
+- (uint64_t)fileLimit {
+ return _workList?16ULL*1024*1024:VideoCacheBudget::fileLimit;
+}
 - (NSURL *)file:(NSString *)identifier {
  NSString *safe=SafeKey(identifier);return safe?[_folder URLByAppendingPathComponent:[safe stringByAppendingPathExtension:@"mp4"]]:nil;
 }
@@ -62,9 +69,10 @@ BOOL LooksLikeVideo(NSURL *file){
  scope=SafeKey(scope)?:@"anonymous";
  if([_scope isEqualToString:scope])return;
  ++_generation;NSURL *oldFolder=_folder;[_task cancel];_task=nil;_downloading=nil;_suspended=NO;_persistQueued=NO;_current=nil;_currentFile=nil;
- _scope=scope.copy;_folder=[Root() URLByAppendingPathComponent:scope isDirectory:YES];
+ NSURL *root=_workList?[Root().URLByDeletingLastPathComponent URLByAppendingPathComponent:@"WorkLists" isDirectory:YES]:Root();
+ _scope=scope.copy;_folder=[root URLByAppendingPathComponent:scope isDirectory:YES];
  _queue.clear();_records=[NSMutableDictionary dictionary];_budget.reset();_failed=[NSMutableSet set];_staging=[NSMutableSet set];
- NSData *manifest=[NSData dataWithContentsOfURL:[_folder URLByAppendingPathComponent:@"unwatched.json"]];
+ NSData *manifest=_workList?nil:[NSData dataWithContentsOfURL:[_folder URLByAppendingPathComponent:@"unwatched.json"]];
  NSDictionary *saved=manifest.length?[NSJSONSerialization JSONObjectWithData:manifest options:0 error:nil]:nil;
  NSMutableSet *cachedFiles=[NSMutableSet set];
  if([saved isKindOfClass:NSDictionary.class])for(NSDictionary *row in Array(saved[@"records"])){
@@ -153,6 +161,33 @@ BOOL LooksLikeVideo(NSURL *file){
  if([_current isEqualToString:identifier]&&_currentFile)return _currentFile;
  return _budget.contains(String(identifier))?[self file:identifier]:nil;
 }
+- (NSURL *)urlFor:(NSString *)identifier source:(NSString *)source {
+ return [_records[identifier][@"play"] isEqualToString:source]?[self urlFor:identifier]:nil;
+}
+- (void)prefetch:(NSArray<NSDictionary *> *)upcoming retaining:(NSArray<NSString *> *)retained {
+ NSMutableDictionary *records=[NSMutableDictionary dictionary];
+ for(NSString *identifier in retained){
+  NSDictionary *record=_records[identifier];
+  if(record)records[identifier]=record;
+ }
+ _queue.clear();
+ for(NSDictionary *row in upcoming){
+  Work work=ReadWorkSummary(row);
+  auto source=DGReadPlaybackSources(row).first;
+  work.videoSource=douglass::isProgressiveCacheSource(source);
+  if(work.photo()||work.isLive||!work.videoSource||!_queue.enqueue(work))continue;
+  NSString *identifier=Text(work.id);
+  records[identifier]=@{@"play":Text(source)};
+ }
+ for(NSString *identifier in _records){
+  if([_records[identifier] isEqual:records[identifier]])continue;
+  if(_budget.remove(String(identifier)))Remove([self file:identifier]);
+  [_failed removeObject:identifier];
+ }
+ if(_downloading&&![_records[_downloading] isEqual:records[_downloading]])[self cancelPrefetch];
+ _records=records;
+ [self setIdle:YES];
+}
 - (void)setIdle:(BOOL)idle {
  idle=idle&&!NSProcessInfo.processInfo.lowPowerModeEnabled;
  if(_idle!=idle)DGDiagnostic(@"cache.idle",[NSString stringWithFormat:@"enabled=%d queued=%lu ready=%lu downloading=%d",idle,(unsigned long)_queue.works().size(),(unsigned long)_budget.count(),_task!=nil]);
@@ -172,8 +207,8 @@ BOOL LooksLikeVideo(NSURL *file){
  for(const Work &work:_queue.works()){
   if(_budget.contains(work.id))continue;
   NSString *identifier=Text(work.id);
-  if([_staging containsObject:identifier]||[_failed containsObject:identifier]||[_current isEqualToString:identifier]||DGIsSeenWork(work))continue;
-  const auto play=DGReadPlaybackSources(_records[identifier]).first;
+  if([_staging containsObject:identifier]||[_failed containsObject:identifier]||[_current isEqualToString:identifier]||(!_workList&&DGIsSeenWork(work)))continue;
+  const auto play=_workList?String(_records[identifier][@"play"]):DGReadPlaybackSources(_records[identifier]).first;
   if(!douglass::isProgressiveCacheSource(play))continue;
   NSURL *url=[NSURL URLWithString:Text(play)];if(![url.scheme.lowercaseString isEqualToString:@"https"]&&![url.scheme.lowercaseString isEqualToString:@"http"])continue;
   NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:25];
@@ -182,12 +217,13 @@ BOOL LooksLikeVideo(NSURL *file){
  }
 }
 - (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)task didWriteData:(int64_t)bytesWritten totalBytesWritten:(int64_t)written totalBytesExpectedToWrite:(int64_t)expected {
- if(written>(int64_t)VideoCacheBudget::fileLimit||expected>(int64_t)VideoCacheBudget::fileLimit)[task cancel];
+ const int64_t limit=[self fileLimit];
+ if(written>limit||expected>limit)[task cancel];
 }
 - (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)task didFinishDownloadingToURL:(NSURL *)location {
  NSInteger status=[task.response isKindOfClass:NSHTTPURLResponse.class]?((NSHTTPURLResponse *)task.response).statusCode:0;
  NSNumber *size=nil;[location getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
- if(status!=200||size.unsignedLongLongValue==0||size.unsignedLongLongValue>VideoCacheBudget::fileLimit||!LooksLikeVideo(location)){
+ if(status!=200||size.unsignedLongLongValue==0||size.unsignedLongLongValue>[self fileLimit]||!LooksLikeVideo(location)){
   dispatch_async(dispatch_get_main_queue(),^{if(task==self->_task&&self->_downloading)[self->_failed addObject:self->_downloading];});return;
  }
  NSFileManager *files=NSFileManager.defaultManager;NSURL *stage=[[files temporaryDirectory] URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
@@ -195,6 +231,7 @@ BOOL LooksLikeVideo(NSURL *file){
  dispatch_async(dispatch_get_main_queue(),^{
   if(task!=self->_task){Remove(stage);return;}
   NSString *identifier=self->_downloading;NSURL *destination=[self file:identifier];NSUInteger generation=self->_generation;
+  NSDictionary *record=self->_records[identifier];
   if(!self->_budget.canFit(size.unsignedLongLongValue)||!destination){[self->_failed addObject:identifier];Remove(stage);return;}
   [self->_staging addObject:identifier];
   dispatch_async(Disk(),^{
@@ -204,7 +241,8 @@ BOOL LooksLikeVideo(NSURL *file){
     if(generation!=self->_generation)return;
     [self->_staging removeObject:identifier];
     if(!moved){[self->_failed addObject:identifier];[self pump];return;}
-    if(!self->_queue.contains(String(identifier))){Remove(destination);[self pump];return;}
+    BOOL retained=self->_workList?[record isEqual:self->_records[identifier]]:self->_queue.contains(String(identifier));
+    if(!retained){Remove(destination);[self pump];return;}
     if(!self->_budget.insert(String(identifier),size.unsignedLongLongValue)){
      [self->_failed addObject:identifier];Remove(destination);[self pump];return;
     }
@@ -224,14 +262,25 @@ BOOL LooksLikeVideo(NSURL *file){
 }
 @end
 
-static DGUnwatchedCache *Cache(){static DGUnwatchedCache *cache;static dispatch_once_t once;dispatch_once(&once,^{cache=[DGUnwatchedCache new];});return cache;}
-void DGCacheSetScope(NSString *scope){[Cache() setScope:scope];}
+static DGUnwatchedCache *Cache(){static DGUnwatchedCache *cache;static dispatch_once_t once;dispatch_once(&once,^{cache=[[DGUnwatchedCache alloc] initForWorkList:NO];});return cache;}
+static DGUnwatchedCache *ListCache;
+void DGCacheSetScope(NSString *scope){[Cache() setScope:scope];[ListCache setScope:scope];}
 NSArray<NSDictionary *> *DGCacheReadyItems(void){return [Cache() ready];}
 NSUInteger DGCachePendingCount(void){return [Cache() pendingCount];}
 void DGCacheIngest(NSArray<NSDictionary *> *records){[Cache() ingest:records];}
 void DGCacheSelectWork(NSString *identifier){[Cache() select:identifier];}
 void DGCacheConsume(NSString *identifier){[Cache() consume:identifier];}
 NSURL *DGCacheLocalVideo(NSString *identifier){return [Cache() urlFor:identifier];}
-void DGCacheSetIdle(BOOL idle){[Cache() setIdle:idle];}
+NSURL *DGListCacheLocalVideo(NSString *identifier,NSString *source){return [ListCache urlFor:identifier source:source];}
+void DGListCachePrefetch(NSArray<NSDictionary *> *upcoming,NSArray<NSString *> *retained){
+ [Cache() setIdle:NO];
+ if(NSProcessInfo.processInfo.lowPowerModeEnabled){[ListCache setIdle:NO];return;}
+ if(!ListCache){
+  ListCache=[[DGUnwatchedCache alloc] initForWorkList:YES];
+  [ListCache setScope:DGCurrentFeedScope()];
+ }
+ [ListCache prefetch:upcoming retaining:retained];
+}
+void DGCacheSetIdle(BOOL idle){[ListCache setIdle:NO];[Cache() setIdle:idle];}
 
-void DGCacheCancelPrefetch(void){[Cache() cancelPrefetch];}
+void DGCacheCancelPrefetch(void){[ListCache cancelPrefetch];[Cache() cancelPrefetch];}

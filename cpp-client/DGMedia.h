@@ -43,6 +43,7 @@
 - (void)pagingInMotion:(BOOL)inMotion;
 - (void)applyPagingDepth:(CGFloat)offset direction:(CGFloat)direction;
 - (BOOL)hasRenderedMedia;
+- (BOOL)hasFailedPlayback;
 - (void)stagePreparedVideo;
 - (void)prepareVisibleGalleryMotion;
 - (double)currentPlaybackPosition;

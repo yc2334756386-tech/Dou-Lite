@@ -126,7 +126,7 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
    Segments(@"评论区背景",DGCommentMaterialKey,@[@"纯色",@"毛玻璃"],DGCommentMaterialPlain,@"纯色跟随深浅模式"),
    Switch(@"播放器右侧玻璃",DGPlaybackControlsGlassKey,@"控制右侧操作栏和下方圆钮的玻璃背景",YES)]},
   @{@"title":@"信息",@"rows":@[Range(@"消息同步间隔",@"douglass.inbox.minutes",1,60,10,1,@"使用应用时自动同步，旧消息保留在本机"),Switch(@"显示新消息红点",@"douglass.inbox.badges",@"在信息入口和未读消息旁提醒",YES)]},
-  @{@"title":@"关于",@"rows":@[Action(@"公告与更新",@"appNews",@"查看公告、版本更新说明和下载入口")]},
+  @{@"title":@"关于",@"rows":@[Action(@"查看公告",@"announcement",@"查看当前公告"),Action(@"检查更新",@"checkUpdate",@"检查新版本和更新日志"),Action(@"公告与更新镜像",@"newsMirror",@"填写备用 HTTPS 地址，留空使用 GitHub")]},
   @{@"title":@"诊断日志",@"rows":@[Switch(@"启用日志",@"douglass.diagnostics",@"记录应用运行、内存和长按变速诊断",NO),Action(@"查看日志",@"logsView",@"在应用内查看最近记录"),Action(@"导出日志",@"logsExport",@"通过系统分享面板保存到文件"),Action(@"清空日志目录",@"logsClear",@"")]}
  ];
  NSDictionary *account=[self hasAccount]?Action(@"退出当前账号",@"logout",@""):Action(@"登录账号",@"login",@"");
@@ -181,6 +181,32 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
 - (void)fontPickerViewControllerDidCancel:(UIFontPickerViewController *)picker{[picker dismissViewControllerAnimated:YES completion:nil];}
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls{NSURL *source=urls.firstObject;if(!source)return;BOOL scoped=[source startAccessingSecurityScopedResource];NSData *data=[NSData dataWithContentsOfURL:source];if(scoped)[source stopAccessingSecurityScopedResource];if(!data.length||data.length>30*1024*1024){DGToast(self,@"字体文件为空或超过 30MB");return;}NSURL *folder=[[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject URLByAppendingPathComponent:@"Fonts" isDirectory:YES];[NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil];NSURL *file=[folder URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingPathExtension:source.pathExtension.lowercaseString]];[data writeToURL:file atomically:YES];CFArrayRef descriptors=CTFontManagerCreateFontDescriptorsFromURL((__bridge CFURLRef)file);NSArray *fonts=CFBridgingRelease(descriptors);if(!fonts.count){[NSFileManager.defaultManager removeItemAtURL:file error:nil];DGToast(self,@"文件不是可用字体");return;}CFErrorRef error=NULL;BOOL ok=CTFontManagerRegisterFontsForURL((__bridge CFURLRef)file,kCTFontManagerScopeProcess,&error);if(error)CFRelease(error);NSString *name=CFBridgingRelease(CTFontDescriptorCopyAttribute((__bridge CTFontDescriptorRef)fonts.firstObject,kCTFontNameAttribute));if(!ok||!name.length){DGToast(self,@"字体无法加载");return;}[NSUserDefaults.standardUserDefaults setObject:name forKey:@"douglass.danmaku.fontName"];[self notifyKey:@"douglass.danmaku.fontName"];[_table reloadData];DGToast(self,@"字体已导入");}
 - (void)rgb{NSArray *saved=[NSUserDefaults.standardUserDefaults arrayForKey:@"douglass.danmaku.rgb"]?:@[@255,@255,@255];UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"自定义弹幕颜色" message:@"RGB 每项为 0～255" preferredStyle:UIAlertControllerStyleAlert];for(NSUInteger index=0;index<3;index++)[alert addTextFieldWithConfigurationHandler:^(UITextField *field){field.placeholder=@[@"R",@"G",@"B"][index];field.text=[saved[index]description];field.keyboardType=UIKeyboardTypeNumberPad;}];[alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];[alert addAction:[UIAlertAction actionWithTitle:@"应用" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){NSMutableArray *values=[NSMutableArray array];for(UITextField *field in alert.textFields){NSScanner *scanner=[NSScanner scannerWithString:field.text];NSInteger value;if(![scanner scanInteger:&value]||!scanner.isAtEnd||value<0||value>255){DGToast(self,@"请输入 0～255 的整数");return;}[values addObject:@(value)];}[NSUserDefaults.standardUserDefaults setObject:values forKey:@"douglass.danmaku.rgb"];[self notifyKey:@"douglass.danmaku.rgb"];}]];[self presentViewController:alert animated:YES completion:nil];}
+- (void)editNewsMirror {
+ NSUserDefaults *preferences=NSUserDefaults.standardUserDefaults;
+ UIAlertController *dialog=[UIAlertController alertControllerWithTitle:@"公告与更新镜像"
+    message:@"输入托管公告和版本信息的 HTTPS JSON 地址，留空恢复 GitHub。"
+    preferredStyle:UIAlertControllerStyleAlert];
+ [dialog addTextFieldWithConfigurationHandler:^(UITextField *field){
+  field.text=[preferences stringForKey:DGNewsMirrorKey];
+  field.keyboardType=UIKeyboardTypeURL;
+  field.autocapitalizationType=UITextAutocapitalizationTypeNone;
+  field.autocorrectionType=UITextAutocorrectionTypeNo;
+  field.clearButtonMode=UITextFieldViewModeWhileEditing;
+ }];
+ [dialog addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+ __weak UIAlertController *weakDialog=dialog;
+ [dialog addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+  NSString *input=[weakDialog.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  NSURL *url=[NSURL URLWithString:input?:@""];
+  if(input.length&&(![url.scheme.lowercaseString isEqualToString:@"https"]||!url.host.length||url.user.length||url.password.length)){
+   DGToast(self,@"请输入有效的 HTTPS 地址");
+   return;
+  }
+  if(input.length)[preferences setObject:url.absoluteString forKey:DGNewsMirrorKey];
+  else [preferences removeObjectForKey:DGNewsMirrorKey];
+ }]];
+ [self presentViewController:dialog animated:YES completion:nil];
+}
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path{
  [tableView deselectRowAtIndexPath:path animated:YES];NSDictionary *work=self.work;
  if(self.actions){
@@ -243,7 +269,9 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
   chooser.popoverPresentationController.sourceView=tableView;chooser.popoverPresentationController.sourceRect=[tableView rectForRowAtIndexPath:path];[self presentViewController:chooser animated:YES completion:nil];return;
  }
 
- if([action isEqualToString:@"appNews"]){DGShowAppNews(self);return;}
+ if([action isEqualToString:@"announcement"]){DGShowAnnouncement(self);return;}
+ if([action isEqualToString:@"checkUpdate"]){DGCheckAppUpdate(self);return;}
+ if([action isEqualToString:@"newsMirror"]){[self editNewsMirror];return;}
  if([action isEqualToString:@"logsView"]){[self finish:^(UIViewController *host){DGDiagnosticShow(host);}];return;}
  if([action isEqualToString:@"logsExport"]){[self finish:^(UIViewController *host){DGDiagnosticExport(host);}];return;}
  if([action isEqualToString:@"logsClear"]){DGDiagnosticClear(self);return;}

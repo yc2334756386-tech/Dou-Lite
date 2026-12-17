@@ -126,7 +126,7 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
    Segments(@"评论区背景",DGCommentMaterialKey,@[@"纯色",@"毛玻璃"],DGCommentMaterialPlain,@"纯色跟随深浅模式"),
    Switch(@"播放器右侧玻璃",DGPlaybackControlsGlassKey,@"控制右侧操作栏和下方圆钮的玻璃背景",YES)]},
   @{@"title":@"信息",@"rows":@[Range(@"消息同步间隔",@"douglass.inbox.minutes",1,60,10,1,@"使用应用时自动同步，旧消息保留在本机"),Switch(@"显示新消息红点",@"douglass.inbox.badges",@"在信息入口和未读消息旁提醒",YES)]},
-  @{@"title":@"关于",@"rows":@[Action(@"当前版本的更新日志",@"currentChangelog",@""),Action(@"检查更新",@"checkUpdate",@"查看可用的新版本"),Action(@"立刻同步公告",@"syncAnnouncement",@"从 GitHub 获取公告")]},
+  @{@"title":@"关于",@"rows":@[Action(@"当前版本的更新日志",@"currentChangelog",@""),Action(@"检查更新",@"checkUpdate",@"查看可用的新版本"),Action(@"立刻同步公告",@"syncAnnouncement",@"获取最新公告")]},
   @{@"title":@"公告与更新测试",@"rows":@[
     Switch(@"启动时获取新版本",@"douglass.news.test.launchUpdate",@"完全退出后重新打开 App 时显示测试更新",NO),
     Switch(@"启动时获取公告",@"douglass.news.test.launchAnnouncement",@"完全退出后重新打开 App 时显示测试公告",NO),

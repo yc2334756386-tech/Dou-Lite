@@ -19,6 +19,21 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - name: Restore FFmpeg build
+        uses: actions/cache/restore@v4
+        id: ffmpeg
+        with:
+          path: build/douglass/sgplayer/ffmpeg
+          key: ffmpeg-iphoneos-${{ runner.os }}-${{ hashFiles('cpp-client/scripts/build-sgplayer.sh') }}
+      - name: Build FFmpeg
+        shell: bash
+        run: bash cpp-client/scripts/build-sgplayer.sh "$PWD/build/douglass/sgplayer" dependencies
+      - name: Cache FFmpeg build
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: build/douglass/sgplayer/ffmpeg
+          key: ${{ steps.ffmpeg.outputs.cache-primary-key }}
       - name: Build arm64 IPA
         shell: bash
         run: |

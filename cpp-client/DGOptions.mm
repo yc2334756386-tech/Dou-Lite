@@ -126,11 +126,7 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
    Segments(@"评论区背景",DGCommentMaterialKey,@[@"纯色",@"毛玻璃"],DGCommentMaterialPlain,@"纯色跟随深浅模式"),
    Switch(@"播放器右侧玻璃",DGPlaybackControlsGlassKey,@"控制右侧操作栏和下方圆钮的玻璃背景",YES)]},
   @{@"title":@"信息",@"rows":@[Range(@"消息同步间隔",@"douglass.inbox.minutes",1,60,10,1,@"使用应用时自动同步，旧消息保留在本机"),Switch(@"显示新消息红点",@"douglass.inbox.badges",@"在信息入口和未读消息旁提醒",YES)]},
-  @{@"title":@"关于",@"rows":@[Action(@"当前版本的更新日志",@"currentChangelog",@""),Action(@"检查更新",@"checkUpdate",@"查看可用的新版本"),Action(@"立刻同步公告",@"syncAnnouncement",@"获取最新公告")]},
-  @{@"title":@"公告与更新测试",@"rows":@[
-    Switch(@"启动时获取公告",@"douglass.news.test.launchAnnouncement",@"完全退出后重新打开 App 时显示测试公告",NO),
-    Switch(@"测试更新提醒",@"douglass.news.test.inAppUpdate",@"开启后返回作品可看到红点，再打开更多设置可预览更新窗口",NO),
-    Switch(@"应用内获取公告",@"douglass.news.test.inAppAnnouncement",@"开启后约 3 秒显示测试公告和音效按钮",NO)]},
+  @{@"title":@"关于",@"rows":@[Action(@"当前版本的更新日志",@"currentChangelog",@"")]},
   @{@"title":@"诊断日志",@"rows":@[Switch(@"启用日志",@"douglass.diagnostics",@"记录应用运行、内存和长按变速诊断",NO),Action(@"查看日志",@"logsView",@"在应用内查看最近记录"),Action(@"导出日志",@"logsExport",@"通过系统分享面板保存到文件"),Action(@"清空日志目录",@"logsClear",@"")]}
  ];
  NSDictionary *account=[self hasAccount]?Action(@"退出当前账号",@"logout",@""):Action(@"登录账号",@"login",@"");
@@ -177,7 +173,7 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
  if([type isEqualToString:@"switch"]){UISwitch *toggle=[UISwitch new];toggle.accessibilityIdentifier=key;toggle.on=value!=0;if([key isEqualToString:@"douglass.force120"]){toggle.enabled=(self.view.window.windowScene.screen?:UIScreen.mainScreen).maximumFramesPerSecond>=120;cell.detailTextLabel.text=DGRefreshRateStatus();}[toggle addTarget:self action:@selector(toggleChanged:) forControlEvents:UIControlEventValueChanged];cell.accessoryView=toggle;cell.selectionStyle=UITableViewCellSelectionStyleNone;}else{cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;if([row[@"action"]isEqualToString:@"logout"])cell.textLabel.textColor=UIColor.systemRedColor;if([row[@"action"]isEqualToString:@"font"]){NSString *font=[NSUserDefaults.standardUserDefaults stringForKey:@"douglass.danmaku.fontName"];if(font.length)cell.detailTextLabel.text=font;}}return cell;
 }
 - (void)notifyKey:(NSString *)key{if([key hasPrefix:@"douglass.inbox."]){[NSNotificationCenter.defaultCenter postNotificationName:@"DGInboxPreferencesChanged" object:nil];return;}if([key isEqualToString:@"douglass.appearance"]){DGApplyAppearance();return;}if([key isEqualToString:@"douglass.diagnostics"]){DGDiagnosticEnable([NSUserDefaults.standardUserDefaults boolForKey:key]);return;}if([key isEqualToString:@"douglass.force120"]){DGRefreshRateApply();return;}NSString *notification=[key hasPrefix:@"douglass.filter."]?@"DGFiltersChanged":([key isEqualToString:DGPlaybackQualityKey]||[key isEqualToString:@"douglass.highFPS"])?@"DGPlaybackQualityChanged":@"DouGlassSettingsChanged";[NSNotificationCenter.defaultCenter postNotificationName:notification object:nil];}
-- (void)toggleChanged:(UISwitch *)control{NSString *key=control.accessibilityIdentifier;if([key isEqualToString:@"douglass.backgroundAudio"])DGHaptic();[NSUserDefaults.standardUserDefaults setBool:control.on forKey:key];if([key hasPrefix:@"douglass.news.test."]){DGAppNewsTestChanged(key,self);return;}[self notifyKey:key];if([key isEqualToString:@"douglass.force120"])[self refreshRateDetail];}
+- (void)toggleChanged:(UISwitch *)control{NSString *key=control.accessibilityIdentifier;if([key isEqualToString:@"douglass.backgroundAudio"])DGHaptic();[NSUserDefaults.standardUserDefaults setBool:control.on forKey:key];[self notifyKey:key];if([key isEqualToString:@"douglass.force120"])[self refreshRateDetail];}
 - (NSDictionary *)rowForControl:(UIView *)control{for(NSDictionary *section in [self sections])for(NSDictionary *row in section[@"rows"])if([row[@"key"]isEqualToString:control.accessibilityIdentifier])return row;return @{};}
 - (void)rangeChanged:(UISlider *)control{NSDictionary *row=[self rowForControl:control];double step=[row[@"step"]doubleValue],value=round(control.value/step)*step;[NSUserDefaults.standardUserDefaults setDouble:value forKey:control.accessibilityIdentifier];for(UIView *view=control.superview;view;view=view.superview)if([view isKindOfClass:DGSettingControlCell.class]){((DGSettingControlCell *)view).heading.text=[self rangeTitle:row value:value];break;}[self notifyKey:control.accessibilityIdentifier];}
 - (void)segmentsChanged:(UISegmentedControl *)control{NSString *key=control.accessibilityIdentifier;NSInteger selected=control.selectedSegmentIndex;[NSUserDefaults.standardUserDefaults setInteger:selected forKey:key];if([key isEqualToString:@"douglass.danmaku.color"])[NSUserDefaults.standardUserDefaults removeObjectForKey:@"douglass.danmaku.rgb"];if([key isEqualToString:@"douglass.danmaku.font"])[NSUserDefaults.standardUserDefaults removeObjectForKey:@"douglass.danmaku.fontName"];[self notifyKey:key];}
@@ -248,8 +244,6 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
  }
 
  if([action isEqualToString:@"currentChangelog"]){DGShowCurrentChangelog(self);return;}
- if([action isEqualToString:@"checkUpdate"]){DGCheckAppUpdate(self);return;}
- if([action isEqualToString:@"syncAnnouncement"]){DGSyncAnnouncement(self);return;}
  if([action isEqualToString:@"logsView"]){[self finish:^(UIViewController *host){DGDiagnosticShow(host);}];return;}
  if([action isEqualToString:@"logsExport"]){[self finish:^(UIViewController *host){DGDiagnosticExport(host);}];return;}
  if([action isEqualToString:@"logsClear"]){DGDiagnosticClear(self);return;}

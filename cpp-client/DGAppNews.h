@@ -12,7 +12,4 @@ BOOL DGHasAppUpdate(void);
 UIViewController *DGAppNewsPresentationHost(void);
 BOOL DGPresentAppNewsIfNeeded(UIViewController *host);
 void DGPresentSettingsUpdate(UIViewController *host);
-void DGAppNewsTestChanged(NSString *key,UIViewController *host);
 void DGShowCurrentChangelog(UIViewController *host);
-void DGSyncAnnouncement(UIViewController *host);
-void DGCheckAppUpdate(UIViewController *host);

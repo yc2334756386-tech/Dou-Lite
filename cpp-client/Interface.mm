@@ -70,6 +70,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     NSUInteger _manualFeedRetries;
     BOOL _pagingMotion,_pagingPlaybackQueued,_cachedBootstrap,_manualRecommendationRefresh;
     NSInteger _pagingOrigin;
+    NSString *_failedPagingOrigin;
     __weak DGFeedCell *_pagingPlaybackCell;
     uint64_t _pagingPriority;
     NSHashTable<DGFeedCell *> *_departingCells;
@@ -394,7 +395,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  if(_ownsBridge)DGDiagnosticMemory(@"app.foreground");
  for(DGFeedCell *cell in _collection.visibleCells)[cell leaveBackground];
  [self activate];
- if(_ownsBridge){if(!_profile||CACurrentMediaTime()-_profileCheckedAt>120)[self loadProfile];[self updateMessageSync];[self scheduleDiscoveryPrefetch];}
+ if(_ownsBridge){if(!_profile||CACurrentMediaTime()-_profileCheckedAt>120)[self loadProfile];[self updateMessageSync];[self scheduleDiscoveryPrefetch];[self presentAppNews];}
 }
 - (void)scheduleDiscoveryPrefetch {
  if(!_ownsBridge||_discoveryPrefetchTimer||_inactive||!_foreground)return;
@@ -547,6 +548,8 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  _retainedComments=nil;_retainedCommentWorkID=nil;
  [self closeComments];
  [self recordRenderedWorkAt:_current];
+ DGFeedCell *current=(DGFeedCell *)[_collection cellForItemAtIndexPath:[NSIndexPath indexPathForItem:_current inSection:0]];
+ if([current hasFailedPlayback])[self recordSkippedFailedWork:[current workIdentifier]];
  if(_failed)[_bridge reload];
  _pagination.reopen();
  _tailRecoveryAttempts=0;
@@ -558,6 +561,13 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  DGFeedCell *cell=(DGFeedCell *)[_collection cellForItemAtIndexPath:[NSIndexPath indexPathForItem:index inSection:0]];
  const Work &work=_feed.works[index];
  if([cell hasRenderedMedia]&&[[cell workIdentifier]isEqualToString:Text(work.id)])[self recordViewedWork:work];
+}
+- (void)recordSkippedFailedWork:(NSString *)identifier {
+ if(_staticFeed||![_operation isEqualToString:@"feed"]||!identifier.length)return;
+ const auto index=_feed.indexOf(String(identifier));
+ if(!index)return;
+ const Work &work=_feed.works[*index];
+ if(!DGIsSeenWork(work))DGRecordViewed(work);
 }
 - (void)recordViewedWork:(const Work &)work {
  const NSUInteger revision=DGSeenRevision();
@@ -919,6 +929,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  _pagingPriority=DGBeginAnimationPriority(30);
  _pagingMotion=YES;_pagingOrigin=_current;
  _pagingPlaybackCell=(DGFeedCell *)[_collection cellForItemAtIndexPath:[NSIndexPath indexPathForItem:_current inSection:0]];
+ _failedPagingOrigin=[_pagingPlaybackCell hasFailedPlayback]?[_pagingPlaybackCell workIdentifier]:nil;
  ++_warmGeneration;DGDeferPrerolls();
  if(DGDiagnosticEnabled()){
   _pagingStarted=CACurrentMediaTime();_pagingPrevious=_pagingStarted;_pagingRelease=0;_pagingMaxGap=0;_pagingSamples=0;_pagingLongFrames=0;_pagingStartIndex=_current;
@@ -997,6 +1008,11 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   const Work &previous=_feed.works[_pagingOrigin];
   if(target!=_pagingOrigin&&!previous.photo()&&!previous.isLive)DGResetWorkPlayback(Text(previous.id));
  }
+ if(_pagingMotion&&_failedPagingOrigin.length&&_collection.bounds.size.height>0){
+  NSInteger target=MAX(0,(NSInteger)llround(_collection.contentOffset.y/_collection.bounds.size.height));
+  if(target!=_pagingOrigin&&target<(NSInteger)_feed.works.size())[self recordSkippedFailedWork:_failedPagingOrigin];
+ }
+ _failedPagingOrigin=nil;
  _pagingStarted=0;[_pagingClock invalidate];_pagingClock=nil;_pagingMotion=NO;_pagingPlaybackCell=nil;
  NSArray *visible=_collection.visibleCells;
  for(DGFeedCell *cell in visible)[cell pagingInMotion:NO];
@@ -1121,6 +1137,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 }
 - (void)collectionView:(UICollectionView *)collectionView didEndDisplayingCell:(UICollectionViewCell *)cell forItemAtIndexPath:(NSIndexPath *)path{
  DGFeedCell *departing=(DGFeedCell *)cell;
+ if(_pagingMotion&&path.item==_pagingOrigin&&[departing hasFailedPlayback])_failedPagingOrigin=[departing workIdentifier];
  if([departing isPlaybackActive])[departing active:NO];
  if(cell==_pagingPlaybackCell)_pagingPlaybackCell=nil;
  if(_pagingMotion){
@@ -1294,6 +1311,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   self->_closingComments=NO;
   [self syncCleanScreen];
   [UIView performWithoutAnimation:^{[self.view setNeedsLayout];[self.view layoutIfNeeded];}];
+  [self presentAppNews];
  }];
 }
 - (void)verificationCompleted:(NSNotification *)note{if(!_ownsBridge)return;_failed=NO;[self loadProfile];if([note.userInfo[@"operation"]isEqualToString:_operation]&&!_loading)[self loadFeed:YES];}

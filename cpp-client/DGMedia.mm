@@ -1092,6 +1092,9 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
      }
     }
 }
+- (BOOL)hasFailedPlayback {
+ return !_work.photo()&&!_work.isLive&&(_core.state().watchdogExhausted||_player.status==AVPlayerItemStatusFailed);
+}
 - (BOOL)hasRenderedMedia {
  if(_work.photo())return _photoIndex>=0&&_photoIndex<(NSInteger)_images.count&&_images[_photoIndex].image!=nil;
  return !_prepared.needsBeginning&&!_core.start.hasPosition()&&_playerLayer.player&&_playerLayer.readyForDisplay;

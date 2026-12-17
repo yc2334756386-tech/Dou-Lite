@@ -101,7 +101,7 @@ NSNotificationName const DGVideoDidPlayToEnd=@"DGVideoDidPlayToEnd";
     void (^_preroll)(BOOL);
     void (^_seek)(BOOL);
     NSUInteger _seekRevision;
-    BOOL _closed,_ended,_seekDemuxed;
+    BOOL _closed,_ended,_seekDemuxed,_seekFrameBeforeCallback;
     float _rate;
 }
 - (instancetype)initWithAsset:(AVURLAsset *)asset {
@@ -121,8 +121,11 @@ NSNotificationName const DGVideoDidPlayToEnd=@"DGVideoDidPlayToEnd";
         __weak DGVideoPlayer *weak=self;
         _player.videoRenderer.frameOutput=^(SGVideoFrame *frame){
             DGVideoPlayer *player=weak;
-            if(!player||player->_closed||(!player->_seekDemuxed&&player->_seek))return;
+            if(!player||player->_closed)return;
+            const BOOL earlySeekFrame=player->_seek&&!player->_seekDemuxed;
+            if(earlySeekFrame&&fabs(CMTimeGetSeconds(CMTimeSubtract(frame.timeStamp,player->_seekPosition)))>.15)return;
             if(![player useFrame:frame])return;
+            if(earlySeekFrame){player->_seekFrameBeforeCallback=YES;return;}
             [player presentCurrentFrame];
             [player finishPreroll:YES];
             [player finishSeek:YES];
@@ -231,7 +234,9 @@ NSNotificationName const DGVideoDidPlayToEnd=@"DGVideoDidPlayToEnd";
     }
     _seek=completion ?: ^(BOOL finished){};
     _seekPosition=time;
+    const BOOL rewindAfterEnd=_ended&&CMTimeCompare(time,kCMTimeZero)==0;
     _ended=NO;
+    _seekFrameBeforeCallback=NO;
     _seekDemuxed=NO;
     const NSUInteger revision=++_seekRevision;
     __weak DGVideoPlayer *weak=self;
@@ -242,7 +247,9 @@ NSNotificationName const DGVideoDidPlayToEnd=@"DGVideoDidPlayToEnd";
         player->_seekDemuxed=YES;
         player->_seekPosition=CMTIME_IS_NUMERIC(actual)?actual:time;
         [player.displayLayer.sampleLayer flush];
-        if(![player->_player.currentItem isAvailable:SGMediaTypeVideo])[player finishSeek:YES];
+        if(player->_seekFrameBeforeCallback)[player presentCurrentFrame];
+        if(rewindAfterEnd||player->_seekFrameBeforeCallback||![player->_player.currentItem isAvailable:SGMediaTypeVideo])
+            [player finishSeek:YES];
     }];
     if(!accepted){[self finishSeek:NO];return;}
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,11*NSEC_PER_SEC),dispatch_get_main_queue(),^{

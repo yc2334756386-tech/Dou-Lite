@@ -11,8 +11,8 @@ NSNotificationName const DGAppNewsChanged=@"DGAppNewsChanged";
 NSNotificationName const DGAppNewsWillPresent=@"DGAppNewsWillPresent";
 
 namespace {
-NSString *const HostedAnnouncementURL=@"https://updates.yuyunapi.online/announcement.json";
-NSString *const HostedReleasesURL=@"https://updates.yuyunapi.online/releases/";
+NSString *const HostedAnnouncementURL=@"https://yuyunapi.online/announcement.json";
+NSString *const HostedReleasesURL=@"https://yuyunapi.online/releases/";
 NSString *const AnnouncementURL=@"https://raw.githubusercontent.com/yc2334756386-tech/DouGlass/main/docs/announcement.md";
 NSString *const AnnouncementAPI=@"https://api.github.com/repos/yc2334756386-tech/DouGlass/contents/docs/announcement.md";
 NSString *const ReleasesAPI=@"https://api.github.com/repos/yc2334756386-tech/DouGlass/releases/latest";

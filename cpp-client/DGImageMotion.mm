@@ -1,6 +1,7 @@
 #import "DGImageMotion.h"
 #import "DGDiagnostics.h"
 #import "DGVideoPlayer.h"
+#import "DGMediaCache.h"
 #include "PlayerCore.hpp"
 #import <QuartzCore/QuartzCore.h>
 
@@ -58,7 +59,8 @@ static constexpr CGFloat DGImageMotionScale=douglass::MotionPlaybackCore::scale;
     if (!url.length) return;
     _url=[url copy];
     _core.prepared(CACurrentMediaTime());
-    _player=[[DGVideoPlayer alloc]initWithAsset:Asset(url)];
+    NSURL *local=DGRecentVideo(url);
+    _player=[[DGVideoPlayer alloc]initWithAsset:Asset(local.absoluteString?:url)];
     _player.muted=YES;
     [_player addObserver:self forKeyPath:@"status" options:NSKeyValueObservingOptionNew context:&DGImageMotionStatus];
     __weak DGImageMotion *weak=self;
@@ -90,6 +92,7 @@ static constexpr CGFloat DGImageMotionScale=douglass::MotionPlaybackCore::scale;
 
 - (void)displayFirstFrame {
     if(!_core.firstFrame(_layer.readyForDisplay,CACurrentMediaTime()))return;
+    if(!_player.asset.URL.fileURL)DGRememberVideo(_url,nil);
     [self trace:@"image.motion.first_frame" note:_image.image?@"poster=1":@"poster=0"];
     if (UIAccessibilityIsReduceMotionEnabled()) {
         _surface.alpha=1;

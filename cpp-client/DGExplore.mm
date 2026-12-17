@@ -733,12 +733,8 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     DGSearchCreatorCard *_creatorCard;
     UIView *_searchScene;
     UIImage *_initialProfileAvatar;
-    __weak UIView *_avatarSource;
-    UIImageView *_avatarFlight;
     UIViewPropertyAnimator *_avatarAnimator;
     uint64_t _avatarPriority;
-    CGRect _avatarSourceRect;
-    CGFloat _avatarSourceRadius,_avatarSourceAlpha;
     BOOL _hasAppeared;
     CAGradientLayer *_profileShade;
     CAGradientLayer *_islandBridge;
@@ -974,9 +970,6 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
         }
     }
     if(!imageView.image)return;
-    _avatarSource=source;
-    _avatarSourceRect=[source convertRect:source.bounds toView:source.window];
-    _avatarSourceRadius=imageView.layer.cornerRadius;
     if(!_avatar)_initialProfileAvatar=imageView.image;
     else if(!_avatar.image)_avatar.image=imageView.image;
 }
@@ -1088,7 +1081,8 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     if(motion.merge>0&&_avatar.image!=_avatarBlurSource)[self prepareBlurredAvatar:_avatar.image];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _avatar.frame=photo;
+    _avatar.bounds=(CGRect){CGPointZero,photo.size};
+    _avatar.center=CGPointMake(CGRectGetMidX(photo),CGRectGetMidY(photo));
     _avatar.layer.cornerRadius=motion.corner;
     _blurredAvatar.frame=_avatar.bounds;
     _blurredAvatar.alpha=UIAccessibilityIsReduceTransparencyEnabled()?0:blur*.90;
@@ -1096,11 +1090,11 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     _avatarIslandTint.alpha=showIslandMotion?darken*.94:0;
     _avatarIslandShade.frame=_avatar.bounds;
     _avatarIslandShade.opacity=showIslandMotion?ease(.14,.65,motion.merge):0;
-    if(!_avatarFlight)_avatar.alpha=showIslandMotion?1:1-fade;
+    if(!_avatarAnimator)_avatar.alpha=showIslandMotion?1:1-fade;
     _avatar.hidden=motion.merge>=1;
     _profileShade.frame=photo;
     _profileShade.cornerRadius=motion.corner;
-    _profileShade.opacity=1-motion.shrink;
+    if(!_avatarAnimator)_profileShade.opacity=1-motion.shrink;
     UIColor *ink=motion.shrink<.55?UIColor.whiteColor:UIColor.labelColor;
     _name.textColor=_stats.textColor=ink;
     _followingButton.tintColor=motion.shrink<.55?UIColor.whiteColor:UIColor.systemBlueColor;
@@ -1208,66 +1202,53 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     [CATransaction commit];
 }
 - (void)finishAvatarOpening {
-    if(!_avatarFlight)return;
-    if(_avatarAnimator.state==UIViewAnimatingStateActive)[_avatarAnimator stopAnimation:YES];
+    if(!_avatarAnimator)return;
+    UIViewPropertyAnimator *animator=_avatarAnimator;
     _avatarAnimator=nil;
+    if(animator.state==UIViewAnimatingStateActive)[animator stopAnimation:YES];
     DGEndAnimationPriority(_avatarPriority);
+    _avatarPriority=0;
     [UIView performWithoutAnimation:^{
-        [self->_avatarFlight removeFromSuperview];
-        self->_avatarFlight=nil;
-        self->_avatarSource.alpha=self->_avatarSourceAlpha;
+        self->_avatar.transform=CGAffineTransformIdentity;
         self->_avatar.alpha=1;
+        self->_profileShade.opacity=1;
         [self updateProfileAvatar];
     }];
 }
 - (void)animateAvatarOpening {
-    UIView *source=_avatarSource;
-    UIWindow *window=self.view.window;
-    id<UIViewControllerTransitionCoordinator> transition=self.transitionCoordinator;
-    if(!source||!window||!transition.isAnimated||transition.isInteractive||!_avatar.image||UIAccessibilityIsReduceMotionEnabled())return;
-    UIViewController *destinationPage=[transition viewControllerForKey:UITransitionContextToViewControllerKey];
-    if(destinationPage!=self&&destinationPage!=self.navigationController)return;
-    if(!self.isMovingToParentViewController&&!self.isBeingPresented&&!self.navigationController.isBeingPresented)return;
-    CGRect large=[_avatar convertRect:_avatar.bounds toView:self.view];
-    if(CGRectIsEmpty(_avatarSourceRect)||CGRectIsEmpty(large)||!CGRectIntersectsRect(large,self.view.bounds))return;
+    if(_mode!=DGExploreProfile||!_avatar||UIAccessibilityIsReduceMotionEnabled())return;
+    id<UIViewControllerTransitionCoordinator> transition=self.transitionCoordinator?:self.navigationController.transitionCoordinator;
+    if(transition.isInteractive)return;
     [self finishAvatarOpening];
-    UIImageView *flight=[[UIImageView alloc]initWithImage:_avatar.image];
-    flight.frame=_avatarSourceRect;
-    flight.contentMode=UIViewContentModeScaleAspectFill;
-    flight.clipsToBounds=YES;
-    flight.layer.cornerRadius=_avatarSourceRadius;
-    flight.userInteractionEnabled=NO;
-    flight.accessibilityElementsHidden=YES;
-    _avatarFlight=flight;
-    _avatarSourceAlpha=source.alpha;
-    [UIView performWithoutAnimation:^{
-        self->_avatar.alpha=0;
-        source.alpha=0;
-        [window addSubview:flight];
-    }];
 
-    // One timing curve owns position, size and the final handoff. UIKit can
-    // complete the card transition while the photo is still settling.
-    const NSTimeInterval duration=MAX(.40,transition.transitionDuration*1.30);
-    const NSTimeInterval delay=std::clamp(transition.transitionDuration*.34,.10,.19);
-    _avatarPriority=DGBeginAnimationPriority(duration+delay);
-    UICubicTimingParameters *timing=[[UICubicTimingParameters alloc]initWithControlPoint1:CGPointMake(.22,.76) controlPoint2:CGPointMake(.26,1)];
-    UIViewPropertyAnimator *animator=[[UIViewPropertyAnimator alloc]initWithDuration:duration timingParameters:timing];
-    _avatarAnimator=animator;
-    const CGFloat endRadius=_avatar.layer.cornerRadius;
-    [animator addAnimations:^{
-        flight.frame=large;
-        flight.layer.cornerRadius=endRadius;
+    const NSTimeInterval card=transition.transitionDuration>0?transition.transitionDuration:.36;
+    const NSTimeInterval delay=std::clamp(card*.58,.17,.29);
+    const NSTimeInterval duration=std::clamp(card*.93,.33,.53);
+    const CGRect target=_avatar.frame;
+    if(CGRectIsEmpty(target))return;
+    const CGFloat startScale=.77;
+    const CGAffineTransform tucked=CGAffineTransformMake(startScale,0,0,startScale,0,24);
+    [UIView performWithoutAnimation:^{
+        self->_avatar.transform=tucked;
+        self->_avatar.alpha=.55;
+        self->_profileShade.opacity=0;
     }];
-    UIImageView *destination=_avatar;
+    _avatarPriority=DGBeginAnimationPriority(delay+duration);
+    UICubicTimingParameters *curve=[[UICubicTimingParameters alloc]
+        initWithControlPoint1:CGPointMake(.24,.16) controlPoint2:CGPointMake(.24,1)];
+    UIViewPropertyAnimator *animator=[[UIViewPropertyAnimator alloc]initWithDuration:duration timingParameters:curve];
+    animator.userInteractionEnabled=YES;
+    _avatarAnimator=animator;
     [animator addAnimations:^{
-        destination.alpha=1;
-        flight.alpha=0;
-    } delayFactor:.86];
+        self->_avatar.transform=CGAffineTransformIdentity;
+        self->_avatar.alpha=1;
+        self->_profileShade.opacity=1;
+    }];
     __weak DGExplore *weak=self;
     [animator addCompletion:^(UIViewAnimatingPosition position){
         DGExplore *page=weak;
-        if(page&&page->_avatarFlight==flight)[page finishAvatarOpening];
+        if(!page)return;
+        [page finishAvatarOpening];
     }];
     [animator startAnimationAfterDelay:delay];
 }

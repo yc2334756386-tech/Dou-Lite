@@ -270,3 +270,26 @@ void DGApplyAppearance(void) {
 UIViewController *DGMakeAppearanceSettings(NSDictionary *profile){
  DGAppearanceSettings *settings=[DGAppearanceSettings new];settings.profile=profile;return settings;
 }
+
+UIView *DGMakeAppIdentity(BOOL overVideo) {
+ UIView *badge=[[UIView alloc]initWithFrame:CGRectMake(0,0,104,28)];
+ badge.userInteractionEnabled=NO;
+ badge.layer.cornerRadius=14;
+ badge.layer.cornerCurve=kCACornerCurveContinuous;
+ badge.layer.borderWidth=1;
+ badge.layer.borderColor=(overVideo?[UIColor colorWithWhite:1 alpha:.38]:UIColor.separatorColor).CGColor;
+ badge.backgroundColor=overVideo?[UIColor colorWithWhite:.06 alpha:.86]:DGPageBackground();
+ badge.isAccessibilityElement=YES;
+ badge.accessibilityLabel=@"抖音 Lite";
+ UIImageView *icon=[[UIImageView alloc]initWithImage:[UIImage imageNamed:@"DouGlassBadge"]];
+ icon.frame=CGRectMake(8,5,18,18);
+ icon.layer.cornerRadius=5;
+ icon.clipsToBounds=YES;
+ [badge addSubview:icon];
+ UILabel *name=[[UILabel alloc]initWithFrame:CGRectMake(32,0,70,28)];
+ name.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+ name.textColor=overVideo?UIColor.whiteColor:UIColor.labelColor;
+ name.text=@"抖音 Lite";
+ [badge addSubview:name];
+ return badge;
+}

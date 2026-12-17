@@ -68,6 +68,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     NSUInteger _generation,_warmGeneration,_feedRequest,_refreshFeedback;
     NSUInteger _manualFeedRetries;
     BOOL _pagingMotion,_cachedBootstrap,_manualRecommendationRefresh;
+    UIView *_appIdentity;
     NSInteger _pagingOrigin;
     __weak DGFeedCell *_pagingPlaybackCell;
     uint64_t _pagingPriority;
@@ -195,6 +196,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     UIPanGestureRecognizer *knobPan=[[UIPanGestureRecognizer alloc]initWithTarget:self action:@selector(moveCleanKnob:)];
     knobPan.maximumNumberOfTouches=1;[_cleanKnob addGestureRecognizer:knobPan];
     [self.view addSubview:_cleanKnob];
+    if(!_staticFeed){_appIdentity=DGMakeAppIdentity(YES);[self.view addSubview:_appIdentity];}
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(syncCleanScreen) name:@"DouGlassSettingsChanged" object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(appearanceChanged) name:@"DGAppearanceChanged" object:nil];
     [self syncCleanScreen];
@@ -266,9 +268,13 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  _commentHost.bounds=CGRectMake(0,0,size.width,MAX(0,panel));_commentHost.center=CGPointMake(size.width/2,media+MAX(0,panel)/2);
  _comments.view.bounds=_commentHost.bounds;
  _comments.view.center=CGPointMake(size.width/2,MAX(0,panel)/2);
-    CGFloat w=MIN(size.width-136,330);_bar.frame=CGRectMake((size.width-w)/2,top+7,w,48);_account.frame=CGRectMake(14,top+7,44,48);_navigationTabs.frame=CGRectMake(5,6,w-10,36);_messageDot.frame=CGRectMake(CGRectGetMaxX(_navigationTabs.frame)-16,CGRectGetMinY(_navigationTabs.frame)+3,8,8);CGFloat refreshX=CGRectGetMinX(_bar.frame)+5+(MAX(0,MIN(1,_navigationTabs.selectedSegmentIndex))+.5)*(w-10)/3;_recommendRefreshGlass.frame=CGRectMake(refreshX-17,top+61,34,34);_recommendRefreshSpinner.center=CGPointMake(17,17);
+    const BOOL showIdentity=_appIdentity&&size.width<size.height&&self.traitCollection.userInterfaceIdiom==UIUserInterfaceIdiomPhone;
+    _appIdentity.frame=CGRectMake((size.width-104)/2,top+1,104,28);
+    _appIdentity.hidden=!showIdentity||_cleanScreen||_showingMessages;
+    const CGFloat chromeTop=top+(showIdentity?30:0);
+    CGFloat w=MIN(size.width-136,330);_bar.frame=CGRectMake((size.width-w)/2,chromeTop+7,w,48);_account.frame=CGRectMake(14,chromeTop+7,44,48);_navigationTabs.frame=CGRectMake(5,6,w-10,36);_messageDot.frame=CGRectMake(CGRectGetMaxX(_navigationTabs.frame)-16,CGRectGetMinY(_navigationTabs.frame)+3,8,8);CGFloat refreshX=CGRectGetMinX(_bar.frame)+5+(MAX(0,MIN(1,_navigationTabs.selectedSegmentIndex))+.5)*(w-10)/3;_recommendRefreshGlass.frame=CGRectMake(refreshX-17,chromeTop+61,34,34);_recommendRefreshSpinner.center=CGPointMake(17,17);
     UIEdgeInsets safe=self.view.safeAreaInsets;
-    _search.frame=CGRectMake(safe.left+48,top+9,MAX(44,size.width-safe.left-safe.right-64),44);
+    _search.frame=CGRectMake(safe.left+48,chromeTop+9,MAX(44,size.width-safe.left-safe.right-64),44);
  _accountImage.frame=CGRectMake((_account.bounds.size.width-32)/2,8,32,32);_accountSpinner.center=CGPointMake(_account.bounds.size.width/2,_account.bounds.size.height/2);_back.frame=CGRectMake(12,top+4,44,44);_empty.frame=CGRectMake(28,media/2-90,size.width-56,260);_subtitle.preferredMaxLayoutWidth=MIN(size.width-56,420);[self layoutCleanKnob];
  _follow.tintColor=[_operation isEqualToString:@"followFeed"]?UIColor.whiteColor:UIColor.secondaryLabelColor;_recommend.tintColor=[_operation isEqualToString:@"feed"]?UIColor.whiteColor:UIColor.secondaryLabelColor;
  if(_staticFeed&&!_positioned&&!_feed.works.empty()){_positioned=YES;_current=MAX(0,MIN(_selected,(NSInteger)_feed.works.size()-1));[_collection setContentOffset:CGPointMake(0,_current*size.height) animated:NO];}
@@ -311,6 +317,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  if(selected.isWorkZoomed)_cleanKnob.hidden=YES;
  _recommendRefreshGlass.hidden=!_manualRecommendationRefresh||clean||_showingMessages;
  _bar.hidden=_staticFeed||clean;_back.hidden=clean;
+ _appIdentity.hidden=clean||_showingMessages||self.view.bounds.size.width>=self.view.bounds.size.height||self.traitCollection.userInterfaceIdiom!=UIUserInterfaceIdiomPhone;
  _account.hidden=_staticFeed||_showingMessages||clean;
  _search.hidden=_showingMessages||clean||(_staticFeed&&_comments!=nil);
  [_cleanKnobButton setImage:[UIImage systemImageNamed:_cleanScreen?@"rectangle.expand.vertical":@"circle.dotted.circle"] forState:UIControlStateNormal];

@@ -1,5 +1,6 @@
 #import "DGMedia.h"
 #import "DGFeedCache.h"
+#import "DGMediaCache.h"
 #import "DGDiagnostics.h"
 #import "DGHoldDiagnostics.h"
 #import "DGVideoPlayer.h"
@@ -175,9 +176,13 @@ void DGSuspendPrerolls(void){
 }
 void DGDeferPrerolls(void){DGPrewarmAllowed=NO;}
 static NSString *PlayerURL(const Work &work){
- if(work.originalQualityRequested)return Text(work.play);
- NSString *identifier=Text(work.id);
- NSURL *file=DGCacheLocalVideo(identifier)?:DGPlaybackResumeLocalVideo(identifier);
+ if(work.isLive)return Text(work.play);
+ NSURL *file=DGRecentVideo(Text(work.play));
+ if(!file&&!work.originalQualityRequested&&DGPlaybackQualityPreference()==DGPlaybackQuality::smart&&
+    ![NSUserDefaults.standardUserDefaults boolForKey:@"douglass.highFPS"]){
+  NSString *identifier=Text(work.id);
+  file=DGCacheLocalVideo(identifier)?:DGPlaybackResumeLocalVideo(identifier);
+ }
  return file.absoluteString?:Text(work.play);
 }
 static NSString *PoolKey(const Work &work){return [NSString stringWithFormat:@"%@|%@",Text(work.id),PlayerURL(work)];}
@@ -942,6 +947,21 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
  _cover.hidden=YES;if(_spinnerPending||_loadingSpinner.isAnimating)[self cancelLoadingIndicator];
  if(_core.state().active&&!_core.state().receivedFirstFrame){
   _core.firstFrame();
+  if(!_work.isLive&&douglass::isProgressiveCacheSource(_work.play)){
+   NSString *source=Text(_work.play);
+   NSURL *bound=_player.asset.URL;
+   if(bound.fileURL){
+    DGRememberVideo(source,bound);
+   }else if([bound.absoluteString isEqualToString:source]){
+    const NSUInteger generation=_generation;
+    __weak DGFeedCell *weak=self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,900*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+     DGFeedCell *cell=weak;
+     if(cell&&generation==cell->_generation&&cell->_core.state().active&&!cell->_core.state().pagingMotion&&
+        [cell->_player.asset.URL.absoluteString isEqualToString:source])DGRememberVideo(source,nil);
+    });
+   }
+  }
   const double seconds=CMTimeGetSeconds(_player.currentTime);
   if(self.viewedAction&&_core.viewed(seconds,true,false))self.viewedAction();
   if(DGDiagnosticEnabled()){
@@ -1074,18 +1094,19 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
 - (void)applyPagingDepth:(CGFloat)offset direction:(CGFloat)direction {
  if(_zoomActive)return;
  if(_compact||_cleanScreen||UIAccessibilityIsReduceMotionEnabled())offset=0;
- const CGFloat distance=sin(M_PI*std::clamp(fabs(offset),0.,1.))*direction;
- const CGFloat video=distance*12;
+ const CGFloat page=std::clamp(fabs(offset),0.,1.);
+ const CGFloat distance=sin(M_PI*page)*direction;
+ const CGFloat video=distance*28;
  [CATransaction begin];
  [CATransaction setDisableActions:YES];
  _playerLayer.transform=CATransform3DMakeTranslation(0,video,0);
  _backgroundStill.transform=_playerLayer.transform;
  _cover.transform=_photos.transform=_photoBrowse.transform=CGAffineTransformMakeTranslation(0,video);
- _following.transform=_author.transform=CGAffineTransformMakeTranslation(0,distance*18);
- _caption.transform=_expandCaption.transform=CGAffineTransformMakeTranslation(0,distance*22);
- _metadata.transform=CGAffineTransformMakeTranslation(0,distance*26);
- _musicAvatarAnchor.transform=_musicButton.transform=CGAffineTransformMakeTranslation(0,distance*30);
- _rail.transform=_moreGlass.transform=CGAffineTransformMakeTranslation(0,distance*20);
+ _following.transform=_author.transform=CGAffineTransformMakeTranslation(0,distance*46);
+ _caption.transform=_expandCaption.transform=CGAffineTransformMakeTranslation(0,distance*56);
+ _metadata.transform=CGAffineTransformMakeTranslation(0,distance*66);
+ _musicAvatarAnchor.transform=_musicButton.transform=CGAffineTransformMakeTranslation(0,distance*76);
+ _rail.transform=_moreGlass.transform=CGAffineTransformMakeTranslation(0,distance*42);
  [CATransaction commit];
 }
 - (void)pagingInMotion:(BOOL)inMotion {

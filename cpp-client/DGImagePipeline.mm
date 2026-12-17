@@ -1,6 +1,7 @@
 #import "DGImagePipeline.h"
 #import "DGCommon.h"
 #import "DGDiagnostics.h"
+#import "DGMediaCache.h"
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #include "ImageBudget.hpp"
@@ -210,18 +211,38 @@ static DGDecodedImage *DecodeImage(NSData *data,DGImageJob *job) {
             dispatch_async(dispatch_get_main_queue(),^{[self finish:job image:nil];});
             continue;
         }
-        NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:url
-            cachePolicy:NSURLRequestReturnCacheDataElseLoad timeoutInterval:20];
-        [request setValue:DGUserAgent() forHTTPHeaderField:@"User-Agent"];
-        [request setValue:@"https://www.douyin.com/" forHTTPHeaderField:@"Referer"];
-        NSURLSessionDataTask *task=[_session dataTaskWithRequest:request];
         job.lowPriority=ready.lowPriority;
-        job.task=task;
-        task.priority=ready.lowPriority?NSURLSessionTaskPriorityLow:NSURLSessionTaskPriorityDefault;
-        objc_setAssociatedObject(task,&DGImageJobKey,job,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [task resume];
+        __weak DGImageJob *weakJob=job;
+        NSBlockOperation *read=[NSBlockOperation blockOperationWithBlock:^{
+            @autoreleasepool {
+                DGImageJob *current=weakJob;
+                if(!current||current->cancelled.load(std::memory_order_relaxed))return;
+                NSData *data=DGReadImageBytes(current.url);
+                DGDecodedImage *image=data?DecodeImage(data,current):nil;
+                dispatch_async(dispatch_get_main_queue(),^{
+                    if(self->_jobs[@(current.identifier)]!=current)return;
+                    current.decode=nil;
+                    if(image)[self finish:current image:image];
+                    else [self startTransfer:current url:url];
+                });
+            }
+        }];
+        read.queuePriority=job.lowPriority?NSOperationQueuePriorityLow:NSOperationQueuePriorityNormal;
+        job.decode=read;
+        [_decodeQueue addOperation:read];
     }
     [self trace];
+}
+- (void)startTransfer:(DGImageJob *)job url:(NSURL *)url {
+    NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:url
+        cachePolicy:NSURLRequestReturnCacheDataElseLoad timeoutInterval:20];
+    [request setValue:DGUserAgent() forHTTPHeaderField:@"User-Agent"];
+    [request setValue:@"https://www.douyin.com/" forHTTPHeaderField:@"Referer"];
+    NSURLSessionDataTask *task=[_session dataTaskWithRequest:request];
+    job.task=task;
+    task.priority=job.lowPriority?NSURLSessionTaskPriorityLow:NSURLSessionTaskPriorityDefault;
+    objc_setAssociatedObject(task,&DGImageJobKey,job,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [task resume];
 }
 - (void)finish:(DGImageJob *)job image:(DGDecodedImage *)image {
     if(_jobs[@(job.identifier)]!=job)return;
@@ -279,6 +300,7 @@ static DGDecodedImage *DecodeImage(NSData *data,DGImageJob *job) {
                 DGImageJob *current=weakJob;
                 if(!current||current->cancelled.load(std::memory_order_relaxed))return;
                 DGDecodedImage *image=DecodeImage(data,current);
+                if(image)DGRememberImageBytes(current.url,data);
                 if(current->cancelled.load(std::memory_order_relaxed))return;
                 dispatch_async(dispatch_get_main_queue(),^{[self finish:current image:image];});
             }

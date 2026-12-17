@@ -13,3 +13,5 @@ void DGUnstyleGlass(UIVisualEffectView *view);
 CGFloat DGAppearanceLevel(NSString *key, CGFloat fallback);
 UIViewController *DGMakeAppearanceSettings(NSDictionary *profile);
 void DGApplyAppearance(void);
+
+UIView *DGMakeAppIdentity(BOOL overVideo);

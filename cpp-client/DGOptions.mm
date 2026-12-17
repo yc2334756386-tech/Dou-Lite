@@ -135,28 +135,15 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
  return section>=0&&section<(NSInteger)sections.count?sections[section][@"rows"]:@[];
 }
 - (void)installAppIdentity {
- _appIdentity=[UIView new];
- _appIdentity.userInteractionEnabled=NO;
- _appIdentity.layer.cornerRadius=14;
- _appIdentity.layer.borderWidth=1;
- _appIdentity.layer.borderColor=UIColor.separatorColor.CGColor;
- _appIdentity.backgroundColor=DGPageBackground();
- _appIdentity.isAccessibilityElement=YES;
- _appIdentity.accessibilityLabel=@"抖音 Lite";
- UIImageView *icon=[[UIImageView alloc]initWithImage:[UIImage imageNamed:@"DouGlassBadge"]];
- icon.frame=CGRectMake(8,5,18,18);icon.layer.cornerRadius=5;icon.clipsToBounds=YES;
- [_appIdentity addSubview:icon];
- UILabel *name=Label(13,UIFontWeightSemibold);
- name.text=@"抖音 Lite";name.frame=CGRectMake(32,0,70,28);
- [_appIdentity addSubview:name];
+ _appIdentity=DGMakeAppIdentity(NO);
  [self.view addSubview:_appIdentity];
 }
 - (void)layoutAppIdentity {
  if(!_appIdentity)return;
  const CGFloat top=self.view.window.safeAreaInsets.top;
  const BOOL phone=self.traitCollection.userInterfaceIdiom==UIUserInterfaceIdiomPhone;
- _appIdentity.hidden=!phone||top<44||self.view.bounds.size.width>=self.view.bounds.size.height;
- _appIdentity.frame=CGRectMake(CGRectGetMidX(self.view.bounds)-52,top+4,104,28);
+ _appIdentity.hidden=!phone||self.view.bounds.size.width>=self.view.bounds.size.height;
+ _appIdentity.frame=CGRectMake(CGRectGetMidX(self.view.bounds)-52,MAX(top,self.view.safeAreaInsets.top)+4,104,28);
  _appIdentity.backgroundColor=DGPageBackground();
  _appIdentity.layer.borderColor=UIColor.separatorColor.CGColor;
 }

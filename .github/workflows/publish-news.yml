@@ -41,13 +41,24 @@ jobs:
         run: |
           set -euo pipefail
           api() {
-            local method="$1" path="$2"
+            local method="$1" path="$2" response
             shift 2
-            curl --silent --show-error --fail-with-body --max-time 25 \
+            response=$(mktemp)
+            if ! curl --silent --show-error --fail-with-body --max-time 25 \
               --request "$method" --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-              --header 'Content-Type: application/json' "$@" \
-              "https://api.cloudflare.com/client/v4/$path"
+              --header 'Content-Type: application/json' --output "$response" "$@" \
+              "https://api.cloudflare.com/client/v4/$path"; then
+              jq -c '{codes:[.errors[]? | .code],details:[.errors[]? | .error_chain[]? | .code]}' "$response" >&2 || true
+              rm -f "$response"
+              return 1
+            fi
+            cat "$response"
+            rm -f "$response"
           }
+          if [[ ! "$CLOUDFLARE_API_TOKEN" =~ ^[A-Za-z0-9_-]+$ || ${#CLOUDFLARE_API_TOKEN} -lt 35 ]]; then
+            echo "::error::CLOUDFLARE_API_TOKEN must contain only the Cloudflare API token value."
+            exit 1
+          fi
           projects="accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects"
           records="zones/$CLOUDFLARE_ZONE_ID/dns_records"
           project="$projects/$PAGES_PROJECT"

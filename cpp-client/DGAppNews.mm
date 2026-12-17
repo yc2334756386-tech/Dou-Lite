@@ -215,7 +215,8 @@ static NSString *NewsHTML(NSString *body, NSString *message, BOOL compact, BOOL 
         "font-size:clamp(16px,1.05rem,22px);line-height:1.55;padding:16px 22px 28px;margin:0;overflow-wrap:anywhere;color:CanvasText}"
         "p,ul,ol{margin:.65em 0}li+li{margin-top:.35em}h2{font-size:1.15em}img{max-width:100%;height:auto}"
         "a{color:#236bce}@media(prefers-color-scheme:dark){a{color:#82b5ff}}"];
-    if(compact)[html appendString:@"body{font-size:clamp(14px,.9rem,19px);padding:0 2px}body>:first-child{margin-top:0}body>:last-child{margin-bottom:0}"];
+    if(compact)[html appendString:@"body{font-size:clamp(14px,.9rem,19px);padding:0}"
+        "ul,ol{padding-inline-start:1.2em}body>:first-child{margin-top:0}body>:last-child{margin-bottom:0}"];
     [html appendString:@"</style></head><body>"];
     if(message.length)[html appendFormat:@"<p>%@</p>",EscapeHTML(message)];
     if(body.length)[html appendString:Markup(body)];

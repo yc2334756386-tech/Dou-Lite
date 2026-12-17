@@ -251,7 +251,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  DGDiagnostic(@"playback.work_entry",nil);
 }
 - (void)viewDidAppear:(BOOL)animated{[super viewDidAppear:animated];_visible=YES;if(_showingMessages)DGSetEmbeddedMessagesVisible(_messageChannel,YES);_navigationTabs.selectedSegmentIndex=_showingMessages?2:[_operation isEqualToString:@"followFeed"]?0:1;__weak DGFeed *weak=self;dispatch_async(dispatch_get_main_queue(),^{DGFeed *page=weak;if(!page||!page->_visible||!page.viewIfLoaded.window||(page.navigationController&&page.navigationController.topViewController!=page)||page.presentedViewController)return;DGMusicStop();[page activate];if(page->_ownsBridge&&DGRestoreNavigationResume(page,page->_bridge))return;DGSaveNavigationResume(page.view.window);if(page->_noticeComment.length&&page->_current<(NSInteger)page->_feed.works.size()&&!page->_comments)[page showComments:Text(page->_feed.works[page->_current].id)];else [page presentAppNews];});}
-- (void)viewWillDisappear:(BOOL)animated{[super viewWillDisappear:animated];if(!_staticFeed)DGCacheSetIdle(NO);if(DGAppNewsIsPresented()||DGOptionsKeepsPlayback(self.presentedViewController?:self.navigationController.presentedViewController))return;if(_staticFeed)[self.navigationController setNavigationBarHidden:NO animated:animated];_visible=NO;[self finishPaging];for(DGFeedCell *cell in _collection.visibleCells)[cell active:NO];}
+- (void)viewWillDisappear:(BOOL)animated{[super viewWillDisappear:animated];DGCacheSetIdle(NO);if(DGAppNewsIsPresented()||DGOptionsKeepsPlayback(self.presentedViewController?:self.navigationController.presentedViewController))return;if(_staticFeed)[self.navigationController setNavigationBarHidden:NO animated:animated];_visible=NO;[self finishPaging];for(DGFeedCell *cell in _collection.visibleCells)[cell active:NO];}
 - (void)viewDidDisappear:(BOOL)animated {
  [super viewDidDisappear:animated];
  if(_visible||_anchoredPage||DGOptionsKeepsPlayback(self.presentedViewController?:self.navigationController.presentedViewController))return;
@@ -424,6 +424,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 }
 - (void)pauseForAppNews {
  if(!_visible||!self.viewIfLoaded.window)return;
+ DGCacheSetIdle(NO);
  for(DGFeedCell *cell in _collection.visibleCells){
   if([cell isPlaybackActive])[cell active:NO];
  }
@@ -1118,11 +1119,22 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  if(!decelerate){[self finishPaging];[self activate];[self presentAppNews];}
 }
 - (void)scrollViewDidEndScrollingAnimation:(UIScrollView *)scrollView{[self finishPaging];[self activate];}
+- (void)prefetchUpcomingListVideos {
+ NSMutableArray *upcoming=[NSMutableArray arrayWithCapacity:2];
+ NSMutableArray *retained=[NSMutableArray arrayWithCapacity:2];
+ NSInteger last=MIN(_current+2,(NSInteger)_records.count-1);
+ for(NSInteger row=MAX(0,_current-1);row<=last;++row){
+  if(row<=_current){[retained addObject:Text(_feed.works[row].id)];continue;}
+  [self resolveBriefWorkAtIndex:row];
+  [upcoming addObject:[_history readyAt:row]?:_records[row]];
+ }
+ DGListCachePrefetch(upcoming,retained);
+}
 - (void)warmAfterSettling {
  if(_inactive||!_foreground)return;
  NSUInteger request=++_warmGeneration,generation=_generation;__weak DGFeed *weak=self;
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,60*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-  DGFeed *self=weak;if(!self||request!=self->_warmGeneration||generation!=self->_generation||!self->_foreground||self->_inactive||!self->_visible||self->_showingMessages||self->_pagingMotion)return;
+  DGFeed *self=weak;if(!self||request!=self->_warmGeneration||generation!=self->_generation||!self->_foreground||self->_inactive||!self->_visible||self->_showingMessages||self->_pagingMotion||DGAppNewsIsPresented())return;
   DGFeedCell *active=(DGFeedCell *)[self->_collection cellForItemAtIndexPath:[NSIndexPath indexPathForItem:self->_current inSection:0]];
   BOOL photo=self->_current>=0&&self->_current<(NSInteger)self->_feed.works.size()&&self->_feed.works[self->_current].photo();
   // Preparing the next source must not wait for this source's first decoded frame
@@ -1139,6 +1151,8 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   if(recommends){
    NSMutableArray *upcoming=[NSMutableArray array];for(NSUInteger i=MAX(0,self->_current+1);i<self->_records.count&&upcoming.count<50;i++)[upcoming addObject:self->_records[i]];
    DGCacheIngest(upcoming);DGCacheSetIdle(rendered);
+  }else if(self->_staticFeed&&rendered&&DGPlaybackQualityPreference()!=DGPlaybackQuality::original){
+   [self prefetchUpcomingListVideos];
   }
   if(!self->_staticFeed&&self->_feed.more&&!self->_failed&&!self->_loading){
    NSInteger ahead=(NSInteger)self->_records.count-self->_current-1;

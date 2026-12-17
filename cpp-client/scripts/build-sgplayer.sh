@@ -69,6 +69,19 @@ changes = {
     "SGRenderer/SGVideoRenderer.m": [
         ("CMTimeMultiplyByFloat64(newFrame.duration, self->_rate)",
          "CMTimeMultiplyByFloat64(newFrame.duration, 1.0 / self->_rate)"),
+        # DouGlass displays frameOutput through its sample-buffer layer.
+        # Create Metal resources only when a renderer view is attached.
+        ("- (void)setupDrawingLoop\n{\n    id<MTLDevice>",
+         "- (void)setupMetalView\n{\n    id<MTLDevice>"),
+        ("self->_metalView.delegate = self;\n    SGWeakify(self)",
+         "self->_metalView.delegate = self;\n}\n\n- (void)setupDrawingLoop\n{\n    SGWeakify(self)"),
+        ("- (void)updateMetalView\n{\n    if (self->_view &&",
+         """- (void)updateMetalView
+{
+    if (self->_view && !self->_metalView && self->_fetchTimer) {
+        [self setupMetalView];
+    }
+    if (self->_view &&"""),
     ],
     "SGSession/SGPlayerItem.m": [
         ("return ![self->_frameOutput seekToTime:", "return [self->_frameOutput seekToTime:"),

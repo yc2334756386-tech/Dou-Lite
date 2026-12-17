@@ -41,7 +41,7 @@ static BOOL DGPrewarmAllowed=NO;
 @property(nonatomic) BOOL needsBeginning;
 @property(nonatomic) uint64_t resourceID;
 @property(nonatomic) CFTimeInterval createdAt;
-@property(nonatomic,copy) NSString *sourceKind;
+@property(nonatomic,copy) NSString *sourceKind,*workIdentifier;
 @property(nonatomic) BOOL live;
 - (instancetype)initWithURL:(NSString *)url;
 - (void)warm;
@@ -156,6 +156,7 @@ static void ReleaseResources(const std::vector<douglass::PlaybackResourcePool::I
 }
 static void TrackResource(DGPrepared *prepared,NSString *key,const Work &work){
  const auto admission=ResourcePolicy.insert(String(key),work.id,prepared->lifecycle);
+ prepared.workIdentifier=Text(work.id);
  prepared.resourceID=admission.id;
  if(admission.id)PlayerResources()[@(admission.id)]=prepared;
  ReleaseResources(admission.retired);
@@ -254,6 +255,8 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
 - (void)applyHoldRate:(uint64_t)ticket requestedAt:(CFTimeInterval)requestedAt;
 - (void)prepareBackgroundStill;
 - (void)clearBackgroundStill;
+- (void)applyVideoGravityAnimated:(BOOL)animated;
+- (void)updatePlaybackClock;
 - (void)playVideoAllowingPreviewLoop:(BOOL)previewLoop;
 @end
 @implementation DGFeedCell {
@@ -278,7 +281,7 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
  UIAccessibilityCustomAction *_openMoreAccessibilityAction;
  DGVideoPlayer *_player;DGVideoPlayer *_musicPlayer;DGVideoLayer *_playerLayer;DGPrepared *_prepared;AVAssetImageGenerator *_generator,*_frameExport;id _loopToken,_musicLoopToken;NSTimer *_clock;DGTimeline *_slider;
  NSMutableArray<UIScrollView*> *_locked;BOOL _compact,_fill,_busy;NSInteger _photoIndex;NSUInteger _generation;NSArray<NSDictionary*> *_danmakuItems;
- BOOL _cleanScreen,_commentVideoDriven;CGFloat _mediaHeight;BOOL _watchdogScheduled;NSUInteger _watchdogToken,_spinnerToken,_restartToken;BOOL _spinnerPending;
+ BOOL _cleanScreen,_commentVideoDriven;CGFloat _pagingDepth;CGFloat _mediaHeight;BOOL _watchdogScheduled;NSUInteger _watchdogToken,_spinnerToken,_restartToken;BOOL _spinnerPending;
  douglass::PlayerCore _core;
  NSUInteger _galleryAudioWatch,_galleryAudioRequest;
  CFTimeInterval _clockTraceUntil,_clockTraceLast;
@@ -306,6 +309,8 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
  [MediaCells()addObject:self];
  self.contentView.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;self.contentView.backgroundColor=UIColor.blackColor;_loadingSpinner=[[UIActivityIndicatorView alloc]initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];_loadingSpinner.color=UIColor.whiteColor;_loadingSpinner.hidesWhenStopped=YES;_ambient=[DGAmbient new];[self.contentView addSubview:_ambient];_frameCache=[NSCache new];_frameCache.countLimit=20;_frameCache.totalCostLimit=3*1024*1024;_images=[NSMutableArray array];_locked=[NSMutableArray array];
  _cover=[DGImage new];_cover.contentMode=UIViewContentModeScaleAspectFit;_cover.clipsToBounds=YES;[self.contentView addSubview:_cover];_playerLayer=[DGVideoLayer layer];_playerLayer.videoGravity=AVLayerVideoGravityResizeAspect;_playerLayer.masksToBounds=YES;[self.contentView.layer addSublayer:_playerLayer];[_playerLayer addObserver:self forKeyPath:@"readyForDisplay" options:NSKeyValueObservingOptionNew context:NULL];
+ __weak DGFeedCell *geometryCell=self;
+ _playerLayer.presentationSizeChanged=^{[geometryCell applyVideoGravityAnimated:NO];};
  _photos=[UIScrollView new];_photos.pagingEnabled=YES;_photos.panGestureRecognizer.maximumNumberOfTouches=1;_photos.scrollsToTop=NO;_photos.clipsToBounds=YES;_photos.directionalLockEnabled=YES;_photos.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;_photos.alwaysBounceVertical=NO;_photos.showsHorizontalScrollIndicator=NO;_photos.delegate=self;[self.contentView addSubview:_photos];_photoBrowse=[UIImageView new];_photoBrowse.contentMode=UIViewContentModeScaleAspectFit;_photoBrowse.clipsToBounds=YES;_photoBrowse.hidden=YES;[self.contentView addSubview:_photoBrowse];_photoNavigator=[DGPhotoNavigator new];__weak DGFeedCell *photoCell=self;_photoNavigator.onThumbnailReady=^(UIImage *image){DGFeedCell *cell=photoCell;if(cell&&cell->_photoNavigator.browsing&&cell->_photoIndex>=0&&cell->_photoIndex<(NSInteger)cell->_images.count&&!cell->_images[cell->_photoIndex].image)cell->_photoBrowse.image=image;};_photoNavigator.onSelect=^(NSInteger index){DGFeedCell *self=photoCell;if(!self)return;[UIView performWithoutAnimation:^{[self->_photos.layer removeAnimationForKey:@"bounds"];[self->_photos setContentOffset:CGPointMake(index*self->_photos.bounds.size.width,0) animated:NO];[self loadPhotos];}];if(self->_photoNavigator.browsing)[self refreshPhotoBrowse];};_photoNavigator.onBrowsingChanged=^(BOOL browsing){DGFeedCell *self=photoCell;if(!self)return;if(browsing)[self refreshPhotoBrowse];self->_photoBrowse.hidden=!browsing;self->_photos.hidden=browsing||!self->_work.photo();if(!browsing)self->_photoBrowse.image=nil;[self setNeedsLayout];DGAnimate(.18,^{[self layoutIfNeeded];},nil);};[self.contentView addSubview:_photoNavigator];
  _danmaku=[DGDanmakuOverlay new];__weak DGDanmakuOverlay *contrastOverlay=_danmaku;__weak DGAmbient *contrastAmbient=_ambient;_danmaku.samplingChanged=^(BOOL enabled){[contrastAmbient adaptive:enabled];};_ambient.contrastReady=^(UIImage *white,UIImage *black){[contrastOverlay whiteMask:white blackMask:black];};_danmaku.clipsToBounds=YES;_danmakuTap=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(copyDanmaku:)];_danmakuTap.delegate=self;[_danmaku addGestureRecognizer:_danmakuTap];_danmakuViewport=[UIView new];
  _danmakuViewport.clipsToBounds=YES;
@@ -340,7 +345,7 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
  _previewGlass=Glass(14);_previewGlass.hidden=YES;_previewGlass.userInteractionEnabled=NO;_previewImage=[UIImageView new];_previewImage.contentMode=UIViewContentModeScaleAspectFit;_previewTime=Label(11,UIFontWeightMedium);_previewTime.textAlignment=NSTextAlignmentCenter;[_previewGlass.contentView addSubview:_previewImage];[_previewGlass.contentView addSubview:_previewTime];[self.contentView addSubview:_previewGlass];_speedBadge=Glass(19);_speedBadge.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;_speedBadge.hidden=YES;_speedBadge.userInteractionEnabled=NO;
  _speedText=Label(13,UIFontWeightSemibold);_speedText.textAlignment=NSTextAlignmentCenter;_speedText.textColor=UIColor.whiteColor;
  [_speedBadge.contentView addSubview:_speedText];[self.contentView addSubview:_speedBadge];
- _boostFeedback=[[UIImpactFeedbackGenerator alloc]initWithStyle:UIImpactFeedbackStyleMedium];
+ _boostFeedback=[[UIImpactFeedbackGenerator alloc]initWithStyle:UIImpactFeedbackStyleLight];
   _motionPage=_galleryAutoMotionPage=NSNotFound;
   _galleryMotion=[DGImageMotion new];
   _adjacentGalleryMotion=[DGImageMotion new];
@@ -359,7 +364,7 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
    DGFeedCell *cell=timelineCell;
    return cell?cell->_core.continuity.displayPosition(seconds,CACurrentMediaTime()):seconds;
   };
-  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(preparedVideoWarmed) name:@"DGPreparedVideoWarmed" object:nil];
+  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(preparedVideoWarmed:) name:@"DGPreparedVideoWarmed" object:nil];
  _commentCloseTap=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(closeCommentsFromVideo)];_commentCloseTap.delegate=self;_commentCloseTap.delaysTouchesBegan=NO;_commentCloseTap.delaysTouchesEnded=NO;[self.contentView addGestureRecognizer:_commentCloseTap];
  UITapGestureRecognizer *single=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(toggle)];single.delegate=self;single.cancelsTouchesInView=NO;[self.contentView addSubview:_loadingSpinner];UITapGestureRecognizer *doubleTap=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(doubleLike:)];doubleTap.numberOfTapsRequired=2;doubleTap.delegate=self;[single requireGestureRecognizerToFail:doubleTap];[self.contentView addGestureRecognizer:single];[self.contentView addGestureRecognizer:doubleTap];_edgeHold=[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(hold:)];
  _edgeHold.minimumPressDuration=DGEdgeHoldRecognitionDelay;
@@ -500,6 +505,7 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
 
 - (void)enterBackgroundKeepingPlayback:(BOOL)keep {
  if(!_core.background())return;
+ [self updatePlaybackClock];
  if(!keep&&!_backgroundStill.contents)[self prepareBackgroundStill];
  [self finishHoldBoost:@"background" restoreRate:keep];
  [self stopGalleryMotion];
@@ -558,12 +564,12 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
  if(!DGBackgroundAudioEnabled()||_core.state().paused)[self prepareBackgroundStill];
  [self stopGalleryMotion];
  ++_galleryAudioWatch;
- _core.suspend();DGUpdateGalleryWake();[_photoNavigator cancelBrowsing];[_slider stopFollowing];[self stopWatchdog];[self cancelLoadingIndicator];[_ambient active:NO];
+ _core.suspend();[self updatePlaybackClock];DGUpdateGalleryWake();[_photoNavigator cancelBrowsing];[_slider stopFollowing];[self stopWatchdog];[self cancelLoadingIndicator];[_ambient active:NO];
  [self syncDanmakuPlayback];
 }
 - (void)leaveBackground {
  const BOOL wasInactive=_core.state().appInactive;
- BOOL rebound=_core.foreground(CACurrentMediaTime());DGUpdateGalleryWake();
+ BOOL rebound=_core.foreground(CACurrentMediaTime());[self updatePlaybackClock];DGUpdateGalleryWake();
  if(!wasInactive&&!rebound)return;
  if(rebound&&_player)_core.remember(CMTimeGetSeconds(_player.currentTime));
  [self displayFirstFrame];
@@ -590,12 +596,16 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
  if(clean){[_photoNavigator cancelBrowsing];[_danmaku.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];_previewGlass.hidden=YES;_speedBadge.hidden=YES;}
  [self setNeedsLayout];[self layoutIfNeeded];
 }
-- (void)applyVideoGravity{
+- (void)applyVideoGravity {[self applyVideoGravityAnimated:NO];}
+- (void)applyVideoGravityAnimated:(BOOL)animated {
  CGSize size=_player.presentationSize,viewport=_playerLayer.bounds.size;
  NSNumber *saved=[NSUserDefaults.standardUserDefaults objectForKey:@"douglass.fillThreshold"];
  double threshold=douglass::fillCoverageThreshold(saved?saved.doubleValue:72.);
  BOOL fill=douglass::fillsPortrait(_fill,_compact,_work.photo(),size.width,size.height,viewport.width,viewport.height,threshold);
- NSString *gravity=fill?AVLayerVideoGravityResizeAspectFill:AVLayerVideoGravityResizeAspect;if(![_playerLayer.videoGravity isEqualToString:gravity])_playerLayer.videoGravity=gravity;
+ NSString *gravity=fill?AVLayerVideoGravityResizeAspectFill:AVLayerVideoGravityResizeAspect;
+ const BOOL animate=animated&&self.window&&_playerLayer.readyForDisplay&&!_commentVideoDriven&&
+   !_core.state().pagingMotion&&!UIAccessibilityIsReduceMotionEnabled();
+ [_playerLayer setVideoGravity:gravity animated:animate];
  _cover.contentMode=fill?UIViewContentModeScaleAspectFill:UIViewContentModeScaleAspectFit;
 }
 - (void)compact:(BOOL)value {if(_compact==value)return;_compact=value;[self applyVideoGravity];[self setNeedsLayout];}
@@ -636,6 +646,7 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
 }
 - (void)prepareForReuse {
  [self resetWorkZoom];
+ [self applyPagingDepth:0 direction:0];
  [self clearBackgroundStill];
  _playbackQualityPending=NO;
  _captionExpanded=NO;
@@ -795,20 +806,16 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
  _core.attached(position,current,prepared.needsBeginning,CACurrentMediaTime());
  if(_core.start.hasPosition())[_player pause];
  _slider.userInteractionEnabled=!_core.start.hasPosition();
+ [self applyVideoGravityAnimated:NO];
  _playerLayer.player=_player;
  DGConfigureVideoAudioSession();
  if(_core.state().active&&!_core.state().backgroundMode&&!_core.state().pagingMotion)[_ambient item:_player imageView:nil];
  [_player addObserver:self forKeyPath:@"status" options:NSKeyValueObservingOptionNew context:NULL];
  _core.touchProgress(CACurrentMediaTime());_core.frameClock(_core.state().progressAt);_core.progressValue(-1);
  __weak DGFeedCell *weak=self;
- __weak DGVideoPlayer *target=_player;
  _loopToken=[NSNotificationCenter.defaultCenter addObserverForName:DGVideoDidPlayToEnd object:_player queue:nil
      usingBlock:^(NSNotification *event){[weak handlePlaybackEnd:event];}];
- _clock=[NSTimer timerWithTimeInterval:.25 repeats:YES block:^(NSTimer *timer){
-  DGFeedCell *cell=weak;DGVideoPlayer *player=target;
-  if(cell&&player&&player==cell->_player)[cell tick:player.currentTime];
- }];
- [NSRunLoop.mainRunLoop addTimer:_clock forMode:NSRunLoopCommonModes];
+ [self updatePlaybackClock];
  if(_core.state().active&&!_core.state().backgroundMode){
   if(_core.state().paused)[self applyPendingPlaybackPosition];
   else{[self playCurrentVideo];[self queueWatchdogAfter:3];}
@@ -968,7 +975,11 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
  // Attach only a prepared source during the transition.
  [self attach:prepared position:0];
 }
-- (void)preparedVideoWarmed{if(self.window&&!_core.state().active&&!_core.state().backgroundMode&&!_core.state().appInactive)[self stagePreparedVideo];}
+- (void)preparedVideoWarmed:(NSNotification *)note {
+ DGPrepared *prepared=note.object;
+ if(!_player&&self.window&&!_core.state().active&&!_core.state().backgroundMode&&!_core.state().appInactive&&
+    [prepared.workIdentifier isEqualToString:Text(_work.id)])[self stagePreparedVideo];
+}
 - (void)prepareVisibleGalleryMotion {
  if(NSProcessInfo.processInfo.lowPowerModeEnabled)return;
  if(_work.photo()&&!_core.state().active&&!_core.state().appInactive&&!_core.state().backgroundMode){
@@ -1004,6 +1015,20 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
   else if(action==douglass::WatchdogAction::restart)[cell playCurrentVideo];
   [cell queueWatchdogAfter:1];
  });
+}
+- (void)updatePlaybackClock {
+ const auto &state=_core.state();
+ if(!_player||!state.active||state.pagingMotion||state.appInactive||state.backgroundMode){
+  [_clock invalidate];_clock=nil;
+  return;
+ }
+ if(_clock)return;
+ __weak DGFeedCell *weak=self;
+ _clock=[NSTimer timerWithTimeInterval:.25 repeats:YES block:^(NSTimer *timer){
+  DGFeedCell *cell=weak;
+  if(cell)[cell tick:cell->_player.currentTime];
+ }];
+ [NSRunLoop.mainRunLoop addTimer:_clock forMode:NSRunLoopCommonModes];
 }
 - (void)tick:(CMTime)time {
  auto observed=[self playbackObservation];
@@ -1075,6 +1100,8 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
  if(_zoomActive)return;
  if(_compact||_cleanScreen||UIAccessibilityIsReduceMotionEnabled())offset=0;
  const CGFloat distance=sin(M_PI*std::clamp(fabs(offset),0.,1.))*direction;
+ if(fabs(distance-_pagingDepth)<.0005)return;
+ _pagingDepth=distance;
  const CGFloat video=distance*12;
  [CATransaction begin];
  [CATransaction setDisableActions:YES];
@@ -1090,6 +1117,7 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
 }
 - (void)pagingInMotion:(BOOL)inMotion {
  if(!_core.paging(inMotion))return;
+ [self updatePlaybackClock];
  if(!inMotion&&!_zoomActive)[self applyPagingDepth:0 direction:0];
  if(inMotion)[self finishHoldBoost:@"paging" restoreRate:YES];
  if(inMotion){[self cancelLoadingIndicator];[_slider stopFollowing];[self stopWatchdog];[_ambient active:NO];}
@@ -1099,7 +1127,7 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
  if(!NSThread.isMainThread){__weak DGFeedCell *weak=self;dispatch_async(dispatch_get_main_queue(),^{[weak active:value];});return;}
  if(value)[self applyPendingPlaybackQuality];
  if(!value){if(_core.state().active)[self stopGalleryMotion];_galleryAutoMotionPage=NSNotFound;_galleryLiveGlass.hidden=YES;}
- BOOL changed=_core.state().active!=value;_core.activate(value);DGUpdateGalleryWake();if(value&&!_core.state().backgroundMode){if(!_work.photo()&&!_player&&!_work.id.empty())[self attach:Obtain(_work,true) position:_core.state().lastPlaybackTime];else if(_work.photo()&&!_musicPlayer)[self attachPhotoSound:_core.state().lastPlaybackTime];}if(value&&!_core.state().paused)[self showLoadingIndicatorIfNeeded];else [self cancelLoadingIndicator];if(!value||_core.state().backgroundMode||_core.state().pagingMotion)[_ambient item:nil imageView:nil];else if(!_work.photo())[_ambient item:_player imageView:nil];[_ambient active:value&&!_core.state().paused&&!_core.state().backgroundMode&&!_core.state().pagingMotion];if(_work.photo()&&value&&!_core.state().backgroundMode)[self loadPhotos];if(_work.photo()&&value&&!_core.state().backgroundMode)[_ambient item:nil imageView:_images.count?_images[MIN((NSUInteger)MAX(0,_photoIndex),_images.count-1)]:_cover];[self syncDanmakuPlayback];if(![_musicAvatar.layer animationForKey:@"album-spin"]){CABasicAnimation *spin=[CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];spin.fromValue=@0;spin.toValue=@(M_PI*2);spin.duration=9;spin.repeatCount=HUGE_VALF;[_musicAvatar.layer addAnimation:spin forKey:@"album-spin"];}DGFreezeLayer(_musicAvatar.layer,!value||_core.state().paused||_core.state().backgroundMode);
+ BOOL changed=_core.state().active!=value;_core.activate(value);[self updatePlaybackClock];DGUpdateGalleryWake();if(value&&!_core.state().backgroundMode){if(!_work.photo()&&!_player&&!_work.id.empty())[self attach:Obtain(_work,true) position:_core.state().lastPlaybackTime];else if(_work.photo()&&!_musicPlayer)[self attachPhotoSound:_core.state().lastPlaybackTime];}if(value&&!_core.state().paused)[self showLoadingIndicatorIfNeeded];else [self cancelLoadingIndicator];if(!value||_core.state().backgroundMode||_core.state().pagingMotion)[_ambient item:nil imageView:nil];else if(!_work.photo())[_ambient item:_player imageView:nil];[_ambient active:value&&!_core.state().paused&&!_core.state().backgroundMode&&!_core.state().pagingMotion];if(_work.photo()&&value&&!_core.state().backgroundMode)[self loadPhotos];if(_work.photo()&&value&&!_core.state().backgroundMode)[_ambient item:nil imageView:_images.count?_images[MIN((NSUInteger)MAX(0,_photoIndex),_images.count-1)]:_cover];[self syncDanmakuPlayback];if(![_musicAvatar.layer animationForKey:@"album-spin"]){CABasicAnimation *spin=[CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];spin.fromValue=@0;spin.toValue=@(M_PI*2);spin.duration=9;spin.repeatCount=HUGE_VALF;[_musicAvatar.layer addAnimation:spin forKey:@"album-spin"];}DGFreezeLayer(_musicAvatar.layer,!value||_core.state().paused||_core.state().backgroundMode);
  if(value&&!_core.state().paused){
   if(_core.state().backgroundMode)return;
   if(_work.photo()&&self.viewedAction&&_core.viewed(0,true,true))self.viewedAction();
@@ -1183,7 +1211,7 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
   }
   [self lock];
   [_boostFeedback prepare];
-  [_boostFeedback impactOccurred];
+  [_boostFeedback impactOccurredWithIntensity:.72];
   [self applyHoldRate:ticket requestedAt:requestedAt];
   return;
  }
@@ -1389,7 +1417,7 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
  const CGFloat maxY=CGRectGetHeight(_playerLayer.bounds)*travel;
  _workZoomOffset.x=std::clamp(_workZoomOffset.x,-maxX,maxX);
  _workZoomOffset.y=std::clamp(_workZoomOffset.y,-maxY,maxY);
- CGAffineTransform zoom=CGAffineTransformMake(_workZoom,0,0,_workZoom,_workZoomOffset.x,_workZoomOffset.y);
+ const CGAffineTransform zoom=CGAffineTransformMake(_workZoom,0,0,_workZoom,_workZoomOffset.x,_workZoomOffset.y);
  [CATransaction begin];
  [CATransaction setDisableActions:YES];
  [_playerLayer setAffineTransform:zoom];
@@ -1398,13 +1426,37 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
  [_photos.layer setAffineTransform:zoom];
  [CATransaction commit];
 }
-- (void)resetWorkZoom {
- if(!_zoomActive)return;
+- (void)resetWorkZoom {[self resetWorkZoomAnimated:NO];}
+- (void)resetWorkZoomAnimated:(BOOL)animated {
+ const BOOL wasZoomed=_zoomActive;
+ if(!wasZoomed&&![_playerLayer animationForKey:@"work-zoom-reset"])return;
+ animated=animated&&wasZoomed&&self.window&&!UIAccessibilityIsReduceMotionEnabled();
+ CALayer *layers[]={_playerLayer,_backgroundStill,_cover.layer,_photos.layer};
+ CATransform3D previous[4];
+ for(NSUInteger i=0;i<4;++i){
+  CALayer *layer=layers[i];
+  previous[i]=layer?(layer.presentationLayer?:layer).transform:CATransform3DIdentity;
+  [layer removeAnimationForKey:@"work-zoom-reset"];
+ }
+ if(!wasZoomed)return;
  _zoomActive=NO;
  _pinching=NO;
  _workZoom=1;
  _workZoomOffset=CGPointZero;
  [self applyWorkZoom];
+ if(animated){
+  const NSTimeInterval duration=DGDuration(.25);
+  CAMediaTimingFunction *curve=DGTiming();
+  for(NSUInteger i=0;i<4;++i){
+   if(!layers[i]||CATransform3DIsIdentity(previous[i]))continue;
+   CABasicAnimation *transition=[CABasicAnimation animationWithKeyPath:@"transform"];
+   transition.fromValue=[NSValue valueWithCATransform3D:previous[i]];
+   transition.toValue=[NSValue valueWithCATransform3D:CATransform3DIdentity];
+   transition.duration=duration;
+   transition.timingFunction=curve;
+   [layers[i] addAnimation:transition forKey:@"work-zoom-reset"];
+  }
+ }
  [self cleanScreen:NO];
  _ambient.hidden=NO;
  _loadingSpinner.alpha=_message.alpha=1;
@@ -1413,7 +1465,16 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
 }
 - (void)beginWorkZoom {
  if(_zoomActive)return;
+ const BOOL restoring=[_playerLayer animationForKey:@"work-zoom-reset"]!=nil;
+ if(restoring){
+  const CGAffineTransform visible=(_playerLayer.presentationLayer?:_playerLayer).affineTransform;
+  _workZoom=MAX(.25,visible.a);
+  _workZoomOffset=CGPointMake(visible.tx,visible.ty);
+  [self resetWorkZoom];
+  [self applyWorkZoom];
+ }
  [self finishHoldBoost:@"zoom" restoreRate:YES];
+ _pagingDepth=0;
  _zoomActive=YES;
  [self cleanScreen:YES];
  _ambient.hidden=YES;
@@ -1495,7 +1556,7 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
  if(gesture.state==UIGestureRecognizerStateBegan)[self openMoreFromCleanShortcut];
 }
 - (void)more {
- if(self.isWorkZoomed){[self resetWorkZoom];return;}
+ if(self.isWorkZoomed){[self resetWorkZoomAnimated:YES];return;}
  if(_cleanShortcutHold.enabled){
   if(self.cleanScreenAction)self.cleanScreenAction();
   return;
@@ -1662,7 +1723,7 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
  _danmakuTimeline.clearEmitted();[_danmaku.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
  [self finishScrubAt:std::isfinite(duration)&&duration>0?_slider.value*duration:NAN];
 }
-- (void)settingsChanged {[self updatePlaybackControlsGlass];[self updateCleanShortcut];_fill=[NSUserDefaults.standardUserDefaults boolForKey:@"douglass.fillPortrait"];[self applyVideoGravity];DGConfigureVideoAudioSession();[self setNeedsLayout];[self emojiReady];BOOL state=DGBackgroundAudioEnabled();if(_backgroundSoundState!=state){_backgroundSoundState=state;[UIView transitionWithView:_fillButton duration:.25 options:UIViewAnimationOptionTransitionCrossDissolve animations:^{[self->_fillButton setImage:[UIImage systemImageNamed:state?@"headphones.circle.fill":@"headphones"] forState:UIControlStateNormal];} completion:nil];[UIView animateWithDuration:.12 animations:^{self->_fillButton.transform=CGAffineTransformMakeScale(1.15,1.15);} completion:^(BOOL done){[UIView animateWithDuration:.18 animations:^{self->_fillButton.transform=CGAffineTransformIdentity;}];}];}else [_fillButton setImage:[UIImage systemImageNamed:state?@"headphones.circle.fill":@"headphones"] forState:UIControlStateNormal];id enabled=[NSUserDefaults.standardUserDefaults objectForKey:@"douglass.danmaku"];_danmaku.hidden=_cleanScreen||(enabled&&![enabled boolValue]);if(_danmaku.hidden)[_danmaku.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];if(_core.state().active&&!_core.state().paused&&!_core.boost.active()){if(fabs(_player.rate-_core.state().rate)>.01&&_player.rate>0){_player.rate=_core.state().rate;}if(fabs(_musicPlayer.rate-_core.state().rate)>.01&&_musicPlayer.rate>0)_musicPlayer.rate=_core.state().rate;}}
+- (void)settingsChanged {[self updatePlaybackControlsGlass];[self updateCleanShortcut];_fill=[NSUserDefaults.standardUserDefaults boolForKey:@"douglass.fillPortrait"];[self applyVideoGravityAnimated:YES];DGConfigureVideoAudioSession();[self setNeedsLayout];[self emojiReady];BOOL state=DGBackgroundAudioEnabled();if(_backgroundSoundState!=state){_backgroundSoundState=state;[UIView transitionWithView:_fillButton duration:.25 options:UIViewAnimationOptionTransitionCrossDissolve animations:^{[self->_fillButton setImage:[UIImage systemImageNamed:state?@"headphones.circle.fill":@"headphones"] forState:UIControlStateNormal];} completion:nil];[UIView animateWithDuration:.12 animations:^{self->_fillButton.transform=CGAffineTransformMakeScale(1.15,1.15);} completion:^(BOOL done){[UIView animateWithDuration:.18 animations:^{self->_fillButton.transform=CGAffineTransformIdentity;}];}];}else [_fillButton setImage:[UIImage systemImageNamed:state?@"headphones.circle.fill":@"headphones"] forState:UIControlStateNormal];id enabled=[NSUserDefaults.standardUserDefaults objectForKey:@"douglass.danmaku"];_danmaku.hidden=_cleanScreen||(enabled&&![enabled boolValue]);if(_danmaku.hidden)[_danmaku.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];if(_core.state().active&&!_core.state().paused&&!_core.boost.active()){if(fabs(_player.rate-_core.state().rate)>.01&&_player.rate>0){_player.rate=_core.state().rate;}if(fabs(_musicPlayer.rate-_core.state().rate)>.01&&_musicPlayer.rate>0)_musicPlayer.rate=_core.state().rate;}}
 - (void)updatePlaybackControlsGlass {
     NSNumber *preference=[NSUserDefaults.standardUserDefaults objectForKey:DGPlaybackControlsGlassKey];
     const BOOL enabled=!preference||preference.boolValue;

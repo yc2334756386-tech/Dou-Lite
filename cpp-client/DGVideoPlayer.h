@@ -7,9 +7,11 @@
 @interface DGVideoLayer : CALayer
 @property(nonatomic,weak) DGVideoPlayer *player;
 @property(nonatomic,readonly) BOOL readyForDisplay;
+@property(nonatomic,copy) dispatch_block_t presentationSizeChanged;
 @property(nonatomic,copy) NSString *videoGravity;
 @property(nonatomic,readonly) CGRect videoRect;
 - (void)setTransitionVideoRect:(CGRect)rect;
+- (void)setVideoGravity:(NSString *)gravity animated:(BOOL)animated;
 @end
 
 // SGPlayer supplies decoded video. The display timebase remains continuous

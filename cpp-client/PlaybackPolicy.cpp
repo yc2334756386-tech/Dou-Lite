@@ -22,16 +22,16 @@ std::uint64_t HoldBoost::begin(double originY, double maximum) noexcept {
     target_ = applied_ = startingRate;
     return ++ticket_;
 }
-std::optional<HoldTierChange> HoldBoost::move(double y) noexcept {
+std::optional<HoldRateChange> HoldBoost::move(double y) noexcept {
     if (!active_ || !std::isfinite(y)) return std::nullopt;
     const double upward = originY_ - y;
     const double requested = holdRate(upward, maximum_, target_);
     if (std::abs(requested - target_) < .01) return std::nullopt;
     if (waiting_) {
         target_ = requested;
-        return std::nullopt;
+        return HoldRateChange{applied_, requested, applied_, upward, ticket_};
     }
-    const HoldTierChange change{target_, requested, applied_, upward, ++ticket_};
+    const HoldRateChange change{target_, requested, applied_, upward, ++ticket_};
     target_ = requested;
     return change;
 }

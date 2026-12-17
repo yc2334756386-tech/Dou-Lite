@@ -9,7 +9,7 @@ enum class PlaybackActivity { paused,waiting,playing };
 bool playbackAtEnd(double position,double duration) noexcept;
 std::optional<std::size_t> cycleQueueIndex(std::size_t index, std::size_t count, bool forward) noexcept;
 
-struct HoldTierChange {
+struct HoldRateChange {
     double previousTarget, requestedRate, appliedRate, upward;
     std::uint64_t ticket;
 };
@@ -17,7 +17,7 @@ class HoldBoost {
 public:
     static constexpr double startingRate = 1.5;
     std::uint64_t begin(double originY, double maximum) noexcept;
-    std::optional<HoldTierChange> move(double y) noexcept;
+    std::optional<HoldRateChange> move(double y) noexcept;
     std::optional<double> apply(std::uint64_t ticket, double currentRate,
                                 double buffered, double remaining) noexcept;
     std::optional<double> pendingRate(std::uint64_t ticket) const noexcept;

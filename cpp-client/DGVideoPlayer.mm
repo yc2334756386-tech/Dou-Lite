@@ -3,6 +3,7 @@
 #import "DGDiagnostics.h"
 #import "SGPlayer.h"
 #import "SGClock+Internal.h"
+#import "SGPlayerItem+Internal.h"
 #include <cmath>
 #include <cstring>
 extern "C" {
@@ -10,12 +11,14 @@ extern "C" {
 }
 
 NSNotificationName const DGVideoDidPlayToEnd=@"DGVideoDidPlayToEnd";
+NSNotificationName const DGVideoForegroundFrameReady=@"DGVideoForegroundFrameReady";
 
 @interface SGPlayer (DGClockAccess)
 - (SGClock *)clock;
 @end
 
 @interface DGVideoLayer ()
+@property(nonatomic,readonly) AVSampleBufferDisplayLayer *sampleLayer;
 @property(nonatomic,readwrite) BOOL readyForDisplay;
 @end
 
@@ -86,7 +89,8 @@ NSNotificationName const DGVideoDidPlayToEnd=@"DGVideoDidPlayToEnd";
     void (^_preroll)(BOOL);
     void (^_seek)(BOOL);
     NSUInteger _seekRevision;
-    BOOL _closed,_ended,_seekDemuxed;
+    BOOL _closed,_ended,_seekDemuxed,_displaySuspended,_awaitingForegroundFrame;
+    CMTime _foregroundMinimum;
     float _rate;
 }
 - (instancetype)initWithAsset:(AVURLAsset *)asset {
@@ -106,7 +110,7 @@ NSNotificationName const DGVideoDidPlayToEnd=@"DGVideoDidPlayToEnd";
         __weak DGVideoPlayer *weak=self;
         _player.videoRenderer.frameOutput=^(SGVideoFrame *frame){
             DGVideoPlayer *player=weak;
-            if(!player||player->_closed||(!player->_seekDemuxed&&player->_seek))return;
+            if(!player||player->_closed||player->_displaySuspended||(!player->_seekDemuxed&&player->_seek))return;
             if(![player useFrame:frame])return;
             [player presentCurrentFrame];
             [player finishPreroll:YES];
@@ -128,6 +132,10 @@ NSNotificationName const DGVideoDidPlayToEnd=@"DGVideoDidPlayToEnd";
 }
 - (CMTime)duration {return _player?_player.timeInfo.duration:kCMTimeInvalid;}
 - (CGSize)presentationSize {return _presentationSize;}
+- (NSError *)error {return _player.error;}
+- (BOOL)hasAudio {return [_player.currentItem isAvailable:SGMediaTypeAudio];}
+- (void)setMuted:(BOOL)muted {_player.audioRenderer.volume=muted?0:1;}
+- (BOOL)muted {return _player.audioRenderer.volume==0;}
 - (float)rate {return _rate;}
 - (double)bufferedAhead {
     const double seconds=CMTimeGetSeconds(_player.timeInfo.cached);
@@ -189,6 +197,7 @@ NSNotificationName const DGVideoDidPlayToEnd=@"DGVideoDidPlayToEnd";
     }
     [self updateStatus];
 }
+- (void)play {self.rate=1;}
 - (void)pause {self.rate=0;}
 - (void)seekToTime:(CMTime)time completionHandler:(void (^)(BOOL))completion {
     [self cancelPendingSeeks];
@@ -199,6 +208,7 @@ NSNotificationName const DGVideoDidPlayToEnd=@"DGVideoDidPlayToEnd";
     _seek=completion ?: ^(BOOL finished){};
     _seekPosition=time;
     _ended=NO;
+    _awaitingForegroundFrame=NO;
     _seekDemuxed=NO;
     const NSUInteger revision=++_seekRevision;
     __weak DGVideoPlayer *weak=self;
@@ -209,6 +219,7 @@ NSNotificationName const DGVideoDidPlayToEnd=@"DGVideoDidPlayToEnd";
         player->_seekDemuxed=YES;
         player->_seekPosition=CMTIME_IS_NUMERIC(actual)?actual:time;
         [player.displayLayer.sampleLayer flush];
+        if(![player->_player.currentItem isAvailable:SGMediaTypeVideo])[player finishSeek:YES];
     }];
     if(!accepted){[self finishSeek:NO];return;}
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,11*NSEC_PER_SEC),dispatch_get_main_queue(),^{
@@ -227,10 +238,32 @@ NSNotificationName const DGVideoDidPlayToEnd=@"DGVideoDidPlayToEnd";
     ++_seekRevision;
     [self finishSeek:NO];
 }
+- (BOOL)awaitingForegroundFrame {return _awaitingForegroundFrame;}
+- (void)suspendVideoDisplay {
+    _displaySuspended=YES;
+}
+- (void)resumeVideoDisplay {
+    if(!_displaySuspended)return;
+    _displaySuspended=NO;
+    if(!_rate||!self.displayLayer){
+        _awaitingForegroundFrame=NO;
+        return;
+    }
+    const CMTime current=self.currentTime;
+    const double lag=CMTimeGetSeconds(CMTimeSubtract(current,_frameTime));
+    if(std::isfinite(lag)&&lag<=.12){
+        [self presentCurrentFrame];
+        return;
+    }
+    _foregroundMinimum=CMTimeSubtract(current,CMTimeMakeWithSeconds(.10,600));
+    _awaitingForegroundFrame=YES;
+    [self.displayLayer.sampleLayer flush];
+}
 - (void)presentCurrentFrame {
     DGVideoLayer *layer=self.displayLayer;
-    if(!_frame||!layer)return;
-    if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive&&!self.displaysInBackground)return;
+    if(!_frame||!layer||_displaySuspended)return;
+    if(_awaitingForegroundFrame&&CMTimeCompare(_frameTime,_foregroundMinimum)<0)return;
+    if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
     AVSampleBufferDisplayLayer *display=layer.sampleLayer;
     if(display.status==AVQueuedSampleBufferRenderingStatusFailed)[display flush];
     if(!display.readyForMoreMediaData)return;
@@ -245,6 +278,10 @@ NSNotificationName const DGVideoDidPlayToEnd=@"DGVideoDidPlayToEnd";
     [display enqueueSampleBuffer:sample];
     CFRelease(sample);
     if(!layer.readyForDisplay)layer.readyForDisplay=YES;
+    if(_awaitingForegroundFrame){
+        _awaitingForegroundFrame=NO;
+        [NSNotificationCenter.defaultCenter postNotificationName:DGVideoForegroundFrameReady object:self];
+    }
 }
 - (BOOL)useFrame:(SGVideoFrame *)frame {
     CVPixelBufferRef pixel=frame.pixelBuffer;

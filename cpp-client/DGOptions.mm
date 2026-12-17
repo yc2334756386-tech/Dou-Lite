@@ -129,7 +129,7 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
   @{@"title":@"关于",@"rows":@[Action(@"当前版本的更新日志",@"currentChangelog",@""),Action(@"检查更新",@"checkUpdate",@"查看可用的新版本"),Action(@"立刻同步公告",@"syncAnnouncement",@"获取最新公告")]},
   @{@"title":@"公告与更新测试",@"rows":@[
     Switch(@"启动时获取公告",@"douglass.news.test.launchAnnouncement",@"完全退出后重新打开 App 时显示测试公告",NO),
-    Switch(@"测试更新窗口",@"douglass.news.test.inAppUpdate",@"开启后在更多设置内预览",NO),
+    Switch(@"测试更新提醒",@"douglass.news.test.inAppUpdate",@"开启后返回作品可看到红点，再打开更多设置可预览更新窗口",NO),
     Switch(@"应用内获取公告",@"douglass.news.test.inAppAnnouncement",@"开启后约 3 秒显示测试公告和音效按钮",NO)]},
   @{@"title":@"诊断日志",@"rows":@[Switch(@"启用日志",@"douglass.diagnostics",@"记录应用运行、内存和长按变速诊断",NO),Action(@"查看日志",@"logsView",@"在应用内查看最近记录"),Action(@"导出日志",@"logsExport",@"通过系统分享面板保存到文件"),Action(@"清空日志目录",@"logsClear",@"")]}
  ];

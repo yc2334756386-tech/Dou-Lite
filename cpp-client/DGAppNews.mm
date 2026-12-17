@@ -596,8 +596,11 @@ BOOL DGHasPendingAnnouncement(void) {
     return (fingerprint.length&&![fingerprint isEqualToString:[NSUserDefaults.standardUserDefaults stringForKey:SeenAnnouncement]])||
         [store.pendingTests containsObject:LaunchAnnouncementTest]||[store.pendingTests containsObject:InAppAnnouncementTest];
 }
+static BOOL UpdatePreviewEnabled(void) {
+    return [NSUserDefaults.standardUserDefaults boolForKey:InAppUpdateTest];
+}
 BOOL DGHasAppUpdate(void) {
-    return IsUpdate(StringValue(News().content[@"tag"]));
+    return UpdatePreviewEnabled()||IsUpdate(StringValue(News().content[@"tag"]));
 }
 static BOOL PresentPage(UIViewController *host,DGNewsPage *page) {
     DGNewsStore *store=News();
@@ -624,34 +627,30 @@ static BOOL PresentAnnouncement(UIViewController *host,BOOL manual) {
     page.baseURL=[NSURL URLWithString:StringValue(News().content[@"announcementBase"])];
     return PresentPage(host,page);
 }
-static BOOL PresentUpdate(UIViewController *host) {
+static BOOL PresentUpdate(UIViewController *host,BOOL preview) {
     DGNewsStore *store=News();
     NSString *tag=StringValue(store.content[@"tag"]);
-    if(!IsUpdate(tag))return NO;
+    if(!preview&&!IsUpdate(tag))return NO;
     DGNewsPage *page=[DGNewsPage new];
     page.updatePrompt=YES;
-    page.title=[@"新版本 " stringByAppendingString:[tag hasPrefix:@"v"]?[tag substringFromIndex:1]:tag];
+    page.title=preview?@"测试新版本":[@"新版本 " stringByAppendingString:[tag hasPrefix:@"v"]?[tag substringFromIndex:1]:tag];
     page.message=[@"当前版本 " stringByAppendingString:InstalledVersion()];
-    page.body=StringValue(store.content[@"notes"]);
+    page.body=preview?@"- 这是更新提醒预览。\n- 在更多设置关闭「测试更新提醒」即可结束预览。":StringValue(store.content[@"notes"]);
     if(!page.body.length)page.body=@"暂无更新说明。";
-    page.download=StringValue(store.content[@"download"]);
-    page.baseURL=[NSURL URLWithString:StringValue(store.content[@"releaseBase"])];
+    page.download=preview?ReleasesPage:StringValue(store.content[@"download"]);
+    page.baseURL=[NSURL URLWithString:preview?ReleasesPage:StringValue(store.content[@"releaseBase"])];
     return PresentPage(host,page);
 }
-static BOOL PresentTest(UIViewController *host, BOOL allowUpdate) {
+static BOOL PresentAnnouncementTest(UIViewController *host) {
     DGNewsStore *store=News();
     for(NSString *key in store.pendingTests.array){
         if(![NSUserDefaults.standardUserDefaults boolForKey:key]){[store.pendingTests removeObject:key];continue;}
-        const BOOL announcement=[key isEqualToString:LaunchAnnouncementTest]||[key isEqualToString:InAppAnnouncementTest];
-        if(!announcement&&!allowUpdate)continue;
         const BOOL launch=[key isEqualToString:LaunchAnnouncementTest];
         DGNewsPage *page=[DGNewsPage new];
-        page.updatePrompt=!announcement;
-        page.announcement=announcement;
-        page.title=announcement?@"测试公告":@"测试新版本";
+        page.announcement=YES;
+        page.title=@"测试公告";
         page.message=launch?@"打开 App 时获取":@"在 App 内获取";
-        page.body=announcement
-            ?@"<p>点下面的按钮，测试网页互动和音效。</p>"
+        page.body=@"<p>点下面的按钮，测试网页互动和音效。</p>"
               "<button id='sound' style='font:inherit;padding:10px 16px'>播放测试音效</button><p id='result'></p>"
               "<script>let audio;document.getElementById('sound').onclick=async()=>{"
               "let result=document.getElementById('result');result.textContent='已收到点击';"
@@ -661,9 +660,7 @@ static BOOL PresentTest(UIViewController *host, BOOL allowUpdate) {
               "gain.gain.exponentialRampToValueAtTime(.001,audio.currentTime+.24);"
               "tone.connect(gain);gain.connect(audio.destination);tone.start();tone.stop(audio.currentTime+.25);"
               "result.textContent='已收到点击并播放音效';}"
-              "catch(e){result.textContent='点击正常，音效播放失败';}};</script>"
-            :@"## 测试更新日志\n- 已收到模拟的新版本。\n- 关闭窗口可继续播放刚才的作品。";
-        if(!announcement)page.download=ReleasesPage;
+              "catch(e){result.textContent='点击正常，音效播放失败';}};</script>";
         if(!PresentPage(host,page))return NO;
         [store.pendingTests removeObject:key];
         return YES;
@@ -698,22 +695,23 @@ void DGStopAppNews(void) {
 }
 BOOL DGPresentAppNewsIfNeeded(UIViewController *host) {
     if(News().page||!CanPresent(host))return NO;
-    return PresentTest(host,NO)||PresentAnnouncement(host,NO);
+    return PresentAnnouncementTest(host)||PresentAnnouncement(host,NO);
 }
 void DGAppNewsTestChanged(NSString *key,UIViewController *host) {
     DGNewsStore *store=News();
     [store.pendingTests removeObject:key];
-    if(![key isEqualToString:InAppAnnouncementTest]&&![key isEqualToString:InAppUpdateTest])return;
+    if([key isEqualToString:InAppUpdateTest]){
+        [NSNotificationCenter.defaultCenter postNotificationName:DGAppNewsChanged object:nil];
+        return;
+    }
+    if(![key isEqualToString:InAppAnnouncementTest])return;
     if(![NSUserDefaults.standardUserDefaults boolForKey:key])return;
     NSTimer *foreground=store.timer;
     __weak UIViewController *weak=host;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC),dispatch_get_main_queue(),^{
         if(!foreground||store.timer!=foreground||![NSUserDefaults.standardUserDefaults boolForKey:key])return;
         [store.pendingTests addObject:key];
-        if(!PresentTest(weak,YES)){
-            if([key isEqualToString:InAppUpdateTest])[store.pendingTests removeObject:key];
-            else [NSNotificationCenter.defaultCenter postNotificationName:DGAppNewsChanged object:nil];
-        }
+        if(!PresentAnnouncementTest(weak))[NSNotificationCenter.defaultCenter postNotificationName:DGAppNewsChanged object:nil];
     });
 }
 void DGSyncAnnouncement(UIViewController *host) {
@@ -764,17 +762,17 @@ void DGCheckAppUpdate(UIViewController *host) {
     [News() refreshRelease:^(BOOL loaded){
         UIViewController *page=weak;
         if(!CanPresent(page))return;
-        if(PresentUpdate(page))return;
+        if(PresentUpdate(page,NO))return;
         DGToast(page,loaded?@"当前已是最新版本":@"暂时无法检查更新，请稍后再试");
     }];
 }
 void DGPresentSettingsUpdate(UIViewController *host) {
-    if(!CanPresent(host)||PresentUpdate(host))return;
+    if(!CanPresent(host)||PresentUpdate(host,UpdatePreviewEnabled()))return;
     DGNewsStore *store=News();
     if(!store.refreshingRelease&&NSProcessInfo.processInfo.systemUptime-store.releaseCheckedAt<30)return;
     __weak UIViewController *weak=host;
     [store refreshRelease:^(BOOL loaded){
         UIViewController *page=weak;
-        if(loaded&&CanPresent(page))PresentUpdate(page);
+        if(loaded&&CanPresent(page))PresentUpdate(page,UpdatePreviewEnabled());
     }];
 }

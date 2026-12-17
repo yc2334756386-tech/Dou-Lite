@@ -131,6 +131,7 @@ static CGFloat DGWorkTileWidth(CGFloat width, NSUInteger columns) {
     UILabel *_liveBadge;
     UIImageView *_playBadge;
     BOOL _recordHasLivePhoto;
+    CGPoint _touchOrigin;
 }
 - (instancetype)initWithFrame:(CGRect)frame{if((self=[super initWithFrame:frame])){_poster=[DGImage new];_poster.maximumPixelSize=480;_poster.lowPriority=YES;_poster.contentMode=UIViewContentModeScaleAspectFill;_poster.clipsToBounds=YES;_poster.layer.cornerRadius=8;_poster.backgroundColor=UIColor.secondarySystemFillColor;[self addSubview:_poster];_caption=Label(11,UIFontWeightMedium);_caption.numberOfLines=2;_caption.textColor=UIColor.whiteColor;_caption.backgroundColor=[UIColor colorWithWhite:0 alpha:.32];_caption.layer.cornerRadius=4;_caption.clipsToBounds=YES;_caption.layer.shadowColor=UIColor.blackColor.CGColor;_caption.layer.shadowOpacity=.75;_caption.layer.shadowRadius=2;_caption.layer.shadowOffset=CGSizeMake(0,1);[_poster addSubview:_caption];_likes=Label(11,UIFontWeightSemibold);_likes.textColor=UIColor.whiteColor;_likes.backgroundColor=UIColor.clearColor;_likes.layer.shadowColor=UIColor.blackColor.CGColor;_likes.layer.shadowOpacity=.8;_likes.layer.shadowRadius=2;_likes.layer.shadowOffset=CGSizeMake(0,1);_likes.layer.cornerRadius=4;_likes.clipsToBounds=NO;[_poster addSubview:_likes];_author=Label(11,UIFontWeightSemibold);_author.lineBreakMode=NSLineBreakByTruncatingTail;[self addSubview:_author];
     _authorAvatar=[DGImage new];
@@ -144,6 +145,18 @@ static CGFloat DGWorkTileWidth(CGFloat width, NSUInteger columns) {
     _authorAvatar.placeholderImage=[UIImage systemImageNamed:@"person.crop.circle.fill"];
     [self addSubview:_authorAvatar];
     _date=Label(10,UIFontWeightRegular);_date.textColor=UIColor.secondaryLabelColor;[self addSubview:_date];_badge=Label(10,UIFontWeightSemibold);_badge.textAlignment=NSTextAlignmentCenter;_badge.textColor=UIColor.whiteColor;_badge.backgroundColor=[UIColor colorWithWhite:0 alpha:.4];_badge.layer.cornerRadius=5;_badge.clipsToBounds=YES;[_poster addSubview:_badge];_recent=Label(10,UIFontWeightSemibold);_recent.text=@"刚刚看过";_recent.backgroundColor=[UIColor colorWithRed:.08 green:.36 blue:.38 alpha:.94];_recent.textColor=UIColor.whiteColor;[_poster addSubview:_recent];_newBadge=Label(11,UIFontWeightBold);_newBadge.text=@"新";_newBadge.textAlignment=NSTextAlignmentCenter;_newBadge.textColor=UIColor.whiteColor;_newBadge.backgroundColor=UIColor.systemPinkColor;_newBadge.layer.cornerRadius=5;_newBadge.clipsToBounds=YES;[_poster addSubview:_newBadge];_pinnedBadge=Label(10,UIFontWeightSemibold);_pinnedBadge.text=@"置顶";_pinnedBadge.textAlignment=NSTextAlignmentCenter;_pinnedBadge.textColor=UIColor.whiteColor;_pinnedBadge.backgroundColor=UIColor.systemPinkColor;_pinnedBadge.layer.cornerRadius=4;_pinnedBadge.clipsToBounds=YES;[_poster addSubview:_pinnedBadge];}return self;}
+- (BOOL)beginTracking:(UITouch *)touch withEvent:(UIEvent *)event {
+    _touchOrigin=[touch locationInView:self.window];
+    return [super beginTracking:touch withEvent:event];
+}
+- (BOOL)continueTracking:(UITouch *)touch withEvent:(UIEvent *)event {
+    CGPoint point=[touch locationInView:self.window];
+    if(hypot(point.x-_touchOrigin.x,point.y-_touchOrigin.y)>8){
+        [self cancelTrackingWithEvent:event];
+        return NO;
+    }
+    return [super continueTracking:touch withEvent:event];
+}
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat w=self.bounds.size.width,h=self.bounds.size.height;
@@ -731,6 +744,8 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     UIImpactFeedbackGenerator *_avatarFeedback;
     UIImageView *_blurredAvatar;
     UIView *_avatarIslandTint;
+    CAGradientLayer *_avatarIslandShade;
+    UILabel *_profileNavigationTitle;
     UIImage *_avatarBlurSource;
     CADisplayLink *_avatarSnapClock;
     CFTimeInterval _avatarSnapStartedAt;
@@ -767,7 +782,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     BOOL _locateKeywordResult,_aligningReturnSource,_workCountsChanged;NSArray<NSDictionary *> *_filteredWorks;__weak UIViewController *_zoomPlayer;__weak UIView *_returnSource;NSString *_returnSourceID;
     NSArray<NSDictionary *> *_displayRecords;BOOL _displayPeople,_displayMusic,_pageQueued;NSMutableArray<NSDictionary *> *_records;NSMutableSet<NSString *> *_ids,*_detailRequested;
     NSDictionary *_person;NSString *_query;douglass::CursorPage _page;BOOL _own,_loading,_failed,_locateFound,_profileLoading;
-    NSString *_lastQueueID;BOOL _lastQueuePlaying,_restoreListPosition;NSUInteger _generation,_seekPages;NSInteger _selectedTab;AVPlayer *_audio;id _audioEnd;
+    NSString *_lastQueueID;BOOL _lastQueuePlaying,_restoreListPosition;NSUInteger _generation,_seekPages;NSInteger _selectedTab;
     douglass::SearchIndex _listIndex;douglass::SearchIndexChanges _indexChanges;DGHistoryStore *_history;BOOL _historyQueued;
     douglass::ListPresentation _displayList;NSUInteger _libraryRequest;BOOL _listReloadDeferred;
 }
@@ -1013,7 +1028,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     const CGFloat width=CGRectGetWidth(_header.bounds);
     const CGFloat top=self.view.window.safeAreaInsets.top;
     const CGFloat offset=MAX(0,_table.contentOffset.y);
-    const BOOL island=top>=51&&self.traitCollection.userInterfaceIdiom==UIUserInterfaceIdiomPhone;
+    const BOOL island=top>=51&&width<self.view.bounds.size.height&&self.traitCollection.userInterfaceIdiom==UIUserInterfaceIdiomPhone;
     const auto motion=douglass::profileAvatarLayout(width,_artworkHeight,top,offset);
     const BOOL compact=offset>=motion.compactAt-(_avatarCompact?8:1);
     if(compact!=_avatarCompact){
@@ -1030,9 +1045,13 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     }
     const CGFloat mid=width*.5;
     const CGRect photo=CGRectMake(mid-motion.width*.5,offset+motion.top,motion.width,motion.height);
-    const CGFloat fade=std::clamp((motion.merge-.78)/.22,0.,1.);
-    const CGFloat blur=std::clamp((motion.merge-.06)/.40,0.,1.);
-    const CGFloat darken=std::clamp((motion.merge-.34)/.40,0.,1.);
+    const auto ease=[](CGFloat start,CGFloat end,CGFloat value){
+        const CGFloat progress=std::clamp((value-start)/(end-start),0.,1.);
+        return progress*progress*(3.-2.*progress);
+    };
+    const CGFloat fade=ease(.78,1.,motion.merge);
+    const CGFloat blur=ease(.03,.50,motion.merge);
+    const CGFloat darken=ease(.24,.84,motion.merge);
     const BOOL showIslandMotion=island&&!UIAccessibilityIsReduceMotionEnabled();
     if(motion.merge>0&&_avatar.image!=_avatarBlurSource)[self prepareBlurredAvatar:_avatar.image];
     [CATransaction begin];
@@ -1040,9 +1059,11 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     _avatar.frame=photo;
     _avatar.layer.cornerRadius=motion.corner;
     _blurredAvatar.frame=_avatar.bounds;
-    _blurredAvatar.alpha=UIAccessibilityIsReduceTransparencyEnabled()?0:blur*.55;
+    _blurredAvatar.alpha=UIAccessibilityIsReduceTransparencyEnabled()?0:blur*.90;
     _avatarIslandTint.frame=_avatar.bounds;
-    _avatarIslandTint.alpha=showIslandMotion?darken*darken*(3.-2.*darken):0;
+    _avatarIslandTint.alpha=showIslandMotion?darken*.94:0;
+    _avatarIslandShade.frame=_avatar.bounds;
+    _avatarIslandShade.opacity=showIslandMotion?ease(.14,.65,motion.merge):0;
     if(!_avatarFlight)_avatar.alpha=showIslandMotion?1:1-fade;
     _avatar.hidden=motion.merge>=1;
     _profileShade.frame=photo;
@@ -1057,42 +1078,59 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     _followingButton.center=CGPointMake(x+groupWidth-CGRectGetWidth(_followingButton.bounds)*.5,_artworkHeight-27);
     const CGFloat nameWidth=CGRectGetWidth(_name.bounds);
     _name.center=CGPointMake(20+nameWidth*.5+motion.shrink*(mid-20-nameWidth*.5),_artworkHeight-44-CGRectGetHeight(_name.bounds)*.5);
-    _name.alpha=_stats.alpha=_followingButton.alpha=1-fade;
+    // Keep the identity directly below the avatar while the header collapses.
+    // The name fades into the navigation title only when they overlap.
+    const CGFloat identity=ease(.63,1.,motion.shrink);
+    const CGFloat titleBlend=ease(.75,.99,motion.merge);
+    const CGFloat nameScale=std::lerp(std::lerp(1.,.91,identity),.72,motion.merge);
+    const CGFloat detailScale=std::lerp(1.,.77,motion.merge);
+    const CGFloat visibleAvatarBottom=MAX(offset+top*.72,CGRectGetMaxY(photo));
+    const CGFloat nameY=MAX(offset+top+17.,visibleAvatarBottom+6+CGRectGetHeight(_name.bounds)*nameScale*.5);
+    _name.center=CGPointMake(std::lerp(_name.center.x,mid,identity),
+                            std::lerp(_name.center.y,nameY,identity));
+    const CGFloat detailY=_name.center.y+CGRectGetHeight(_name.bounds)*nameScale*.5+9*detailScale;
+    _stats.center=CGPointMake(std::lerp(_stats.center.x,mid+(_stats.center.x-mid)*detailScale,identity),
+                             std::lerp(_stats.center.y,detailY,identity));
+    _followingButton.center=CGPointMake(mid+(_followingButton.center.x-mid)*detailScale,
+                                        std::lerp(_followingButton.center.y,detailY,identity));
+    _name.transform=CGAffineTransformMakeScale(nameScale,nameScale);
+    _stats.transform=_followingButton.transform=CGAffineTransformMakeScale(detailScale,detailScale);
+    _name.alpha=1-titleBlend;
+    _stats.alpha=_followingButton.alpha=1-ease(.80,1.,motion.merge);
+    if(![_profileNavigationTitle.text isEqualToString:self.title])_profileNavigationTitle.text=self.title;
+    _profileNavigationTitle.alpha=titleBlend;
 
-    const CGFloat islandRoot=offset+top*.61;
-    const CGFloat islandEdge=offset+top*.74;
-    const CGFloat avatarCenter=CGRectGetMidY(photo);
-    _islandBridge.hidden=!showIslandMotion||motion.merge<=0||avatarCenter<=islandRoot;
+    // Attach below the island and to the avatar's upper arc. The middle
+    // widens with contact, so both edges read as a single curved silhouette.
+    const CGFloat islandBottom=offset+top*.75;
+    const CGFloat rootY=islandBottom-2;
+    const CGFloat radius=motion.width*.5;
+    const CGFloat center=CGRectGetMidY(photo);
+    const CGFloat gap=CGRectGetMinY(photo)-islandBottom;
+    const CGFloat connected=ease(0.,.30,motion.merge)*(1-ease(.88,1.,motion.merge));
+    _islandBridge.hidden=!showIslandMotion||connected<=0||gap>radius*.72||CGRectGetMaxY(photo)<=islandBottom;
     if(!_islandBridge.hidden){
-        const CGFloat radius=motion.width*.5;
-        const CGFloat avatarEdge=CGRectGetMinY(photo);
-        const CGFloat meeting=std::clamp((islandEdge+avatarEdge)*.5,islandRoot,avatarCenter);
-        const CGFloat emerge=std::clamp(motion.merge/.12,0.,1.);
-        const CGFloat reach=std::clamp((motion.merge-.12)/.29,0.,1.);
-        const CGFloat join=std::clamp((motion.merge-.41)/.23,0.,1.);
-        const CGFloat islandShoulder=std::lerp(34.,MIN(34.,radius+14.),join);
-        const CGFloat avatarShoulder=radius*.99;
-        const CGFloat waist=MIN(16.,radius*.88)*join;
-        UIBezierPath *path=[UIBezierPath bezierPath];
-        // Both ends grow from inside their silhouettes. Their tips meet at the
-        // same point and widen together as the avatar moves into the cutout.
-        const auto extend=[&](CGFloat root,CGFloat tip,CGFloat shoulder){
-            const CGFloat rounded=std::lerp(root,tip,.87);
-            [path moveToPoint:CGPointMake(mid-shoulder,root)];
-            [path addCurveToPoint:CGPointMake(mid-waist,tip)
-                   controlPoint1:CGPointMake(mid-shoulder*.51,root)
-                   controlPoint2:CGPointMake(mid-MAX(waist,shoulder*.44),rounded)];
-            [path addLineToPoint:CGPointMake(mid+waist,tip)];
-            [path addCurveToPoint:CGPointMake(mid+shoulder,root)
-                   controlPoint1:CGPointMake(mid+MAX(waist,shoulder*.44),rounded)
-                   controlPoint2:CGPointMake(mid+shoulder*.51,root)];
-            [path closePath];
-        };
-        extend(islandRoot,std::lerp(std::lerp(islandRoot,islandEdge,emerge),meeting,reach),islandShoulder);
-        extend(avatarCenter,std::lerp(std::lerp(avatarCenter,avatarEdge,emerge),meeting,reach),avatarShoulder);
+        const CGFloat swell=ease(.09,.64,motion.merge);
+        const CGFloat angle=std::lerp(.38,1.10,swell);
+        const CGFloat shoulder=std::lerp(radius*.53,MIN(34.,radius+11.),swell);
+        const CGFloat circleX=radius*std::sin(angle);
+        const CGFloat circleY=MAX(rootY,center-radius*std::cos(angle));
+        const CGFloat length=MAX(0.,circleY-rootY);
+        const CGFloat waist=std::lerp(circleX*.60,circleX*.94,swell);
+        UIBezierPath *neck=[UIBezierPath bezierPath];
+        [neck moveToPoint:CGPointMake(mid-shoulder,rootY)];
+        [neck addCurveToPoint:CGPointMake(mid-circleX,circleY)
+                controlPoint1:CGPointMake(mid-waist,rootY+1)
+                controlPoint2:CGPointMake(mid-waist,rootY+length*.55)];
+        [neck addQuadCurveToPoint:CGPointMake(mid+circleX,circleY)
+                    controlPoint:CGPointMake(mid,center+MIN(3.,radius*.12))];
+        [neck addCurveToPoint:CGPointMake(mid+shoulder,rootY)
+                controlPoint1:CGPointMake(mid+waist,rootY+length*.55)
+                controlPoint2:CGPointMake(mid+waist,rootY+1)];
+        [neck closePath];
         _islandBridge.frame=_header.bounds;
-        _islandBridge.path=path.CGPath;
-        _islandBridge.opacity=MIN(1.,motion.merge*8.);
+        _islandBridge.path=neck.CGPath;
+        _islandBridge.opacity=connected;
     }
     [CATransaction commit];
 }
@@ -1281,7 +1319,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
  } completion:^(id<UIViewControllerTransitionCoordinatorContext> context){if(context.isCancelled&&self->_zoomPlayer==entering)self->_table.transform=CGAffineTransformIdentity;}];
 }
 - (void)viewDidDisappear:(BOOL)animated{[super viewDidDisappear:animated];if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive)DGMusicStopOwned(self);}
-- (void)dealloc{[NSNotificationCenter.defaultCenter removeObserver:self];if(_audioEnd)[NSNotificationCenter.defaultCenter removeObserver:_audioEnd];}
+- (void)dealloc{[NSNotificationCenter.defaultCenter removeObserver:self];}
 - (void)didReceiveMemoryWarning{
  [super didReceiveMemoryWarning];[_history purge];_listIndex.clear();_indexChanges.reset();_filteredWorks=nil;
  DGDiagnostic(@"search.index_purged",[NSString stringWithFormat:@"rows=%lu",(unsigned long)_records.count]);
@@ -1562,6 +1600,17 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
             _avatarIslandTint.userInteractionEnabled=NO;
             _avatarIslandTint.alpha=0;
             [_avatar addSubview:_avatarIslandTint];
+            _avatarIslandShade=[CAGradientLayer layer];
+            _avatarIslandShade.colors=@[(id)UIColor.blackColor.CGColor,
+                                         (id)[UIColor colorWithWhite:0 alpha:.38].CGColor,
+                                         (id)UIColor.clearColor.CGColor];
+            _avatarIslandShade.locations=@[@0,@.53,@1];
+            _avatarIslandShade.opacity=0;
+            [_avatar.layer addSublayer:_avatarIslandShade];
+            _profileNavigationTitle=Label(17,UIFontWeightSemibold);
+            _profileNavigationTitle.text=self.title;
+            _profileNavigationTitle.alpha=0;
+            self.navigationItem.titleView=_profileNavigationTitle;
             __weak DGExplore *weak=self;
             _avatar.imageReady=^(UIImage *image){[weak prepareBlurredAvatar:image];};
             [self prepareBlurredAvatar:_avatar.image];
@@ -1573,7 +1622,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
             [_header.layer insertSublayer:_profileShade above:_avatar.layer];
             _islandBridge=[CAShapeLayer layer];
             _islandBridge.fillColor=UIColor.blackColor.CGColor;
-            [_header.layer insertSublayer:_islandBridge below:_avatar.layer];
+            [_header.layer insertSublayer:_islandBridge above:_profileShade];
             _name.textColor=_stats.textColor=UIColor.whiteColor;
             _tabs=[[UISegmentedControl alloc] initWithItems:_own?@[@"作品",@"喜欢",@"收藏",@"收藏音乐"]:@[@"作品",@"喜欢"]];_tabs.apportionsSegmentWidthsByContent=YES;_tabs.selectedSegmentIndex=0;
             [_tabs addTarget:self action:@selector(tabChanged) forControlEvents:UIControlEventValueChanged];[_header addSubview:_tabs];
@@ -1648,6 +1697,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     }
     if(_mode==DGExploreProfile){
         _artworkHeight=artworkHeight;
+        _name.transform=_stats.transform=_followingButton.transform=CGAffineTransformIdentity;
         const CGSize nameSize=[_name sizeThatFits:CGSizeMake(MAX(1,width-40),60)];
         const CGFloat nameHeight=MIN(60,ceil(nameSize.height));
         _name.frame=CGRectMake(20,artworkHeight-44-nameHeight,MIN(width-40,ceil(nameSize.width)),nameHeight);
@@ -2672,6 +2722,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 - (void)openWork:(NSInteger)index {
  NSArray *works=_displayRecords?:@[];if(index<0||index>=(NSInteger)works.count)return;
  UINavigationController *navigation=self.navigationController;
+ if(navigation.transitionCoordinator.isInteractive||[self.transitionCoordinator isInteractive])return;
  if(navigation&&navigation.topViewController!=self){
   id<UIViewControllerTransitionCoordinator> transition=navigation.transitionCoordinator;
   if(!_zoomPlayer||[transition viewControllerForKey:UITransitionContextFromViewControllerKey]!=_zoomPlayer||

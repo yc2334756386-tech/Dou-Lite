@@ -674,6 +674,10 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
     UILabel *_titleLabel,*_modeLabel,*_empty,*_sortHint;UISegmentedControl *_sort;
     UIButton *_close,*_footer,*_webRead;
     UITableView *_table;
+    UIVisualEffectView *_replyReturnGlass;
+    douglass::ReadingPosition _replyReturn;
+    NSInteger _replyReturnDirection;
+    NSUInteger _replyReturnRevision;
     NSMutableDictionary<NSString *,NSNumber *> *_rowHeights;CGFloat _heightWidth;
     douglass::CursorPage _page;
     BOOL _loading,_failed,_remembered;CGPoint _savedOffset;
@@ -774,6 +778,19 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
     _table.dataSource=self; _table.delegate=self;
     [_table registerClass:DGCommentCell.class forCellReuseIdentifier:@"comment"]; [_table registerClass:DGReplyFooterCell.class forCellReuseIdentifier:@"reply-footer"];
     [self.view addSubview:_table];
+    _replyReturnGlass=Glass(22);
+    _replyReturnGlass.hidden=YES;
+    [self.view addSubview:_replyReturnGlass];
+    UIButton *replyReturn=[UIButton buttonWithType:UIButtonTypeSystem];
+    UIButtonConfiguration *configuration=[UIButtonConfiguration plainButtonConfiguration];
+    configuration.title=@"回到跳转前";
+    configuration.image=[UIImage systemImageNamed:@"arrow.uturn.backward"];
+    configuration.imagePadding=6;
+    configuration.baseForegroundColor=UIColor.labelColor;
+    replyReturn.configuration=configuration;
+    replyReturn.frame=CGRectMake(0,0,138,44);
+    [replyReturn addTarget:self action:@selector(returnToReply) forControlEvents:UIControlEventTouchUpInside];
+    [_replyReturnGlass.contentView addSubview:replyReturn];
     _footer=[UIButton buttonWithType:UIButtonTypeSystem]; _footer.frame=CGRectMake(0,0,320,58);
     _footer.tintColor=UIColor.secondaryLabelColor; _footer.titleLabel.font=[UIFont systemFontOfSize:12];
     [_footer addTarget:self action:@selector(loadMore) forControlEvents:UIControlEventTouchUpInside]; _table.tableFooterView=_footer;
@@ -796,6 +813,7 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
     _separator.frame=CGRectMake(20,header-4,MAX(0,width-40),.5);
     _table.frame=CGRectMake(0,header,width,MAX(0,b.size.height-header));
     _table.contentInset=UIEdgeInsetsMake(0,0,MAX(12,self.view.safeAreaInsets.bottom),0);
+    _replyReturnGlass.frame=CGRectMake(MAX(0,width-154),MAX(header,CGRectGetMaxY(b)-self.view.safeAreaInsets.bottom-56),138,44);
     if(_previewOpen&&!_previewUserMoved&&!_table.dragging&&!_table.decelerating)[self restorePreviewPosition];
 }
 - (void)setCoverURL:(NSString *)coverURL {
@@ -900,6 +918,59 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
  }
 }
 - (void)dgPreviewWillClose{if(_previewReturning)return;_previewReturning=YES;[self restorePreviewPosition];_table.scrollEnabled=YES;}
+- (double)replyReturnOffset {
+ NSInteger section=[self indexOfComment:Text(_replyReturn.parent())];
+ NSInteger row=0;
+ if(section!=NSNotFound&&_replyReturn.row()!=_replyReturn.parent()){
+  auto thread=_replyStates.find(_replyReturn.parent());
+  auto resolved=thread==_replyStates.end()?std::nullopt:thread->second.rowOf(_replyReturn.row());
+  if(resolved)row=*resolved;
+  else section=NSNotFound;
+ }
+ const BOOL found=section!=NSNotFound&&section<_table.numberOfSections&&row<[_table numberOfRowsInSection:section];
+ const CGFloat rowTop=found?CGRectGetMinY([_table rectForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:section]]):0;
+ const CGFloat minimum=-_table.adjustedContentInset.top;
+ const CGFloat maximum=MAX(minimum,_table.contentSize.height-_table.bounds.size.height+_table.adjustedContentInset.bottom);
+ return _replyReturn.offset(rowTop,found,minimum,maximum);
+}
+- (void)clearReplyReturn {
+ ++_replyReturnRevision;
+ _replyReturn={};
+ _replyReturnDirection=0;
+ _replyReturnGlass.hidden=YES;
+}
+- (void)returnToReply {
+ if(!_replyReturn.valid())return;
+ const CGFloat y=[self replyReturnOffset];
+ [self clearReplyReturn];
+ _highlightID=nil;
+ [_table setContentOffset:CGPointMake(_table.contentOffset.x,y) animated:YES];
+}
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+ if(scrollView!=_table||!_replyReturn.valid())return;
+ const CGFloat distance=_table.contentOffset.y-[self replyReturnOffset];
+ if(!_replyReturnDirection){
+  if(fabs(distance)>5)_replyReturnDirection=distance>0?1:-1;
+  return;
+ }
+ if(distance*_replyReturnDirection<=3)[self clearReplyReturn];
+}
+- (void)jumpFromReply:(NSString *)sourceID inThread:(NSString *)parentID toReply:(NSString *)targetID atPath:(NSIndexPath *)path {
+ [self clearReplyReturn];
+ const auto thread=_replyStates.find(String(parentID));
+ const auto row=thread==_replyStates.end()?std::nullopt:thread->second.rowOf(String(sourceID));
+ const CGFloat current=_table.contentOffset.y;
+ const CGFloat top=row?CGRectGetMinY([_table rectForRowAtIndexPath:[NSIndexPath indexPathForRow:*row inSection:path.section]]):current;
+ _replyReturn.capture(String(parentID),String(sourceID),current-top,current);
+ _replyReturnGlass.hidden=NO;
+ [self locateComment:targetID atPath:path animated:YES];
+ const NSUInteger revision=_replyReturnRevision;
+ __weak DGComments *weak=self;
+ dispatch_after(dispatch_time(DISPATCH_TIME_NOW,500*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+  DGComments *panel=weak;
+  if(panel&&panel->_replyReturnRevision==revision&&!panel->_replyReturnDirection)[panel clearReplyReturn];
+ });
+}
 - (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView{_highlightID=nil;if(_previewReturning)_previewUserMoved=YES;}
 - (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate{if(!decelerate)[self schedulePreviewUpdates];}
 - (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView{[self schedulePreviewUpdates];}
@@ -948,7 +1019,7 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
 - (void)sortLoaded{
     _comments.sort(_sort.selectedSegmentIndex==1);
 }
-- (void)sortChanged{[self finishReplyDrop];[self sortLoaded];[_table reloadData];[_table setContentOffset:CGPointZero animated:NO];_savedOffset=CGPointZero;}
+- (void)sortChanged{[self clearReplyReturn];[self finishReplyDrop];[self sortLoaded];[_table reloadData];[_table setContentOffset:CGPointZero animated:NO];_savedOffset=CGPointZero;}
 - (void)focusComment:(NSString *)identifier parent:(NSString *)parent {
  _focusID=identifier.copy;_focusParent=parent.copy;_focusPages=0;
  if(self.isViewLoaded)[self advanceFocus];
@@ -1314,7 +1385,7 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
     [cell setReplyTarget:target?Text(state->items[*target].author):nil];
     cell.replyTargetAction=nil;
     if(target){
-        NSString *targetID=Text(comment.replyToID);
+        NSString *targetID=Text(comment.replyToID),*sourceID=Text(comment.id);
         cell.replyTargetAction=^{
             DGComments *panel=weakSelf;
             if(!panel)return;
@@ -1322,7 +1393,7 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
             auto thread=panel->_replyStates.find(String(parentID));
             if(section==NSNotFound||thread==panel->_replyStates.end())return;
             const auto row=thread->second.rowOf(String(targetID));
-            if(row)[panel locateComment:targetID atPath:[NSIndexPath indexPathForRow:*row inSection:section] animated:YES];
+            if(row)[panel jumpFromReply:sourceID inThread:parentID toReply:targetID atPath:[NSIndexPath indexPathForRow:*row inSection:section]];
         };
     }
     [cell displayMentions:DGCommentMentionLinks(comment)];

@@ -1,11 +1,9 @@
 #import "DGCommon.h"
 #import "DGImageMotion.h"
 #import "DGMedia.h"
-#import <AVKit/AVKit.h>
 #import <CoreText/CoreText.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "DGAnimation.h"
-#import "DGRefreshPiP.h"
 #import "DGDiagnostics.h"
 #import "DGAppearance.h"
 #import "DGPreferences.h"
@@ -98,11 +96,10 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
     [options->_table reloadSections:[NSIndexSet indexSetWithIndex:[options sections].count-1] withRowAnimation:UITableViewRowAnimationNone];
   }];
  }
- [NSNotificationCenter.defaultCenter removeObserver:self name:DGRefreshPiPStatusChanged object:nil];[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshRateDetail) name:DGRefreshPiPStatusChanged object:nil];
  [_refreshStatusTimer invalidate];__weak DGOptions *weak=self;_refreshStatusTimer=[NSTimer timerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer){[weak refreshRateDetail];}];[NSRunLoop.mainRunLoop addTimer:_refreshStatusTimer forMode:NSRunLoopCommonModes];[self refreshRateDetail];
 }
 - (void)viewWillDisappear:(BOOL)animated{
- [super viewWillDisappear:animated];[_refreshStatusTimer invalidate];_refreshStatusTimer=nil;[NSNotificationCenter.defaultCenter removeObserver:self name:DGRefreshPiPStatusChanged object:nil];
+ [super viewWillDisappear:animated];[_refreshStatusTimer invalidate];_refreshStatusTimer=nil;
 }
 - (void)refreshRateDetail{
  if(!self.isViewLoaded||!self.view.window||self.actions)return;
@@ -122,7 +119,7 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
   @{@"title":@"推荐过滤",@"rows":@[Switch(@"过滤广告",@"douglass.filter.ads",@"",NO),Switch(@"过滤直播间",@"douglass.filter.live",@"",YES)]},
   @{@"title":@"弹幕",@"rows":@[Switch(@"显示弹幕",@"douglass.danmaku",@"",YES),Segments(@"弹幕范围",@"douglass.danmaku.range",@[@"小范围",@"中范围",@"大范围"],0,@"最大延伸至横屏视频上方"),Range(@"弹幕大小",@"douglass.danmaku.size",12,28,14,1,@""),Segments(@"弹幕颜色",@"douglass.danmaku.color",@[@"白",@"黄",@"粉",@"蓝",@"绿"],0,@""),Action(@"自定义 RGB 颜色",@"rgb",@"填写 R、G、B，范围 0～255"),Switch(@"弹幕实时变色",@"douglass.danmaku.adaptive",@"较大局部平滑变色，黑字无背景模糊",NO),Switch(@"弹幕阴影",@"douglass.danmaku.shadow",@"",YES),Action(@"字体替换",@"font",@"选择系统字体或导入字体文件")]},
   @{@"title":@"画面",@"rows":@[Switch(@"撑满画面",@"douglass.fillPortrait",@"仅对竖屏视频生效",NO),Range(@"撑满触发门槛",@"douglass.fillThreshold",0,100,72,1,@"原比例画面占播放区域达到此百分比才撑满"),Switch(@"一键清屏",@"douglass.clean.knob",@"显示可拖动的玻璃旋钮，点按清屏或恢复",NO),Segments(@"实时环境光",@"douglass.ambient",@[@"亮",@"中",@"暗",@"很暗",@"关"],1,@""),Segments(@"画质",DGPlaybackQualityKey,@[@"智能",@"高清",@"原画"],0,@"原画优先使用平台提供的作者原画，缺少原画时使用高清"),Switch(@"提高帧率",@"douglass.highFPS",@"优先平台实际提供的高帧率片源",NO)]},
-  @{@"title":@"播放",@"rows":@[Switch(@"后台音频播放",@"douglass.backgroundAudio",@"退到后台只播放声音，返回后接续画面",NO),Switch(@"画中画",@"douglass.pip",@"关闭后台音频后，可在支持的设备上自动开启",NO),Switch(@"自动上滑",@"douglass.autoScroll",@"视频播完后播放下一条，评论打开时循环当前视频",NO),Range(@"加速到的最高倍速",@"douglass.holdMaximum",2,4,3,.1,@"识别长按即开始平滑加速，上滑可选更高档位")]},
+  @{@"title":@"播放",@"rows":@[Switch(@"后台音频播放",@"douglass.backgroundAudio",@"退到后台只播放声音，返回后接续画面",NO),Switch(@"自动上滑",@"douglass.autoScroll",@"视频播完后播放下一条，评论打开时循环当前视频",NO),Range(@"加速到的最高倍速",@"douglass.holdMaximum",2,4,3,.1,@"按住从 1.5× 加速，上滑连续调节，松手恢复")]},
   @{@"title":@"交互",@"rows":@[Switch(@"用清屏替换更多按钮",DGCleanShortcutKey,@"点按清屏或恢复，长按打开更多设置",NO),Action(@"全局动画曲线与速率",@"animation",@"拖动控制点或填写贝塞尔曲线数值"),Switch(@"强制 120Hz",@"douglass.force120",@"关闭时界面最高请求 80Hz",NO)]},
   @{@"title":@"外观",@"rows":@[Action(@"外观调节",@"appearance",@"预览个人主页，调节深浅亮度与玻璃色调"),
    Segments(@"评论区背景",DGCommentMaterialKey,@[@"纯色",@"毛玻璃"],DGCommentMaterialPlain,@"纯色跟随深浅模式"),
@@ -171,7 +168,7 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
  if([type isEqualToString:@"range"]){UISlider *slider=[UISlider new];slider.accessibilityIdentifier=key;slider.minimumValue=[row[@"min"]floatValue];slider.maximumValue=[row[@"max"]floatValue];slider.value=value;[slider addTarget:self action:@selector(rangeChanged:) forControlEvents:UIControlEventValueChanged];return [[DGSettingControlCell alloc]initWithTitle:[self rangeTitle:row value:value] detail:row[@"detail"] control:slider];}
  if([type isEqualToString:@"segments"]){UISegmentedControl *segments=[[UISegmentedControl alloc]initWithItems:row[@"items"]];segments.accessibilityIdentifier=key;segments.selectedSegmentIndex=MIN((NSInteger)Array(row[@"items"]).count-1,MAX(0,(NSInteger)value));[segments addTarget:self action:@selector(segmentsChanged:) forControlEvents:UIControlEventValueChanged];return [[DGSettingControlCell alloc]initWithTitle:row[@"title"] detail:row[@"detail"] control:segments];}
  UITableViewCell *cell=[[UITableViewCell alloc]initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];DGStyleSurface(cell,YES,.88);cell.textLabel.text=row[@"title"];cell.textLabel.font=[UIFont systemFontOfSize:15];cell.detailTextLabel.text=row[@"detail"];cell.detailTextLabel.numberOfLines=2;cell.detailTextLabel.font=[UIFont systemFontOfSize:11];cell.detailTextLabel.textColor=UIColor.secondaryLabelColor;
- if([type isEqualToString:@"switch"]){UISwitch *toggle=[UISwitch new];toggle.accessibilityIdentifier=key;toggle.on=value!=0;if([key isEqualToString:@"douglass.pip"]&&![AVPictureInPictureController isPictureInPictureSupported]){toggle.enabled=NO;toggle.on=NO;cell.detailTextLabel.text=@"此设备不支持画中画";}if([key isEqualToString:@"douglass.force120"]){toggle.enabled=(self.view.window.windowScene.screen?:UIScreen.mainScreen).maximumFramesPerSecond>=120;cell.detailTextLabel.text=DGRefreshRateStatus();}[toggle addTarget:self action:@selector(toggleChanged:) forControlEvents:UIControlEventValueChanged];cell.accessoryView=toggle;cell.selectionStyle=UITableViewCellSelectionStyleNone;}else{cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;if([row[@"action"]isEqualToString:@"logout"])cell.textLabel.textColor=UIColor.systemRedColor;if([row[@"action"]isEqualToString:@"font"]){NSString *font=[NSUserDefaults.standardUserDefaults stringForKey:@"douglass.danmaku.fontName"];if(font.length)cell.detailTextLabel.text=font;}}return cell;
+ if([type isEqualToString:@"switch"]){UISwitch *toggle=[UISwitch new];toggle.accessibilityIdentifier=key;toggle.on=value!=0;if([key isEqualToString:@"douglass.force120"]){toggle.enabled=(self.view.window.windowScene.screen?:UIScreen.mainScreen).maximumFramesPerSecond>=120;cell.detailTextLabel.text=DGRefreshRateStatus();}[toggle addTarget:self action:@selector(toggleChanged:) forControlEvents:UIControlEventValueChanged];cell.accessoryView=toggle;cell.selectionStyle=UITableViewCellSelectionStyleNone;}else{cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;if([row[@"action"]isEqualToString:@"logout"])cell.textLabel.textColor=UIColor.systemRedColor;if([row[@"action"]isEqualToString:@"font"]){NSString *font=[NSUserDefaults.standardUserDefaults stringForKey:@"douglass.danmaku.fontName"];if(font.length)cell.detailTextLabel.text=font;}}return cell;
 }
 - (void)notifyKey:(NSString *)key{if([key hasPrefix:@"douglass.inbox."]){[NSNotificationCenter.defaultCenter postNotificationName:@"DGInboxPreferencesChanged" object:nil];return;}if([key isEqualToString:@"douglass.appearance"]){DGApplyAppearance();return;}if([key isEqualToString:@"douglass.diagnostics"]){DGDiagnosticEnable([NSUserDefaults.standardUserDefaults boolForKey:key]);return;}if([key isEqualToString:@"douglass.force120"]){DGRefreshRateApply();return;}NSString *notification=[key hasPrefix:@"douglass.filter."]?@"DGFiltersChanged":([key isEqualToString:DGPlaybackQualityKey]||[key isEqualToString:@"douglass.highFPS"])?@"DGPlaybackQualityChanged":@"DouGlassSettingsChanged";[NSNotificationCenter.defaultCenter postNotificationName:notification object:nil];}
 - (void)toggleChanged:(UISwitch *)control{NSString *key=control.accessibilityIdentifier;if([key isEqualToString:@"douglass.backgroundAudio"])DGHaptic();[NSUserDefaults.standardUserDefaults setBool:control.on forKey:key];[self notifyKey:key];if([key isEqualToString:@"douglass.force120"])[self refreshRateDetail];}

@@ -26,7 +26,9 @@
 - (void)mediaHeight:(CGFloat)height animationDuration:(NSTimeInterval)duration;
 - (void)mediaHeight:(CGFloat)height animationDuration:(NSTimeInterval)duration alongsidePanel:(BOOL)alongsidePanel;
 - (void)interactiveMediaHeight:(CGFloat)height;
-- (void)enterBackgroundKeepingPlayback:(BOOL)keep audioOnly:(BOOL)audioOnly;
+- (void)syncCommentVideoToHeight:(CGFloat)height progress:(CGFloat)progress;
+- (void)finishCommentVideoSync;
+- (void)enterBackgroundKeepingPlayback:(BOOL)keep;
 - (void)leaveBackground;
 - (void)suspendForegroundWork;
 - (NSString *)selectedImageURL;
@@ -56,6 +58,5 @@ void DGResetWorkPlayback(NSString *identifier);
 
 void DGTrimPlayers(void);
 
-BOOL DGAutomaticPiPAvailable(void);
 CGFloat DGFeedNotificationTop(UIViewController *host);
 void DGSaveCurrentFrame(UIViewController *host);

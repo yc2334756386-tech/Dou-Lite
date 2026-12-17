@@ -28,12 +28,8 @@ bool isFollowing(std::int64_t status) noexcept {return status==1||status==2;}
 bool matchesAuthor(std::string_view sec,std::string_view uid,std::string_view targetSec,std::string_view targetUID) noexcept {return (!targetSec.empty()&&sec==targetSec)||(!targetUID.empty()&&uid==targetUID);}
 double holdRate(double upward,double maximum,double currentTarget) noexcept {
     if(!std::isfinite(upward))return currentTarget;
-    const double downshiftMargin=6.;
-    const double middleThreshold=28.-(currentTarget>=2.?downshiftMargin:0.);
-    const double topThreshold=64.-(currentTarget>2.?downshiftMargin:0.);
-    if(upward<middleThreshold)return 1.5;
-    if(upward<topThreshold)return 2.;
-    return std::isfinite(maximum)&&maximum>=2&&maximum<=4?maximum:3.;
+    const double upper=std::isfinite(maximum)&&maximum>=2&&maximum<=4?maximum:3.;
+    return std::lerp(1.5,upper,std::clamp(upward/112.,0.,1.));
 }
 double fillCoverageThreshold(double percent) noexcept {
     return std::isfinite(percent)?std::clamp(percent,0.,100.)/100.:.72;

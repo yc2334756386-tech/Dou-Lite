@@ -1,4 +1,5 @@
 #import "DGCommon.h"
+#import "DGVideoPlayer.h"
 #import <MediaPlayer/MediaPlayer.h>
 #import "DGDiagnostics.h"
 #include "ListPolicy.hpp"
@@ -16,11 +17,12 @@ static void DGMusicSetRemoteCommands(BOOL enabled, BOOL queue) {
 }
 
 @interface DGMusicSession:NSObject { @public douglass::MusicQueueCore core; }
-@property(nonatomic,strong) AVPlayer *player;
+@property(nonatomic,strong) DGVideoPlayer *player;
 @property(nonatomic,strong) NSDictionary *music;
 @property(nonatomic,strong) UIImage *artwork;
 @property(nonatomic,strong) DGImage *artworkLoader;
-@property(nonatomic,strong) id clock,endToken;
+@property(nonatomic,strong) id endToken;
+@property(nonatomic,strong) NSTimer *clock;
 @property(nonatomic,copy) NSArray<NSArray *> *remoteTargets;
 @property(nonatomic,strong) NSArray<NSDictionary *> *queue;
 @property(nonatomic,strong) DGBridge *queueBridge;
@@ -44,7 +46,7 @@ static DGMusicSession *DGMusicShared(void){static DGMusicSession *session;static
  id play=[commands.playCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *event){dispatch_async(dispatch_get_main_queue(),^{DGMusicSession *s=weak;if(!s.player)return;s->core.wants(true);[s.player play];[s publish];});return MPRemoteCommandHandlerStatusSuccess;}];
  id pause=[commands.pauseCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *event){dispatch_async(dispatch_get_main_queue(),^{[weak pause];});return MPRemoteCommandHandlerStatusSuccess;}];
  id toggle=[commands.togglePlayPauseCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *event){dispatch_async(dispatch_get_main_queue(),^{DGMusicSession *s=weak;if(!s.player)return;if(s.player.rate>0||s->core.wants())[s pause];else{s->core.wants(true);[s.player play];[s publish];}});return MPRemoteCommandHandlerStatusSuccess;}];
- id seek=[commands.changePlaybackPositionCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *event){NSTimeInterval position=((MPChangePlaybackPositionCommandEvent *)event).positionTime;dispatch_async(dispatch_get_main_queue(),^{DGMusicSession *s=weak;AVPlayer *player=s.player;[player seekToTime:CMTimeMakeWithSeconds(position,600) completionHandler:^(BOOL ok){dispatch_async(dispatch_get_main_queue(),^{if(s.player==player)[s publish];});}];});return MPRemoteCommandHandlerStatusSuccess;}];
+ id seek=[commands.changePlaybackPositionCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *event){NSTimeInterval position=((MPChangePlaybackPositionCommandEvent *)event).positionTime;dispatch_async(dispatch_get_main_queue(),^{DGMusicSession *s=weak;DGVideoPlayer *player=s.player;[player seekToTime:CMTimeMakeWithSeconds(position,600) completionHandler:^(BOOL ok){dispatch_async(dispatch_get_main_queue(),^{if(s.player==player)[s publish];});}];});return MPRemoteCommandHandlerStatusSuccess;}];
  id next=[commands.nextTrackCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *event){dispatch_async(dispatch_get_main_queue(),^{[weak advance:1];});return MPRemoteCommandHandlerStatusSuccess;}];
  id previous=[commands.previousTrackCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *event){dispatch_async(dispatch_get_main_queue(),^{[weak advance:-1];});return MPRemoteCommandHandlerStatusSuccess;}];
  self.remoteTargets=@[@[commands.playCommand,play],@[commands.pauseCommand,pause],@[commands.togglePlayPauseCommand,toggle],
@@ -66,9 +68,10 @@ static DGMusicSession *DGMusicShared(void){static DGMusicSession *session;static
  DGMusicSetRemoteCommands(YES,self.queue.count>0);
  [[AVAudioSession sharedInstance]setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeDefault options:0 error:nil];[[AVAudioSession sharedInstance]setActive:YES error:nil];
  BOOL same=[Text(String(self.music[@"id"]))isEqualToString:Text(String(music[@"id"]))]&&[Text(String(self.music[@"url"]))isEqualToString:url];
- if(!same||!_player){if(_clock&&_player)[_player removeTimeObserver:_clock];if(_endToken)[NSNotificationCenter.defaultCenter removeObserver:_endToken];[_player pause];_music=music.copy;_artwork=nil;__weak DGMusicSession *weak=self;AVPlayerItem *item=[AVPlayerItem playerItemWithAsset:Asset(url)];_player=[AVPlayer playerWithPlayerItem:item];_player.automaticallyWaitsToMinimizeStalling=NO;
-  _clock=[_player addPeriodicTimeObserverForInterval:CMTimeMakeWithSeconds(1,600) queue:dispatch_get_main_queue() usingBlock:^(CMTime time){DGMusicSession *s=weak;[s publish];}];
-  _endToken=[NSNotificationCenter.defaultCenter addObserverForName:AVPlayerItemDidPlayToEndTimeNotification object:item queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){DGMusicSession *s=weak;if(note.object!=s.player.currentItem)return;if(s.queue.count)[s advance:1];else{[s.player seekToTime:kCMTimeZero];[s pause];}}];
+ if(!same||!_player){[_clock invalidate];if(_endToken)[NSNotificationCenter.defaultCenter removeObserver:_endToken];[_player close];_music=music.copy;_artwork=nil;__weak DGMusicSession *weak=self;_player=[[DGVideoPlayer alloc]initWithAsset:Asset(url)];
+  _clock=[NSTimer timerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer){[weak publish];}];
+  [NSRunLoop.mainRunLoop addTimer:_clock forMode:NSRunLoopCommonModes];
+  _endToken=[NSNotificationCenter.defaultCenter addObserverForName:DGVideoDidPlayToEnd object:_player queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){DGMusicSession *s=weak;if(note.object!=s.player)return;if(s.queue.count)[s advance:1];else{[s.player seekToTime:kCMTimeZero completionHandler:nil];[s pause];}}];
   [_artworkLoader remote:@""];_artworkLoader=[DGImage new];_artworkLoader.maximumPixelSize=480;
   _artworkLoader.lowPriority=YES;
   NSString *identifier=Text(String(music[@"id"]));
@@ -80,7 +83,7 @@ static DGMusicSession *DGMusicShared(void){static DGMusicSession *session;static
   };
   [_artworkLoader remote:Text(String(music[@"cover"]))];
  }
- double duration=CMTimeGetSeconds(_player.currentItem.duration),position=CMTimeGetSeconds(_player.currentTime);__weak AVPlayer *target=_player;if(std::isfinite(duration)&&duration>0&&position>=duration-.2){[_player seekToTime:kCMTimeZero completionHandler:^(BOOL done){dispatch_async(dispatch_get_main_queue(),^{if(done&&target&&self.player==target&&self->core.wants()){[self.player play];[self publish];}});}];}else{[_player play];[self publish];}
+ double duration=CMTimeGetSeconds(_player.duration),position=CMTimeGetSeconds(_player.currentTime);__weak DGVideoPlayer *target=_player;if(std::isfinite(duration)&&duration>0&&position>=duration-.2){[_player seekToTime:kCMTimeZero completionHandler:^(BOOL done){dispatch_async(dispatch_get_main_queue(),^{if(done&&target&&self.player==target&&self->core.wants()){[self.player play];[self publish];}});}];}else{[_player play];[self publish];}
 }
 - (void)advance:(NSInteger)delta{
  const auto next=core.advance(delta>0);
@@ -99,7 +102,7 @@ static DGMusicSession *DGMusicShared(void){static DGMusicSession *session;static
 }
 
 - (void)publish{
- if(!_player)return;double elapsed=CMTimeGetSeconds(_player.currentTime),duration=CMTimeGetSeconds(_player.currentItem.duration);if(!std::isfinite(duration)||duration<=0)duration=[_music[@"duration"]doubleValue];
+ if(!_player)return;double elapsed=CMTimeGetSeconds(_player.currentTime),duration=CMTimeGetSeconds(_player.duration);if(!std::isfinite(duration)||duration<=0)duration=[_music[@"duration"]doubleValue];
  NSMutableDictionary *info=[@{MPMediaItemPropertyTitle:Text(String(_music[@"title"])).length?Text(String(_music[@"title"])):@"作品原声",MPMediaItemPropertyArtist:Text(String(_music[@"author"])),MPNowPlayingInfoPropertyPlaybackRate:@(_player.rate),MPNowPlayingInfoPropertyDefaultPlaybackRate:@1,MPNowPlayingInfoPropertyElapsedPlaybackTime:@(std::isfinite(elapsed)?MAX(0,elapsed):0),MPNowPlayingInfoPropertyMediaType:@(MPNowPlayingInfoMediaTypeAudio)}mutableCopy];
  if(duration>0&&std::isfinite(duration))info[MPMediaItemPropertyPlaybackDuration]=@(duration);if(_artwork){UIImage *image=_artwork;info[MPMediaItemPropertyArtwork]=[[MPMediaItemArtwork alloc]initWithBoundsSize:image.size requestHandler:^UIImage *(CGSize size){return image;}];}
  if(self.queue.count){info[MPNowPlayingInfoPropertyPlaybackQueueIndex]=@(core.index());info[MPNowPlayingInfoPropertyPlaybackQueueCount]=@(self.queue.count);}MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo=info;[NSNotificationCenter.defaultCenter postNotificationName:@"DGMusicStateChanged" object:nil];
@@ -127,11 +130,11 @@ void DGMusicStop(void){
  const BOOL existed=session.player!=nil;
  session->core.stop();session.owner=nil;session.queue=nil;session.queueBridge=nil;
  [session.player pause];
- if(session.clock&&session.player)[session.player removeTimeObserver:session.clock];
+ [session.clock invalidate];
  session.clock=nil;
  if(session.endToken)[NSNotificationCenter.defaultCenter removeObserver:session.endToken];
  session.endToken=nil;
- [session.player replaceCurrentItemWithPlayerItem:nil];
+ [session.player close];
  session.player=nil;session.music=nil;session.artwork=nil;
  [session.artworkLoader remote:@""];session.artworkLoader=nil;
  if(existed){
@@ -142,7 +145,7 @@ void DGMusicStop(void){
 }
 void DGMusicSetOwner(UIViewController *owner){DGMusicShared().owner=owner;}
 void DGMusicStopOwned(UIViewController *owner){if(DGMusicShared().owner==owner)DGMusicStop();}
-AVPlayer *DGMusicPlayer(void){return DGMusicShared().player;}
+DGVideoPlayer *DGMusicPlayer(void){return DGMusicShared().player;}
 void DGConfigureVideoAudioSession(void){
  if(DGMusicPlayer())return;
  AVAudioSession *audio=AVAudioSession.sharedInstance;

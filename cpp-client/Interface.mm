@@ -53,7 +53,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     UIVisualEffectView *_recommendRefreshGlass;
     UIRefreshControl *_pull;
     DGComments *_comments,*_retainedComments;NSString *_retainedCommentWorkID;
-    UIView *_commentHost;CGFloat _commentDragOffset,_commentDragStart;BOOL _layingOutCommentOpen,_commentDragging;
+    UIView *_commentHost;CADisplayLink *_commentVideoClock;CGFloat _commentDragOffset,_commentDragStart;BOOL _layingOutCommentOpen,_commentDragging;
     UIViewPropertyAnimator *_commentAnimator;
     NSUInteger _commentAnimationRevision;
     UIVisualEffectView *_cleanKnob;UIButton *_cleanKnobButton;BOOL _cleanScreen;UIViewController *_messageChannel;BOOL _showingMessages;UIVisualEffectView *_messageRefreshGlass;UIView *_messageDot;
@@ -204,7 +204,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(musicArtworkChanged:) name:@"DGMusicArtworkChanged" object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(playbackPreferencesChanged) name:@"DGPlaybackQualityChanged" object:nil];[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(filtersChanged) name:@"DGFiltersChanged" object:nil];[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(accountChanged:) name:@"DGAccountChanged" object:nil];[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(resume) name:@"DGMusicStateChanged" object:nil];[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(verificationCompleted:) name:@"DGVerificationCompleted" object:nil];if(_staticFeed)[self updateEmpty:nil];else{[self restoreInterruptedPlayback];[self startWithCachedRecommendation];[self loadFeed:YES];[self loadProfile];[self scheduleDiscoveryPrefetch];}
 }
-- (void)dealloc{DGEndAnimationPriority(_pagingPriority);[_pagingClock invalidate];[_discoveryPrefetchTimer invalidate];[NSNotificationCenter.defaultCenter removeObserver:self];}
+- (void)dealloc{DGEndAnimationPriority(_pagingPriority);[_pagingClock invalidate];[_commentVideoClock invalidate];[_discoveryPrefetchTimer invalidate];[NSNotificationCenter.defaultCenter removeObserver:self];}
 - (UIStatusBarStyle)preferredStatusBarStyle{
  if(!_showingMessages||self.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark)return UIStatusBarStyleLightContent;
  return UIStatusBarStyleDarkContent;
@@ -271,7 +271,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  _accountImage.frame=CGRectMake((_account.bounds.size.width-32)/2,8,32,32);_accountSpinner.center=CGPointMake(_account.bounds.size.width/2,_account.bounds.size.height/2);_back.frame=CGRectMake(12,top+4,44,44);_empty.frame=CGRectMake(28,media/2-90,size.width-56,260);_subtitle.preferredMaxLayoutWidth=MIN(size.width-56,420);[self layoutCleanKnob];
  _follow.tintColor=[_operation isEqualToString:@"followFeed"]?UIColor.whiteColor:UIColor.secondaryLabelColor;_recommend.tintColor=[_operation isEqualToString:@"feed"]?UIColor.whiteColor:UIColor.secondaryLabelColor;
  if(_staticFeed&&!_positioned&&!_feed.works.empty()){_positioned=YES;_current=MAX(0,MIN(_selected,(NSInteger)_feed.works.size()-1));[_collection setContentOffset:CGPointMake(0,_current*size.height) animated:NO];}
- if(!_layingOutCommentOpen){
+ if(!_layingOutCommentOpen&&!_commentTransition){
   __weak DGFeed *weak=self;for(DGFeedCell *cell in _collection.visibleCells){BOOL compact=_comments&&!_closingComments;if(compact)cell.dismissCommentsAction=^{[weak closeComments];};else cell.dismissCommentsAction=nil;[cell compact:compact];if(_commentDragging)[cell interactiveMediaHeight:media+_commentDragOffset];else [cell mediaHeight:compact?media:0];[cell layoutIfNeeded];}
  }
 }
@@ -367,10 +367,10 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  if(_ownsBridge){if([_profile[@"loggedIn"]boolValue])DGSessionCapture(nil);if(CACurrentMediaTime()-_checkpointSavedAt>.25)[self savePlaybackCheckpoint];DGCacheCancelPrefetch();DGFlushSeen();DGDiagnosticMemory(@"app.background");}
  [self finishPaging];DGRefreshRateSuspend();
  BOOL ownsPlayback=_visible&&!_showingMessages&&self.view.window&&(!self.presentedViewController||DGOptionsKeepsPlayback(self.presentedViewController))&&!DGMusicPlayer();
- BOOL audio=DGBackgroundAudioEnabled(),pip=DGAutomaticPiPAvailable();
+ BOOL audio=DGBackgroundAudioEnabled();
  for(DGFeedCell *cell in _collection.visibleCells){
-  BOOL keep=ownsPlayback&&(audio||pip)&&[_collection indexPathForCell:cell].item==_current;
-  [cell enterBackgroundKeepingPlayback:keep audioOnly:audio];
+  BOOL keep=ownsPlayback&&audio&&[_collection indexPathForCell:cell].item==_current;
+  [cell enterBackgroundKeepingPlayback:keep];
  }
  DGTrimPlayers();[self retainNearbyWorkModels];[DGImage purgeCache];
  if(_ownsBridge)DGDiagnosticMemory(@"app.background.trimmed");
@@ -1125,6 +1125,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   self->_layingOutCommentOpen=NO;
   self->_commentHost.transform=CGAffineTransformMakeTranslation(0,self->_commentHost.bounds.size.height+10);
  }];
+ [self syncCommentVideoAtOffset:_commentHost.transform.ty];
  const NSTimeInterval panelDuration=.30;
  [self animateCommentPanelFor:panelDuration changes:^{
   self->_commentHost.transform=CGAffineTransformIdentity;
@@ -1149,6 +1150,17 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 - (BOOL)allowsWorkReturnGestureFromContent:(BOOL)fromContent {
  return !_staticFeed||(!fromContent&&!_comments&&!_commentTransition&&!DGHasInlineImagePreview(self));
 }
+- (void)syncCommentVideoAtOffset:(CGFloat)offset {
+ if(!_commentHost)return;
+ const CGFloat height=_commentHost.bounds.size.height;
+ const CGFloat media=CGRectGetHeight(_workScene.bounds)-height;
+ const CGFloat progress=1-std::clamp(offset/MAX(1,height+10),0.,1.);
+ for(DGFeedCell *cell in _collection.visibleCells)[cell syncCommentVideoToHeight:media progress:progress];
+}
+- (void)tickCommentVideo:(CADisplayLink *)clock {
+ CALayer *presentation=_commentHost.layer.presentationLayer;
+ if(presentation)[self syncCommentVideoAtOffset:presentation.transform.m42];
+}
 - (void)animateCommentPanelFor:(NSTimeInterval)duration changes:(dispatch_block_t)changes completion:(dispatch_block_t)completion {
  _commentTransition=YES;
  const NSUInteger revision=++_commentAnimationRevision;
@@ -1159,8 +1171,15 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   ++feed->_commentAnimationRevision;
   feed->_commentAnimator=nil;
   feed->_commentTransition=NO;
+  [feed->_commentVideoClock invalidate];feed->_commentVideoClock=nil;
+  [feed syncCommentVideoAtOffset:feed->_commentHost.transform.ty];
+  for(DGFeedCell *cell in feed->_collection.visibleCells)[cell finishCommentVideoSync];
   if(completion)completion();
  };
+ [_commentVideoClock invalidate];
+ _commentVideoClock=[CADisplayLink displayLinkWithTarget:self selector:@selector(tickCommentVideo:)];
+ DGApplyDisplayLinkRate(_commentVideoClock,self.view);
+ [_commentVideoClock addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
  _commentAnimator=DGAnimate(duration,changes,^(BOOL done){finish();});
  // A view removed during a lifecycle change can leave the animator without a completion.
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)((DGDuration(duration)+.15)*NSEC_PER_SEC)),
@@ -1180,8 +1199,10 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  if(_commentAnimator.state==UIViewAnimatingStateActive)[_commentAnimator stopAnimation:NO];
  if(_commentAnimator.state==UIViewAnimatingStateStopped)[_commentAnimator finishAnimationAtPosition:UIViewAnimatingPositionCurrent];
  _commentAnimator=nil;
+ [_commentVideoClock invalidate];_commentVideoClock=nil;
  _commentTransition=NO;
  [UIView performWithoutAnimation:^{panel.transform=CGAffineTransformMakeTranslation(0,offset);}];
+ [self syncCommentVideoAtOffset:offset];
  return offset;
 }
 - (void)commentDragged:(CGFloat)offset phase:(DGCommentDragPhase)phase {
@@ -1196,6 +1217,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   _commentDragOffset=std::clamp(_commentDragStart+offset,(CGFloat)0,panelHeight);
   _commentHost.transform=CGAffineTransformMakeTranslation(0,_commentDragOffset);
   for(DGFeedCell *cell in _collection.visibleCells)[cell interactiveMediaHeight:media+_commentDragOffset];
+  [self syncCommentVideoAtOffset:_commentDragOffset];
  }else if(_commentDragging){
   _commentDragging=NO;
   if(phase==DGCommentDragDismissed){[self closeComments];return;}

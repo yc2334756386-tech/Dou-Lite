@@ -18,15 +18,6 @@ Messages use the official
 website transport with the same local login session, rendered by native UI.
 Comments are read-only. Danmaku in the app is read-only.
 
-High-refresh PiP approach inspired by:
-CaiWanFeng/PiP — original project and author CaiWanFeng
-https://github.com/CaiWanFeng/PiP
-Yoroin/GlobalRefresh-PiP — maintained by Yoroin
-https://github.com/Yoroin/GlobalRefresh-PiP
-Reference revision: 7e8f8d6eda86794ee9daebed171d3ca53530e893
-Reimplemented in Objective-C++ using public AVKit VideoCall content APIs.
-No source from this project is compiled as Swift in this application.
-
 Adaptive contrast research references (no upstream source files are vendored):
 Material Color Utilities — Google LLC, Apache-2.0
 https://github.com/material-foundation/material-color-utilities

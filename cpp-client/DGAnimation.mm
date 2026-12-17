@@ -1,7 +1,6 @@
 #import "DGAnimation.h"
 #import "DGAppearance.h"
 #import "DGDiagnostics.h"
-#import "DGRefreshPiP.h"
 #include "RenderBudget.hpp"
 #include <atomic>
 static douglass::RenderBudget renderBudget;
@@ -80,7 +79,7 @@ NSString *DGRefreshRateStatus(void){
  if(maximum<120)return [NSString stringWithFormat:@"此屏幕上限 %ldHz",(long)maximum];
  if(![NSUserDefaults.standardUserDefaults boolForKey:@"douglass.force120"])return @"应用界面最高请求 80Hz";
  NSString *rate=refresh.observedFPS>0?[NSString stringWithFormat:@"界面回调约 %.0ffps",refresh.observedFPS]:@"界面回调测量中";
- return [NSString stringWithFormat:@"%@ · %@%@",rate,DGRefreshPiPStatus(),NSProcessInfo.processInfo.lowPowerModeEnabled?@" · 省电模式可能限频":@""];
+ return [NSString stringWithFormat:@"%@%@",rate,NSProcessInfo.processInfo.lowPowerModeEnabled?@" · 省电模式可能限频":@""];
 }
 void DGRefreshRateApply(void){
  static dispatch_once_t once;dispatch_once(&once,^{refresh=[DGRefreshRate new];});
@@ -95,5 +94,5 @@ void DGRefreshRateApply(void){
   DGApplyDisplayLinkRate(refresh.link,refresh.pulse);
   if(DGDiagnosticEnabled())DGDiagnostic(@"refresh.request",[NSString stringWithFormat:@"maximum=%ld foreground_surface=%d low_power=%d",(long)(window.windowScene.screen?:UIScreen.mainScreen).maximumFramesPerSecond,refresh.pulse.window!=nil,NSProcessInfo.processInfo.lowPowerModeEnabled]);
  }
- DGRefreshPiPApply();[NSNotificationCenter.defaultCenter postNotificationName:@"DGRefreshRateChanged" object:nil];
+ [NSNotificationCenter.defaultCenter postNotificationName:@"DGRefreshRateChanged" object:nil];
 }

@@ -9,7 +9,6 @@
 @property(nonatomic,readonly) BOOL readyForDisplay;
 @property(nonatomic,copy) NSString *videoGravity;
 @property(nonatomic,readonly) CGRect videoRect;
-@property(nonatomic,readonly) AVSampleBufferDisplayLayer *sampleLayer;
 @end
 
 // SGPlayer supplies decoded video. The display timebase remains continuous
@@ -24,8 +23,14 @@
 @property(nonatomic,readonly) double bufferedAhead;
 @property(nonatomic,readonly) CMTimebaseRef timebase;
 @property(nonatomic) float rate;
-@property(nonatomic) BOOL displaysInBackground;
+@property(nonatomic) BOOL muted;
+@property(nonatomic,readonly) BOOL awaitingForegroundFrame;
+- (void)suspendVideoDisplay;
+- (void)resumeVideoDisplay;
+@property(nonatomic,readonly) BOOL hasAudio;
+@property(nonatomic,readonly) NSError *error;
 - (void)playImmediatelyAtRate:(float)rate;
+- (void)play;
 - (void)pause;
 - (void)prerollAtRate:(float)rate completionHandler:(void (^)(BOOL))completion;
 - (void)cancelPendingPrerolls;
@@ -36,3 +41,4 @@
 @end
 
 extern NSNotificationName const DGVideoDidPlayToEnd;
+extern NSNotificationName const DGVideoForegroundFrameReady;

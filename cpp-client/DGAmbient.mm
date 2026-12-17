@@ -1,7 +1,7 @@
 #import "DGAmbient.h"
 #import "DGDiagnostics.h"
 #import "DGAnimation.h"
-#import "DGVideoFrames.h"
+#import "DGVideoPlayer.h"
 #import <CoreImage/CoreImage.h>
 #import <QuartzCore/QuartzCore.h>
 #include "ContrastMap.hpp"
@@ -12,7 +12,7 @@ static UIImage *DGMaskImage(NSData *bytes,size_t width,size_t height){
  UIImage *result=image?[UIImage imageWithCGImage:image]:nil;if(image)CGImageRelease(image);CGColorSpaceRelease(space);CGDataProviderRelease(provider);return result;
 }
 @implementation DGAmbient{
- AVPlayerItem *_item;__weak UIImageView *_image;__weak AVPlayerLayer *_videoLayer;NSTimer *_timer;
+ DGVideoPlayer *_item;__weak UIImageView *_image;__weak DGVideoLayer *_videoLayer;NSTimer *_timer;
  CAGradientLayer *_gradient;BOOL _busy,_active,_adaptive,_transformRequested,_transformReady;NSUInteger _generation;__weak UIImage *_previousImage;
  CGRect _contrastRect;CGAffineTransform _trackTransform;CFTimeInterval _lastAmbient;
  std::shared_ptr<douglass::ContrastMap> _contrastMap;
@@ -24,14 +24,14 @@ static UIImage *DGMaskImage(NSData *bytes,size_t width,size_t height){
 - (void)resetContrast{
  ++_generation;_contrastMap=std::make_shared<douglass::ContrastMap>();if(self.contrastReady)self.contrastReady(nil,nil);
 }
-- (void)item:(AVPlayerItem *)item imageView:(UIImageView *)image{
+- (void)item:(DGVideoPlayer *)item imageView:(UIImageView *)image{
  if(item==_item&&image==_image)return;
- [self resetContrast];DGReleaseVideoFrameCache(_item);
+ [self resetContrast];
  _item=item;_image=image;_previousImage=nil;_trackTransform=CGAffineTransformIdentity;_transformRequested=NO;_transformReady=item==nil;_lastAmbient=0;
  if(_active)[self restartTimer];
 }
 - (void)loadTransform{
- AVPlayerItem *item=_item;if(!item||_transformRequested)return;_transformRequested=YES;
+ DGVideoPlayer *item=_item;if(!item||_transformRequested)return;_transformRequested=YES;
  __weak DGAmbient *weak=self;
  [item.asset loadTracksWithMediaType:AVMediaTypeVideo completionHandler:^(NSArray<AVAssetTrack *> *tracks,NSError *error){AVAssetTrack *track=tracks.firstObject;if(!track)return;
    [track loadValuesAsynchronouslyForKeys:@[@"preferredTransform"] completionHandler:^{NSError *failure=nil;if([track statusOfValueForKey:@"preferredTransform" error:&failure]!=AVKeyValueStatusLoaded)return;CGAffineTransform transform=track.preferredTransform;
@@ -57,7 +57,7 @@ static UIImage *DGMaskImage(NSData *bytes,size_t width,size_t height){
  if(!_active||(!_item&&!_image))return;
  _gradient.hidden=[self level]==4;
  if(self.hidden||(_gradient.hidden&&!_adaptive)){
-  DGReleaseVideoFrameCache(_item);
+
   return;
  }
  if(_adaptive)[self loadTransform];
@@ -69,7 +69,7 @@ static UIImage *DGMaskImage(NSData *bytes,size_t width,size_t height){
 }
 - (void)active:(BOOL)active{if(_active==active)return;_active=active;[self restartTimer];}
 - (void)adaptive:(BOOL)enabled{if(_adaptive==enabled)return;_adaptive=enabled;[self restartTimer];}
-- (void)contrastInRect:(CGRect)region playerLayer:(AVPlayerLayer *)layer{
+- (void)contrastInRect:(CGRect)region playerLayer:(DGVideoLayer *)layer{
  if(CGRectEqualToRect(region,_contrastRect)&&layer==_videoLayer)return;_contrastRect=region;_videoLayer=layer;[self resetContrast];
 }
 - (void)sample{
@@ -80,12 +80,12 @@ static UIImage *DGMaskImage(NSData *bytes,size_t width,size_t height){
     process.lowPowerModeEnabled||process.thermalState>=NSProcessInfoThermalStateSerious)return;
  CIImage *input=nil;
  if(_item){
-  CVPixelBufferRef buffer=DGCopyVideoFrame(_item,CACurrentMediaTime(),nullptr);
+  CVPixelBufferRef buffer=[_item copyVideoFrame];
   if(buffer){input=[CIImage imageWithCVPixelBuffer:buffer];CVPixelBufferRelease(buffer);}
  }
  else{UIImage *image=_image.image;if(image&&(adaptive||image!=_previousImage)){_previousImage=image;if(image.CGImage)input=[CIImage imageWithCGImage:image.CGImage];}}
  if(!input)return;
- AVPlayerLayer *video=_item?_videoLayer:nil;CALayer *media=video?:_image.layer,*geometry=media.presentationLayer?:media,*destination=self.layer.presentationLayer?:self.layer;
+ DGVideoLayer *video=_item?_videoLayer:nil;CALayer *media=video?:_image.layer,*geometry=media.presentationLayer?:media,*destination=self.layer.presentationLayer?:self.layer;
  CGRect content=video.videoRect;CGSize source=_item?_item.presentationSize:_image.image.size;CGRect visibleBounds=geometry.bounds;
  if(CGRectIsEmpty(content)&&source.width>0&&source.height>0){BOOL fill=video?[video.videoGravity isEqualToString:AVLayerVideoGravityResizeAspectFill]:_image.contentMode==UIViewContentModeScaleAspectFill;auto rect=douglass::fittedMedia(source.width,source.height,{visibleBounds.origin.x,visibleBounds.origin.y,visibleBounds.size.width,visibleBounds.size.height},fill);content=CGRectMake(rect.x,rect.y,rect.width,rect.height);}
  CGRect videoRect=geometry?[geometry convertRect:content toLayer:destination]:CGRectZero,viewport=geometry?[geometry convertRect:visibleBounds toLayer:destination]:CGRectZero;
@@ -120,5 +120,5 @@ static UIImage *DGMaskImage(NSData *bytes,size_t width,size_t height){
   dispatch_async(dispatch_get_main_queue(),^{DGAmbient *self=weak;if(!self)return;self->_busy=NO;if(generation!=self->_generation||!self->_active||DGAnimationPriorityActive()||CACurrentMediaTime()-captured>.2)return;if(colors){self->_gradient.hidden=[self level]==4;[CATransaction begin];[CATransaction setAnimationDuration:.65];self->_gradient.colors=colors;[CATransaction commit];}if(white&&black&&self->_adaptive&&self.contrastReady)self.contrastReady(white,black);});
  }});
 }
-- (void)dealloc{[_timer invalidate];DGReleaseVideoFrameCache(_item);[NSNotificationCenter.defaultCenter removeObserver:self];}
+- (void)dealloc{[_timer invalidate];[NSNotificationCenter.defaultCenter removeObserver:self];}
 @end

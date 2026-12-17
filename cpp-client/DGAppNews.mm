@@ -8,6 +8,7 @@
 #include <string_view>
 
 NSNotificationName const DGAppNewsChanged=@"DGAppNewsChanged";
+NSNotificationName const DGAppNewsWillPresent=@"DGAppNewsWillPresent";
 
 namespace {
 NSString *const AnnouncementURL=@"https://raw.githubusercontent.com/yc2334756386-tech/DouGlass/main/docs/announcement.md";
@@ -166,7 +167,7 @@ NSDictionary *ReleaseContent(NSString *tag, NSString *notes, NSString *download)
 }
 
 static NSString *const NewsPolicy=@"<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline' https:; style-src 'unsafe-inline' https:; img-src data: https: blob:; font-src data: https:; media-src https: data: blob:; connect-src https:; object-src 'none'; base-uri 'none'; form-action 'none'\">";
-static NSString *NewsHTML(NSString *body, NSString *message, NSString *download) {
+static NSString *NewsHTML(NSString *body, NSString *message, BOOL compact) {
     NSString *trimmed=[body stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if([trimmed.lowercaseString hasPrefix:@"<!doctype html"]||[trimmed.lowercaseString hasPrefix:@"<html"]){
         // Keep the author's document intact, including styles and scripts.
@@ -189,18 +190,20 @@ static NSString *NewsHTML(NSString *body, NSString *message, NSString *download)
     [html appendString:@"<style>:root{color-scheme:light dark}body{font: -apple-system-body;font-family:-apple-system,sans-serif;"
         "font-size:clamp(16px,1.05rem,22px);line-height:1.55;padding:16px 22px 28px;margin:0;overflow-wrap:anywhere;color:CanvasText}"
         "p,ul,ol{margin:.65em 0}li+li{margin-top:.35em}h2{font-size:1.15em}img{max-width:100%;height:auto}"
-        "a{color:#236bce}@media(prefers-color-scheme:dark){a{color:#82b5ff}}</style></head><body>"];
+        "a{color:#236bce}@media(prefers-color-scheme:dark){a{color:#82b5ff}}"];
+    if(compact)[html appendString:@"body{padding:0 2px}body>:first-child{margin-top:0}body>:last-child{margin-bottom:0}"];
+    [html appendString:@"</style></head><body>"];
     if(message.length)[html appendFormat:@"<p>%@</p>",EscapeHTML(message)];
     if(body.length)[html appendString:Markup(body)];
-    if(download.length)[html appendFormat:@"<p><a href=\"%@\">打开下载页</a></p>",EscapeHTML(download)];
     [html appendString:@"</body></html>"];
     return html;
 }
 
 @interface DGNewsPage : UIViewController <WKNavigationDelegate,WKUIDelegate>
-@property(nonatomic,copy) NSString *body,*message,*download,*acknowledgement,*releaseTag;
+@property(nonatomic,copy) NSString *body,*message,*download,*acknowledgement;
 @property(nonatomic,copy) dispatch_block_t didDismiss;
 @property(nonatomic,strong) NSURL *baseURL;
+@property(nonatomic) BOOL updatePrompt;
 @end
 
 @implementation DGNewsPage {
@@ -209,7 +212,8 @@ static NSString *NewsHTML(NSString *body, NSString *message, NSString *download)
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor=DGPageBackground();
+    self.view.backgroundColor=self.updatePrompt?[UIColor colorWithWhite:0 alpha:.22]:DGPageBackground();
+    self.view.accessibilityViewIsModal=YES;
     WKWebViewConfiguration *configuration=[WKWebViewConfiguration new];
     configuration.websiteDataStore=WKWebsiteDataStore.nonPersistentDataStore;
     configuration.defaultWebpagePreferences.allowsContentJavaScript=YES;
@@ -223,6 +227,78 @@ static NSString *NewsHTML(NSString *body, NSString *message, NSString *download)
     _webView.backgroundColor=UIColor.clearColor;
     _webView.scrollView.backgroundColor=UIColor.clearColor;
     _webView.translatesAutoresizingMaskIntoConstraints=NO;
+    if(self.updatePrompt)[self layoutUpdatePrompt];
+    else [self layoutFullPage];
+    _initialLoad=YES;
+    [_webView loadHTMLString:NewsHTML(self.body?:@"",self.updatePrompt?nil:self.message,self.updatePrompt) baseURL:self.baseURL];
+}
+- (void)layoutUpdatePrompt {
+    UIVisualEffectView *panel=Glass(28);
+    panel.translatesAutoresizingMaskIntoConstraints=NO;
+    [self.view addSubview:panel];
+
+    UILabel *title=Label(21,UIFontWeightSemibold);
+    title.text=self.title;
+    title.textAlignment=NSTextAlignmentCenter;
+    title.adjustsFontForContentSizeCategory=YES;
+    title.font=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleTitle2] scaledFontForFont:title.font];
+    title.adjustsFontSizeToFitWidth=YES;
+    title.minimumScaleFactor=.7;
+    title.accessibilityTraits|=UIAccessibilityTraitHeader;
+    UILabel *message=Label(14,UIFontWeightRegular);
+    message.text=self.message;
+    message.textAlignment=NSTextAlignmentCenter;
+    message.textColor=UIColor.secondaryLabelColor;
+    message.adjustsFontForContentSizeCategory=YES;
+    message.font=[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+
+    UIButtonConfiguration *closeStyle=[UIButtonConfiguration grayButtonConfiguration];
+    closeStyle.title=@"关闭";
+    closeStyle.cornerStyle=UIButtonConfigurationCornerStyleCapsule;
+    closeStyle.baseForegroundColor=UIColor.labelColor;
+    UIButton *close=[UIButton buttonWithConfiguration:closeStyle primaryAction:nil];
+    [close addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
+    UIButtonConfiguration *downloadStyle=[UIButtonConfiguration filledButtonConfiguration];
+    downloadStyle.title=@"前往下载";
+    downloadStyle.cornerStyle=UIButtonConfigurationCornerStyleCapsule;
+    UIButton *download=[UIButton buttonWithConfiguration:downloadStyle primaryAction:nil];
+    [download addTarget:self action:@selector(openDownload) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *actions=[[UIStackView alloc]initWithArrangedSubviews:@[close,download]];
+    actions.distribution=UIStackViewDistributionFillEqually;
+    actions.spacing=10;
+
+    UIStackView *content=[[UIStackView alloc]initWithArrangedSubviews:@[title,message,_webView,actions]];
+    content.axis=UILayoutConstraintAxisVertical;
+    content.spacing=8;
+    [content setCustomSpacing:14 afterView:message];
+    [content setCustomSpacing:14 afterView:_webView];
+    [title setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
+    [message setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
+    content.translatesAutoresizingMaskIntoConstraints=NO;
+    [panel.contentView addSubview:content];
+    _webView.scrollView.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
+
+    UILayoutGuide *safe=self.view.safeAreaLayoutGuide;
+    NSLayoutConstraint *preferredWidth=[panel.widthAnchor constraintEqualToConstant:360];
+    NSLayoutConstraint *preferredHeight=[panel.heightAnchor constraintEqualToConstant:304];
+    preferredWidth.priority=UILayoutPriorityDefaultHigh;
+    preferredHeight.priority=UILayoutPriorityDefaultHigh;
+    [NSLayoutConstraint activateConstraints:@[
+        [panel.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
+        [panel.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor],
+        [panel.leadingAnchor constraintGreaterThanOrEqualToAnchor:safe.leadingAnchor constant:22],
+        [panel.trailingAnchor constraintLessThanOrEqualToAnchor:safe.trailingAnchor constant:-22],
+        [panel.topAnchor constraintGreaterThanOrEqualToAnchor:safe.topAnchor constant:12],
+        [panel.bottomAnchor constraintLessThanOrEqualToAnchor:safe.bottomAnchor constant:-12],
+        preferredWidth,preferredHeight,
+        [content.topAnchor constraintEqualToAnchor:panel.contentView.topAnchor constant:18],
+        [content.bottomAnchor constraintEqualToAnchor:panel.contentView.bottomAnchor constant:-16],
+        [content.leadingAnchor constraintEqualToAnchor:panel.contentView.leadingAnchor constant:18],
+        [content.trailingAnchor constraintEqualToAnchor:panel.contentView.trailingAnchor constant:-18],
+        [actions.heightAnchor constraintGreaterThanOrEqualToConstant:44]
+    ]];
+}
+- (void)layoutFullPage {
     [self.view addSubview:_webView];
 
     UIVisualEffectView *closeGlass=Glass(22);
@@ -236,7 +312,7 @@ static NSString *NewsHTML(NSString *body, NSString *message, NSString *download)
     UILayoutGuide *safe=self.view.safeAreaLayoutGuide;
     // Standalone HTML owns the whole canvas. Standard notes use the safe area
     // so text wraps and scrolls independently of the floating close button.
-    NSString *bodyLower=self.body.lowercaseString;
+    NSString *bodyLower=[self.body stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString;
     BOOL standalone=[bodyLower hasPrefix:@"<!doctype html"]||[bodyLower hasPrefix:@"<html"];
     [NSLayoutConstraint activateConstraints:@[
         [_webView.topAnchor constraintEqualToAnchor:standalone?self.view.topAnchor:closeGlass.bottomAnchor
@@ -264,20 +340,8 @@ static NSString *NewsHTML(NSString *body, NSString *message, NSString *download)
             [title.trailingAnchor constraintLessThanOrEqualToAnchor:closeGlass.leadingAnchor constant:-12],
             [title.centerYAnchor constraintEqualToAnchor:closeGlass.centerYAnchor]
         ]];
-    }else if(self.download.length){
-        UIButton *download=[UIButton buttonWithType:UIButtonTypeSystem];
-        [download setTitle:@"打开下载页" forState:UIControlStateNormal];
-        [download addTarget:self action:@selector(openDownload) forControlEvents:UIControlEventTouchUpInside];
-        download.translatesAutoresizingMaskIntoConstraints=NO;
-        [self.view addSubview:download];
-        [NSLayoutConstraint activateConstraints:@[
-            [download.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
-            [download.centerYAnchor constraintEqualToAnchor:closeGlass.centerYAnchor]
-        ]];
     }
     if(standalone)_webView.scrollView.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
-    _initialLoad=YES;
-    [_webView loadHTMLString:NewsHTML(self.body?:@"",self.message,self.download) baseURL:self.baseURL];
 }
 - (void)openDownload {
     NSURL *url=[NSURL URLWithString:self.download];
@@ -340,7 +404,7 @@ static NSString *const InAppUpdateTest=@"douglass.news.test.inAppUpdate";
 @interface DGNewsStore : NSObject
 @property(nonatomic,copy) NSDictionary *content;
 @property(nonatomic,weak) DGNewsPage *page;
-@property(nonatomic) BOOL refreshingRelease,refreshingAnnouncement;
+@property(nonatomic) BOOL refreshingRelease,refreshingAnnouncement,started;
 @property(nonatomic,strong) NSURLSession *session;
 @property(nonatomic,strong) NSTimer *timer;
 @property(nonatomic,strong) NSMutableSet<NSString *> *shownUpdates;
@@ -444,14 +508,18 @@ static BOOL CanPresent(UIViewController *host) {
     return host.viewIfLoaded.window&&!host.presentedViewController&&!host.isBeingDismissed&&
            !host.transitionCoordinator&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
 }
+BOOL DGAppNewsIsPresented(void) {
+    return News().page!=nil;
+}
 static BOOL PresentPage(UIViewController *host,DGNewsPage *page) {
     DGNewsStore *store=News();
     if(store.page||!CanPresent(host))return NO;
     store.page=page;
     __weak DGNewsStore *weakStore=store;
     page.didDismiss=^{weakStore.page=nil;};
-    page.modalPresentationStyle=UIModalPresentationFullScreen;
+    page.modalPresentationStyle=page.updatePrompt?UIModalPresentationOverFullScreen:UIModalPresentationFullScreen;
     page.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
+    [NSNotificationCenter.defaultCenter postNotificationName:DGAppNewsWillPresent object:nil];
     [host presentViewController:page animated:YES completion:nil];
     return YES;
 }
@@ -472,12 +540,13 @@ static BOOL PresentUpdate(UIViewController *host,BOOL manual) {
     NSString *tag=StringValue(store.content[@"tag"]);
     if(!IsUpdate(tag)||(!manual&&[store.shownUpdates containsObject:tag]))return NO;
     DGNewsPage *page=[DGNewsPage new];
+    page.updatePrompt=YES;
     page.title=[@"新版本 " stringByAppendingString:[tag hasPrefix:@"v"]?[tag substringFromIndex:1]:tag];
     page.message=[@"当前版本 " stringByAppendingString:InstalledVersion()];
     page.body=StringValue(store.content[@"notes"]);
+    if(!page.body.length)page.body=@"暂无更新说明。";
     page.download=StringValue(store.content[@"download"]);
     page.baseURL=[NSURL URLWithString:page.download];
-    page.releaseTag=tag;
     if(!PresentPage(host,page))return NO;
     [store.shownUpdates addObject:tag];
     return YES;
@@ -490,6 +559,7 @@ static BOOL PresentTest(UIViewController *host) {
         const BOOL announcement=[key isEqualToString:LaunchAnnouncementTest]||[key isEqualToString:InAppAnnouncementTest];
         const BOOL launch=[key isEqualToString:LaunchAnnouncementTest]||[key isEqualToString:LaunchUpdateTest];
         DGNewsPage *page=[DGNewsPage new];
+        page.updatePrompt=!announcement;
         page.title=announcement?@"测试公告":@"测试新版本";
         page.message=launch?@"打开 App 时获取":@"在 App 内获取";
         page.body=announcement
@@ -504,7 +574,7 @@ static BOOL PresentTest(UIViewController *host) {
               "tone.connect(gain);gain.connect(audio.destination);tone.start();tone.stop(audio.currentTime+.25);"
               "result.textContent='已收到点击并播放音效';}"
               "catch(e){result.textContent='点击正常，音效播放失败';}};</script>"
-            :@"## 测试更新日志\n- 已收到模拟的新版本。\n- 可检查全屏更新提示和下载入口。";
+            :@"## 测试更新日志\n- 已收到模拟的新版本。\n- 关闭窗口可继续播放刚才的作品。";
         if(!announcement)page.download=ReleasesPage;
         if(!PresentPage(host,page))return NO;
         [store.pendingTests removeObject:key];
@@ -515,17 +585,18 @@ static BOOL PresentTest(UIViewController *host) {
 void DGStartAppNews(void) {
     DGNewsStore *store=News();
     if(store.timer)return;
-    [store.shownUpdates removeAllObjects];
-    if(store.page.releaseTag.length)[store.shownUpdates addObject:store.page.releaseTag];
     store.timer=[NSTimer timerWithTimeInterval:300 repeats:YES block:^(NSTimer *timer){
         [store refreshAnnouncement:nil];
         [store refreshRelease:nil];
     }];
     [NSRunLoop.mainRunLoop addTimer:store.timer forMode:NSRunLoopCommonModes];
-    [store queueTest:LaunchAnnouncementTest];
-    [store queueTest:LaunchUpdateTest];
-    [store refreshAnnouncement:nil];
-    [store refreshRelease:nil];
+    if(!store.started){
+        store.started=YES;
+        [store queueTest:LaunchAnnouncementTest];
+        [store queueTest:LaunchUpdateTest];
+        [store refreshAnnouncement:nil];
+        [store refreshRelease:nil];
+    }
     [NSNotificationCenter.defaultCenter postNotificationName:DGAppNewsChanged object:nil];
 }
 void DGStopAppNews(void) {

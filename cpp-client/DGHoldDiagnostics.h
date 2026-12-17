@@ -1,8 +1,8 @@
 #pragma once
-#import <AVFoundation/AVFoundation.h>
+#import "DGVideoPlayer.h"
 
 @interface DGHoldDiagnostics : NSObject
-- (instancetype)initWithPlayer:(AVPlayer *)player layer:(AVPlayerLayer *)layer;
+- (instancetype)initWithPlayer:(DGVideoPlayer *)player layer:(DGVideoLayer *)layer;
 - (BOOL)active;
 - (void)event:(NSString *)name detail:(NSString *)detail;
 - (void)commandRate:(double)rate path:(NSString *)path;

@@ -12,26 +12,15 @@ constexpr double ClockResolution = .008;
 constexpr double RateTolerance = .025;
 
 double Milliseconds(double seconds) { return seconds * 1000; }
-double EffectiveRate(AVPlayerItem *item) {
+double EffectiveRate(DGVideoPlayer *item) {
     CMTimebaseRef timebase = item.timebase;
     return timebase ? CMTimebaseGetEffectiveRate(timebase) : NAN;
-}
-double BufferedAhead(AVPlayerItem *item, double position) {
-    if (!std::isfinite(position)) return 0;
-    double ahead = 0;
-    for (NSValue *value in item.loadedTimeRanges) {
-        CMTimeRange range = value.CMTimeRangeValue;
-        const double start = CMTimeGetSeconds(range.start);
-        const double end = CMTimeGetSeconds(CMTimeRangeGetEnd(range));
-        if (start <= position + .02 && end > position) ahead = std::max(ahead, end - position);
-    }
-    return ahead;
 }
 }
 
 @implementation DGHoldDiagnostics {
-    AVPlayer *_player;
-    __weak AVPlayerLayer *_layer;
+    DGVideoPlayer *_player;
+    __weak DGVideoLayer *_layer;
     dispatch_source_t _timer;
     NSUInteger _session, _command, _samples;
     double _started, _closingAt, _commandAt, _requestedRate;
@@ -42,7 +31,7 @@ double BufferedAhead(AVPlayerItem *item, double position) {
     BOOL _sampling;
 }
 
-- (instancetype)initWithPlayer:(AVPlayer *)player layer:(AVPlayerLayer *)layer {
+- (instancetype)initWithPlayer:(DGVideoPlayer *)player layer:(DGVideoLayer *)layer {
     if ((self = [super init])) {
         static NSUInteger nextSession;
         _session = ++nextSession;
@@ -80,10 +69,10 @@ double BufferedAhead(AVPlayerItem *item, double position) {
         double elapsed = Milliseconds(at - self->_started);
         NSUInteger session = self->_session;
         if ([key isEqualToString:@"rate"])
-            DGDiagnostic(@"playback.boost.native_rate", [NSString stringWithFormat:@"hold=%lu observed_at_ms=%.1f rate=%.2f",
+            DGDiagnostic(@"playback.boost.sgplayer_rate", [NSString stringWithFormat:@"hold=%lu observed_at_ms=%.1f rate=%.2f",
                          (unsigned long)session, elapsed, value.doubleValue]);
         else
-            DGDiagnostic(@"playback.boost.native_state", [NSString stringWithFormat:@"hold=%lu observed_at_ms=%.1f state=%ld",
+            DGDiagnostic(@"playback.boost.sgplayer_state", [NSString stringWithFormat:@"hold=%lu observed_at_ms=%.1f state=%ld",
                          (unsigned long)session, elapsed, (long)value.integerValue]);
     });
 }
@@ -108,7 +97,7 @@ double BufferedAhead(AVPlayerItem *item, double position) {
     _firstAdvance = _firstTargetRate = _firstEffectiveRate = -1;
     _maxClockGap = _maxUnchangedClock = _maxSampleGap = 0;
     _lastState = _player.timeControlStatus;
-    _lastEffectiveRate = EffectiveRate(_player.currentItem);
+    _lastEffectiveRate = EffectiveRate(_player);
     [self event:@"command" detail:[NSString stringWithFormat:@"path=%@ target=%.2f from=%.2f effective_before=%.3f state=%ld position=%.3f",
                                   path, rate, _player.rate, _lastEffectiveRate, (long)_lastState, _positionBefore]];
     _commandAt = _lastSample = _lastAdvance = CACurrentMediaTime();
@@ -120,7 +109,7 @@ double BufferedAhead(AVPlayerItem *item, double position) {
     const double now = CACurrentMediaTime();
     const float rate = _player.rate;
     if (std::abs(rate - _requestedRate) < .01) _firstTargetRate = now - _commandAt;
-    _lastEffectiveRate = EffectiveRate(_player.currentItem);
+    _lastEffectiveRate = EffectiveRate(_player);
     if (std::abs(_lastEffectiveRate - _requestedRate) < RateTolerance) _firstEffectiveRate = now - _commandAt;
     [self event:@"command_return" detail:[NSString stringWithFormat:@"call_ms=%.1f reported_rate=%.2f effective_rate=%.3f state=%ld",
                                          Milliseconds(now - _commandAt), rate, _lastEffectiveRate, (long)_player.timeControlStatus]];
@@ -135,7 +124,7 @@ double BufferedAhead(AVPlayerItem *item, double position) {
         const double position = CMTimeGetSeconds(_player.currentTime);
         const float rate = _player.rate;
         const auto state = _player.timeControlStatus;
-        AVPlayerItem *item = _player.currentItem;
+        DGVideoPlayer *item = _player;
         const double effectiveRate = EffectiveRate(item);
         _maxSampleGap = std::max(_maxSampleGap, now - _lastSample);
         _lastSample = now;
@@ -163,10 +152,10 @@ double BufferedAhead(AVPlayerItem *item, double position) {
             }
         }
         if (_samples == 1 || state != _lastState) {
-            [self event:@"sample" detail:[NSString stringWithFormat:@"rate=%.2f effective_rate=%.3f state=%ld waiting=%@ position=%.3f ahead_s=%.3f empty=%d keep_up=%d ready_for_display=%d muted=%d",
-                                          rate, effectiveRate, (long)state, _player.reasonForWaitingToPlay ?: @"none", position,
-                                          BufferedAhead(item, position), item.playbackBufferEmpty, item.playbackLikelyToKeepUp,
-                                          _layer.readyForDisplay, _player.muted]];
+            [self event:@"sample" detail:[NSString stringWithFormat:@"rate=%.2f effective_rate=%.3f state=%ld position=%.3f ahead_s=%.3f ready_for_display=%d",
+                                          rate, effectiveRate, (long)state, position,
+                                          item.bufferedAhead,
+                                          _layer.readyForDisplay]];
             _lastState = state;
         }
         if (now - _commandAt >= ObservationWindow) [self summarize:@"window_complete"];

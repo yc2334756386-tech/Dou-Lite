@@ -1,7 +1,7 @@
 #import "DGTimeline.h"
 #import "DGAnimation.h"
 #import <QuartzCore/QuartzCore.h>
-#import <AVFoundation/AVFoundation.h>
+#import "DGVideoPlayer.h"
 #include <cmath>
 #include "Core.hpp"
 
@@ -24,7 +24,7 @@
     CALayer *_track,*_progress;
     UIView *_thumb;
     CADisplayLink *_displayLink;
-    __weak AVPlayer *_player;
+    __weak DGVideoPlayer *_player;
     double _duration;
     BOOL _scrubbing;
     float _originalValue;
@@ -79,7 +79,7 @@
     _thumb.frame=CGRectMake(thumbCenter-thumbWidth/2,y-3,thumbWidth,6);
     [CATransaction commit];
 }
-- (void)followPlayer:(AVPlayer *)player duration:(double)duration {
+- (void)followPlayer:(DGVideoPlayer *)player duration:(double)duration {
     if(!player||!std::isfinite(duration)||duration<=0||self.hidden||!self.window||_scrubbing){[self stopFollowing];return;}
     _player=player;_duration=duration;[self updateFromPlayer];
     if(_displayLink||player.timeControlStatus!=AVPlayerTimeControlStatusPlaying)return;
@@ -88,7 +88,7 @@
     [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
 - (void)updateFromPlayer {
-    AVPlayer *player=_player;
+    DGVideoPlayer *player=_player;
     if(!player||self.hidden||!self.window||_scrubbing){[self stopFollowing];return;}
     double seconds=CMTimeGetSeconds(player.currentTime);
     if(self.displayPosition)seconds=self.displayPosition(seconds);

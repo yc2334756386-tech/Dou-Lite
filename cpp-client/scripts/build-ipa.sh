@@ -19,6 +19,9 @@ xcrun --sdk iphoneos actool "$OUTPUT/Assets.xcassets" \
   --app-icon AppIcon --target-device iphone --target-device ipad \
   --output-partial-info-plist "$OUTPUT/asset-info.plist"
 
+SGPLAYER="$OUTPUT/sgplayer"
+bash "$CLIENT/scripts/build-sgplayer.sh" "$SGPLAYER"
+
 OBJECTS=()
 for source in "$CLIENT"/*.cpp; do
   object="$OUTPUT/$(basename "${source%.cpp}").o"
@@ -32,7 +35,11 @@ xcrun --sdk iphoneos clang++ \
   -std=c++20 -O2 -DNDEBUG -fobjc-arc -fmodules -fvisibility=hidden \
   -Wno-deprecated-declarations -arch arm64 -isysroot "$SDK" \
   -miphoneos-version-min=18.0 -Wl,-dead_strip \
+  -I"$SGPLAYER/include" -I"$SGPLAYER/include/SGPlayer" -I"$SGPLAYER/ffmpeg/include" \
   "${OBJECTS[@]}" "${OBJCXX_SOURCES[@]}" \
+  "$SGPLAYER/libSGPlayer.a" -L"$SGPLAYER/ffmpeg/lib" \
+  -lavformat -lavcodec -lavfilter -lswresample -lswscale -lavutil \
+  -framework VideoToolbox -framework Metal -framework MetalKit -framework Accelerate -framework CoreFoundation -framework CoreMotion -framework GLKit -liconv -lbz2 \
   -framework UIKit -framework Foundation -framework WebKit -framework AVFoundation \
   -framework CoreMedia -framework CoreGraphics -framework QuartzCore -framework ImageIO -framework AudioToolbox -framework Photos -framework Security -framework MediaPlayer -framework CoreImage -framework CoreVideo -framework AVKit -framework CoreText -framework UniformTypeIdentifiers -lz \
   -o "$APP/DouGlass"
@@ -44,6 +51,8 @@ rm -f "$APP/verification-watch.js"
 cp "$ROOT/resources/DouyinPublicationRegions.json" "$APP/DouyinPublicationRegions.json"
 cp "$ROOT/LICENSE" "$APP/DOUDUO-LICENSE.txt"
 cp "$CLIENT/NOTICE.txt" "$APP/NOTICE.txt"
+cp "$SGPLAYER"/SGPlayer-*/LICENSE "$APP/SGPLAYER-LICENSE.txt"
+cp "$SGPLAYER"/FFmpeg-*/COPYING.LGPLv2.1 "$APP/FFMPEG-LICENSE.txt"
 # Clear retired resources when reusing a local build directory.
 rm -f "$APP/RIFE-LICENSE.txt" "$APP/METAL-CPP-LICENSE.txt"
 if [ -d "$APP/RIFE425.mlmodelc" ]; then rm -rf -- "$APP/RIFE425.mlmodelc"; fi
@@ -58,7 +67,7 @@ info={
   'CFBundleInfoDictionaryVersion':'6.0',
   'CFBundleName':'抖音极简版',
   'CFBundlePackageType':'APPL',
-  'CFBundleShortVersionString':'0.21.68',
+  'CFBundleShortVersionString':'0.21.70',
   'UIBackgroundModes':['audio'],
   'NSPhotoLibraryAddUsageDescription':'保存你选择的视频、图集和评论图片到相册',
   'CFBundleVersion':sys.argv[3],
@@ -82,7 +91,7 @@ with open(app/'Info.plist','wb') as f: plistlib.dump(info,f,fmt=plistlib.FMT_BIN
 PY
 chmod 755 "$APP/DouGlass"
 cd "$OUTPUT"
-rm -f DouGlass-0.21.68-unsigned.ipa
-COPYFILE_DISABLE=1 /usr/bin/zip -qry DouGlass-0.21.68-unsigned.ipa Payload
-shasum -a 256 DouGlass-0.21.68-unsigned.ipa > SHA256.txt
-printf 'Built unsigned IPA: %s\n' "$OUTPUT/DouGlass-0.21.68-unsigned.ipa"
+rm -f DouGlass-0.21.70-unsigned.ipa
+COPYFILE_DISABLE=1 /usr/bin/zip -qry DouGlass-0.21.70-unsigned.ipa Payload
+shasum -a 256 DouGlass-0.21.70-unsigned.ipa > SHA256.txt
+printf 'Built unsigned IPA: %s\n' "$OUTPUT/DouGlass-0.21.70-unsigned.ipa"

@@ -35,3 +35,8 @@ https://github.com/bgrins/TinyColor
 BackgroundCheck — Kenneth Cachia, MIT
 https://github.com/kennethcachia/background-check
 Linear-sRGB contrast and local texture concepts are independently implemented in C++.
+
+Work video playback uses SGPlayer 2.1.0 (MIT).
+https://github.com/libobjc/SGPlayer/tree/ae63811fca249caa1978e938474cc6dcdf773eca
+FFmpeg 4.4.6 is built without GPL or nonfree components (LGPL 2.1 or later).
+https://github.com/FFmpeg/FFmpeg/tree/44b04492bfc83215e136f2a68783bff71d328692

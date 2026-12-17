@@ -29,6 +29,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 - (void)prepareResumeState:(NSDictionary *)state;
 - (void)setWorkPageLoader:(DGWorkPageLoader)loader;
 - (NSString *)currentWorkIdentifier;
+- (NSDictionary *)currentWorkRecord;
 - (UIView *)workPreviewScene;
 - (void)animateCommentPanelFor:(NSTimeInterval)duration changes:(dispatch_block_t)changes completion:(dispatch_block_t)completion;
 - (CGFloat)interruptCommentPanel;
@@ -335,10 +336,19 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  NSString *identifier=Text(String(_records[selected][@"id"]));
  return @{@"kind":@"player",@"records":[_records subarrayWithRange:NSMakeRange(start,count)],@"selected":@(selected-start),@"workID":identifier,@"position":@(std::isfinite(seconds)?seconds:0),@"paused":@(cell?[cell isPlaybackPaused]:_restoredPaused),@"comment":_noticeComment?:@"",@"parent":_noticeParent?:@""};
 }
-- (NSString *)currentWorkIdentifier{
+- (NSInteger)currentWorkIndex {
  NSInteger index=_positioned?_current:_selected;
- if(_collection.bounds.size.height>0&&(!_staticFeed||_positioned))index=MAX(0,(NSInteger)llround(_collection.contentOffset.y/_collection.bounds.size.height));
+ if(_collection.bounds.size.height>0&&(!_staticFeed||_positioned))
+  index=MAX(0,(NSInteger)llround(_collection.contentOffset.y/_collection.bounds.size.height));
+ return index;
+}
+- (NSString *)currentWorkIdentifier {
+ NSInteger index=[self currentWorkIndex];
  return index>=0&&index<(NSInteger)_feed.works.size()?Text(_feed.works[index].id):nil;
+}
+- (NSDictionary *)currentWorkRecord {
+ NSInteger index=[self currentWorkIndex];
+ return index>=0&&index<(NSInteger)_records.count?_records[index]:nil;
 }
 - (void)prepareResumeState:(NSDictionary *)state {
  _restoredWork=Text(String(state[@"workID"]));double seconds=[state[@"position"]doubleValue];_restoredPosition=std::isfinite(seconds)?MAX(0.,seconds):0;
@@ -933,7 +943,16 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  if(DGDiagnosticEnabled())DGDiagnostic(@"swipe.play_during_motion",[NSString stringWithFormat:@"page=%ld",(long)target]);
 }
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
- if(scrollView==_collection)[self playDominantPage];
+ if(scrollView!=_collection)return;
+ if(_pagingMotion&&!_staticFeed&&!_comments&&_collection.bounds.size.height>0){
+  const CGFloat page=scrollView.contentOffset.y/_collection.bounds.size.height;
+  const CGFloat direction=page>=_pagingOrigin?1.:-1.;
+  for(DGFeedCell *cell in _collection.visibleCells){
+   NSIndexPath *path=[_collection indexPathForCell:cell];
+   if(path)[cell applyPagingDepth:page-path.item direction:direction];
+  }
+ }
+ [self playDominantPage];
 }
 - (void)samplePagingFrame:(CADisplayLink *)link {
  if(!_pagingMotion||!DGDiagnosticEnabled()){[_pagingClock invalidate];_pagingClock=nil;return;}
@@ -1413,6 +1432,7 @@ void DGConfigureWorkContinuation(UIViewController *player,DGWorkPageLoader loade
  if([player isKindOfClass:DGFeed.class])[(DGFeed *)player setWorkPageLoader:loader];
 }
 NSString *DGCurrentWorkID(UIViewController *player){return [player isKindOfClass:DGFeed.class]?[(DGFeed *)player currentWorkIdentifier]:nil;}
+NSDictionary *DGCurrentWorkRecord(UIViewController *player){return [player isKindOfClass:DGFeed.class]?[(DGFeed *)player currentWorkRecord]:nil;}
 void DGWorkPreviewChrome(UIViewController *presenter,BOOL previewing){
  if([presenter isKindOfClass:DGFeed.class])[(DGFeed *)presenter workPreviewChrome:previewing];
 }

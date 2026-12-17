@@ -41,6 +41,7 @@
 - (UIView *)authorTransitionSource;
 - (UIView *)musicTransitionSource;
 - (void)pagingInMotion:(BOOL)inMotion;
+- (void)applyPagingDepth:(CGFloat)offset direction:(CGFloat)direction;
 - (BOOL)hasRenderedMedia;
 - (void)stagePreparedVideo;
 - (void)prepareVisibleGalleryMotion;

@@ -2,7 +2,6 @@
 set -euo pipefail
 
 BUILD_DIR="$1"
-CLIENT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SGPLAYER_REV=ae63811fca249caa1978e938474cc6dcdf773eca
 FFMPEG_REV=44b04492bfc83215e136f2a68783bff71d328692
 SG="$BUILD_DIR/SGPlayer-$SGPLAYER_REV"
@@ -14,7 +13,7 @@ fetch_source() {
     local repository="$1" revision="$2" destination="$3"
     if [[ ! -d "$destination" ]]; then
         local archive="$BUILD_DIR/$revision.tar.gz"
-        curl --fail --silent --show-error --location --retry 3 \
+        curl --fail --silent --show-error --location --connect-timeout 15 --max-time 120 --retry 2 \
             "https://codeload.github.com/$repository/tar.gz/$revision" -o "$archive"
         tar -xzf "$archive" -C "$BUILD_DIR"
         rm -f "$archive"
@@ -24,6 +23,7 @@ fetch_source libobjc/SGPlayer "$SGPLAYER_REV" "$SG"
 fetch_source FFmpeg/FFmpeg "$FFMPEG_REV" "$FF"
 
 if [[ ! -f "$PREFIX/.built" ]]; then
+    echo "Building FFmpeg for iPhoneOS arm64"
     cd "$FF"
     SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
     ./configure --prefix="$PREFIX" --target-os=darwin --arch=arm64 --enable-cross-compile \
@@ -39,6 +39,9 @@ if [[ ! -f "$PREFIX/.built" ]]; then
     make install
     touch "$PREFIX/.built"
 fi
+
+if [[ "${2:-}" == "dependencies" ]]; then exit 0; fi
+echo "Compiling SGPlayer for iPhoneOS arm64"
 
 # SGPlayer 2.1 uses a bypass around its pitch unit at 1x. Keep the pitch unit
 # connected throughout playback and update the active video clock in place.

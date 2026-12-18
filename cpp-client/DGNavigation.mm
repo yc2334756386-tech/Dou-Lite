@@ -134,12 +134,15 @@ void DGConfigureSearchTransition(UIViewController *controller,UIView *source,UIV
 @property(nonatomic,copy) BOOL (^canReturn)(void);
 @property(nonatomic,copy) dispatch_block_t returnAction;
 - (void)installInView:(UIView *)view;
-- (void)commitReturn;
+- (void)finishQueuedReturn;
 @end
 @implementation DGRightEdgeBack {
  CAShapeLayer *_surface;
  UIImageView *_arrow;
  CGFloat _startY,_furthest;
+ __weak UIViewController *_returnPage;
+ __weak UIWindow *_returnWindow;
+ CFTimeInterval _returnDeadline;
  BOOL _returnQueued;
 }
 - (void)installInView:(UIView *)view {
@@ -160,7 +163,12 @@ void DGConfigureSearchTransition(UIViewController *controller,UIView *source,UIV
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIPanGestureRecognizer *)gesture {
  CGPoint velocity=[gesture velocityInView:gesture.view];
- return !_returnQueued&&velocity.x<-fabs(velocity.y)*.50&&self.canReturn&&self.canReturn();
+ if(_returnQueued||velocity.x>=-fabs(velocity.y)*.50||!self.canReturn())return NO;
+ UIViewController *owner=self.owner;
+ UINavigationController *nav=[owner isKindOfClass:UINavigationController.class]?(UINavigationController *)owner:nil;
+ _returnPage=nav?nav.topViewController:owner;
+ _returnWindow=gesture.view.window;
+ return _returnPage&&_returnWindow;
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
  if(![NSUserDefaults.standardUserDefaults boolForKey:@"douglass.navigation.rightBack"])return NO;
@@ -203,29 +211,34 @@ void DGConfigureSearchTransition(UIViewController *controller,UIView *source,UIV
  }
  [_surface removeFromSuperlayer];_surface=nil;
  [_arrow removeFromSuperview];_arrow=nil;
- if(gesture.state==UIGestureRecognizerStateEnded&&distance>=threshold&&
-    _furthest-distance<=14&&[gesture velocityInView:view].x<100&&self.canReturn&&self.canReturn())
-  [self commitReturn];
+ if(gesture.state!=UIGestureRecognizerStateEnded||distance<threshold||
+    _furthest-distance>14||[gesture velocityInView:view].x>=100)return;
+ _returnQueued=YES;
+ _returnDeadline=CACurrentMediaTime()+MAX(1.,DGDuration(.5)+.5);
+ dispatch_async(dispatch_get_main_queue(),^{[self finishQueuedReturn];});
 }
-- (void)commitReturn {
+- (void)finishQueuedReturn {
  UIViewController *owner=self.owner;
- id<UIViewControllerTransitionCoordinator> transition=owner.transitionCoordinator;
- if(transition.isInteractive)return;
- if(transition){
-  UINavigationController *nav=[owner isKindOfClass:UINavigationController.class]?(UINavigationController *)owner:nil;
-  UIViewController *top=nav.topViewController;
-  _returnQueued=YES;
-  BOOL scheduled=[transition animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context){
-   dispatch_async(dispatch_get_main_queue(),^{
-    self->_returnQueued=NO;
-    if(!context.isCancelled&&self.owner.viewIfLoaded.window&&nav.topViewController==top&&self.canReturn())
-     self.returnAction();
-   });
-  }];
-  if(scheduled)return;
+ UINavigationController *nav=[owner isKindOfClass:UINavigationController.class]?(UINavigationController *)owner:nil;
+ UIViewController *page=_returnPage;
+ UIWindow *window=_returnWindow;
+ if(!owner||!page||!window||owner.viewIfLoaded.window!=window||
+    (nav&&nav.topViewController!=page)||owner.isBeingDismissed||page.isBeingDismissed||
+    page.isMovingFromParentViewController||CACurrentMediaTime()>=_returnDeadline){
   _returnQueued=NO;
+  return;
  }
- if(owner.viewIfLoaded.window&&self.canReturn())self.returnAction();
+ for(UIViewController *controller=page;controller;controller=controller.parentViewController){
+  if(controller.isBeingPresented||controller.isMovingToParentViewController||controller.transitionCoordinator){
+   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,24*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[self finishQueuedReturn];});
+   return;
+  }
+ }
+ if([NSUserDefaults.standardUserDefaults boolForKey:@"douglass.navigation.rightBack"]&&self.canReturn()){
+  DGDiagnostic(@"navigation.right_edge.return",NSStringFromClass(page.class));
+  self.returnAction();
+ }
+ _returnQueued=NO;
 }
 @end
 void DGInstallRightEdgeBack(UIViewController *owner,UIView *view,BOOL (^canReturn)(void),dispatch_block_t returnAction) {
@@ -284,7 +297,8 @@ void DGInstallRightEdgeBack(UIViewController *owner,UIView *view,BOOL (^canRetur
  return self.viewControllers.count>1;
 }
 - (void)returnFromRightEdge {
- if([self canPopFromEdgeAllowingTransition:YES]){[self popViewControllerAnimated:YES];return;}
+ if(self.transitionCoordinator||self.topViewController.transitionCoordinator)return;
+ if([self canPopFromEdgeAllowingTransition:NO]){[self popViewControllerAnimated:YES];return;}
  if(DGCanSwipeToDismissNavigationRoot(self)){
   UIViewController *page=self.topViewController;
   [self dismissViewControllerAnimated:YES completion:^{

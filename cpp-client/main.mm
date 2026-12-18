@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <CoreText/CoreText.h>
+#import <Security/Security.h>
 #import "DGAnimation.h"
 #import "DGFeedCache.h"
 #import "DGDiagnostics.h"
@@ -9,6 +10,29 @@
 #import "DGAppNews.h"
 #include <cmath>
 UIViewController *DGMakeFeedController(void);
+
+static void DGRemoveRetiredInstallerData() {
+    NSUserDefaults *preferences=NSUserDefaults.standardUserDefaults;
+    NSString *migration=@"douglass.migration.retiredInstaller";
+    if([preferences boolForKey:migration])return;
+
+    for(NSString *account in @[@"identity",@"install-code"]){
+        NSDictionary *query=@{(__bridge id)kSecClass:(__bridge id)kSecClassGenericPassword,
+                              (__bridge id)kSecAttrService:@"douglass.update.signing",
+                              (__bridge id)kSecAttrAccount:account};
+        OSStatus status=SecItemDelete((__bridge CFDictionaryRef)query);
+        if(status!=errSecSuccess&&status!=errSecItemNotFound)return;
+    }
+
+    NSFileManager *files=NSFileManager.defaultManager;
+    NSURL *support=[files URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+    NSURL *folder=[support URLByAppendingPathComponent:@"DouLiteUpdates" isDirectory:YES];
+    if(!folder)return;
+    NSError *error=nil;
+    if(![files removeItemAtURL:folder error:&error]&&
+       !([error.domain isEqualToString:NSCocoaErrorDomain]&&error.code==NSFileNoSuchFileError))return;
+    [preferences setBool:YES forKey:migration];
+}
 
 @interface DGScene : UIResponder <UIWindowSceneDelegate>
 @property(nonatomic, strong) UIWindow *window;
@@ -33,6 +57,7 @@ UIViewController *DGMakeFeedController(void);
 @end
 @implementation DGApplication
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
+    DGRemoveRetiredInstallerData();
     [UISegmentedControl appearance].selectedSegmentTintColor=DGSelectedControlBackground();
     NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
     DGPrepareProjectPrompt(![prefs boolForKey:@"douglass.migration.v07refit"]);

@@ -71,6 +71,7 @@ class CommentList {
 public:
     std::size_t appendCommentPage(std::span<const Comment> page, std::optional<bool> latest = std::nullopt);
     std::size_t appendCommentPage(std::vector<Comment> &&page, std::optional<bool> latest = std::nullopt);
+    bool prependComment(const Comment &comment);
     void sort(bool latest);
     std::optional<std::size_t> indexOf(const std::string &identifier) const;
     void adjustReplies(const std::string &identifier,std::int64_t change);

@@ -58,7 +58,10 @@ static CGFloat DGScaledImageCorner(CGRect rect, CGFloat fraction) {
 @property(nonatomic) BOOL gif;
 @property(nonatomic,strong) UIImage *initialImage;
 @property(nonatomic) BOOL localDraft;
-@property(nonatomic,strong) DGDecodedImage *draftImage;
+@property(nonatomic,copy) NSArray<NSData *> *draftImages;
+@property(nonatomic,copy) NSArray<UIImageView *> *draftThumbnails;
+@property(nonatomic,copy) void (^revealDraftThumbnail)(NSUInteger);
+@property(nonatomic) NSUInteger draftIndex;
 @property(nonatomic,strong) UIView *backgroundSnapshot;
 @property(nonatomic,weak) UIImageView *source;
 @property(nonatomic,weak) UIImageView *originalSource;
@@ -139,6 +142,15 @@ static const void *DGInlinePreviewKey=&DGInlinePreviewKey;
  _save=Symbol(@"square.and.arrow.down",self,@selector(save));_save.accessibilityLabel=@"保存图片或表情包";
  _closeChrome=[self chromeForButton:_close];_saveChrome=[self chromeForButton:_save];
  _saveChrome.hidden=self.localDraft;
+ if(self.draftImages.count>1){
+  for(NSNumber *direction in @[@(UISwipeGestureRecognizerDirectionLeft),@(UISwipeGestureRecognizerDirectionRight)]){
+   UISwipeGestureRecognizer *swipe=[[UISwipeGestureRecognizer alloc]initWithTarget:self action:@selector(swipeDraft:)];
+   swipe.direction=(UISwipeGestureRecognizerDirection)direction.unsignedIntegerValue;
+   swipe.delegate=self;
+   [self.view addGestureRecognizer:swipe];
+   [_scroll.panGestureRecognizer requireGestureRecognizerToFail:swipe];
+  }
+ }
  if(self.motionURL.length){
   _motion=[DGImageMotion new];_motion.source=@"comment";_liveGlass=Glass(21);
   _live=[UIButton buttonWithType:UIButtonTypeSystem];
@@ -266,7 +278,13 @@ static const void *DGInlinePreviewKey=&DGInlinePreviewKey;
 - (CGRect)sourceRectForImage:(UIImage *)image {
  UIImageView *source=self.originalSource;
  if(!source.window||!image)return CGRectZero;
- return [self unscaledRect:[self fittedRectForImage:image inView:source] fromView:source];
+ CGRect rect=[self fittedRectForImage:image inView:source];
+ if(self.localDraft&&source.contentMode==UIViewContentModeScaleAspectFill){
+  const auto filled=douglass::fittedMedia(image.size.width,image.size.height,
+      {0,0,source.bounds.size.width,source.bounds.size.height},true);
+  rect=CGRectMake(filled.x,filled.y,filled.width,filled.height);
+ }
+ return [self unscaledRect:rect fromView:source];
 }
 - (CGRect)visibleSourceRect:(CGRect)destination {
  UIView *source=self.originalSource;
@@ -407,10 +425,7 @@ static const void *DGInlinePreviewKey=&DGInlinePreviewKey;
  [presenter.view addSubview:self.view];
  [self didMoveToParentViewController:presenter];
  [self.view layoutIfNeeded];
- if(self.draftImage){
-  [_image showDraftImage:self.draftImage];
-  self.draftImage=nil;
- }
+ if(self.localDraft)[self decodeSelectedDraft];
  if(self.motionURL.length)[_motion prepareURL:self.motionURL];
  if(self.stillMotionURL.length)DGLoadCommentStill(_image,self.stillMotionURL);
  else if(!self.localDraft&&![self.url isEqualToString:self.motionURL])[_image remote:self.url];
@@ -424,6 +439,40 @@ static const void *DGInlinePreviewKey=&DGInlinePreviewKey;
  _openingBackdrop.pausesOnCompletion=YES;
  [self animatePreviewMedia:.34];
  if(self.motionURL.length)[self playMotion];
+}
+- (void)decodeSelectedDraft {
+ const NSUInteger index=self.draftIndex;
+ NSData *data=self.draftImages[index];
+ __weak DGImagePreview *weak=self;
+ dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+  DGDecodedImage *image=DGDecodeDraftImage(data,1440,YES);
+  dispatch_async(dispatch_get_main_queue(),^{
+   DGImagePreview *page=weak;
+   if(page&&!page->_closing&&page.draftIndex==index&&image.poster)
+    [page->_image showDraftImage:image];
+  });
+ });
+}
+- (void)swipeDraft:(UISwipeGestureRecognizer *)gesture {
+ const NSInteger next=(NSInteger)self.draftIndex+(gesture.direction==UISwipeGestureRecognizerDirectionLeft?1:-1);
+ if(next<0||next>=(NSInteger)self.draftImages.count||_closing||_scroll.zoomScale>1.05)return;
+ self.originalSource.layer.mask=self.sourceOriginalMask;
+ self.draftIndex=next;
+ if(self.revealDraftThumbnail)self.revealDraftThumbnail(next);
+ UIImageView *source=self.draftThumbnails[next];
+ self.originalSource=source;
+ self.source=source;
+ self.sourceOriginalMask=source.layer.mask;
+ source.layer.mask=[CALayer layer];
+ [_scroll setZoomScale:1 animated:NO];
+ CATransition *slide=[CATransition animation];
+ slide.type=UIAccessibilityIsReduceMotionEnabled()?kCATransitionFade:kCATransitionPush;
+ slide.subtype=gesture.direction==UISwipeGestureRecognizerDirectionLeft?kCATransitionFromRight:kCATransitionFromLeft;
+ slide.duration=.22;
+ [_image.layer addAnimation:slide forKey:@"draft-swipe"];
+ [_image showDraftImage:nil];
+ _image.image=source.image;
+ [self decodeSelectedDraft];
 }
 - (void)complete{
  if(_completed)return;_completed=YES;dispatch_block_t action=self.finished;self.finished=nil;
@@ -478,6 +527,8 @@ static const void *DGInlinePreviewKey=&DGInlinePreviewKey;
   [self freezeMediaAnimation];
   CGRect destination=[self sourceRectForImage:closingImage];
   CGRect returnBounds=[self visibleSourceRect:destination];
+  if(self.localDraft&&self.originalSource.window)
+   returnBounds=CGRectIntersection(returnBounds,[self unscaledRect:self.originalSource.bounds fromView:self.originalSource]);
   CGRect crop=CGRectIntersection(current,self.view.bounds);
   [_image remote:@""];
   BOOL reduce=UIAccessibilityIsReduceMotionEnabled();
@@ -485,6 +536,9 @@ static const void *DGInlinePreviewKey=&DGInlinePreviewKey;
   if(!reduce&&closingImage&&!CGRectIsEmpty(crop)&&!CGRectIsEmpty(returnBounds)){
    _returnCrop=[[UIView alloc]initWithFrame:crop];
    _returnCrop.userInteractionEnabled=NO;_returnCrop.clipsToBounds=YES;
+   if(self.localDraft){
+    _returnCrop.layer.cornerCurve=kCACornerCurveContinuous;
+   }
    returnImage=[[UIImageView alloc]initWithImage:closingImage];
    returnImage.frame=CGRectOffset(current,-CGRectGetMinX(crop),-CGRectGetMinY(crop));
    if(self.sourceCornerRadius>0){
@@ -519,6 +573,7 @@ static const void *DGInlinePreviewKey=&DGInlinePreviewKey;
     self->_returnCrop.frame=returnBounds;
     returnImage.frame=CGRectOffset(destination,-CGRectGetMinX(returnBounds),-CGRectGetMinY(returnBounds));
     returnImage.layer.cornerRadius=self.sourceCornerRadius;
+    if(self.localDraft)self->_returnCrop.layer.cornerRadius=self.originalSource.layer.cornerRadius;
    }else self->_scroll.alpha=0;
    self->_liveGlass.alpha=self->_closeChrome.alpha=self->_saveChrome.alpha=0;
   },^(BOOL finished){
@@ -589,8 +644,11 @@ BOOL DGShowImageWithCompletion(UIViewController *host,NSString *url,UIImageView 
  uint64_t priority=DGBeginAnimationPriority(1);[presenter presentViewController:page animated:YES completion:^{DGEndAnimationPriority(priority);}];page.presentationController.delegate=page;return YES;
 }
 void DGShowImage(UIViewController *host,NSString *url,UIImageView *source){DGShowImageWithCompletion(host,url,source,nil);}
-void DGShowDraftImage(UIViewController *host,DGDecodedImage *image,UIImageView *source){
- if(!host.viewIfLoaded.window||!image.poster||objc_getAssociatedObject(host,DGInlinePreviewKey))return;
+void DGShowDraftImages(UIViewController *host,NSArray<NSData *> *images,NSArray<UIImageView *> *thumbnails,
+                      NSUInteger selected,void (^revealThumbnail)(NSUInteger)){
+ if(!host.viewIfLoaded.window||images.count!=thumbnails.count||selected>=images.count||objc_getAssociatedObject(host,DGInlinePreviewKey))return;
+ UIImageView *source=thumbnails[selected];
+ if(!source.image)return;
  UIViewController *presenter=host;
  while(presenter.parentViewController&&![presenter.parentViewController isKindOfClass:UINavigationController.class])presenter=presenter.parentViewController;
  if(presenter.presentedViewController)return;
@@ -602,8 +660,11 @@ void DGShowDraftImage(UIViewController *host,DGDecodedImage *image,UIImageView *
  page.originalSource=source;
  page.sourceOriginalAlpha=source.alpha;
  page.sourceOriginalMask=source.layer.mask;
- page.initialImage=image.poster;
- page.draftImage=image;
+ page.initialImage=source.image;
+ page.draftImages=images;
+ page.draftThumbnails=thumbnails;
+ page.draftIndex=selected;
+ page.revealDraftThumbnail=revealThumbnail;
  source.layer.mask=[CALayer layer];
  objc_setAssociatedObject(host,DGInlinePreviewKey,page,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
  [page showInlineIn:presenter];

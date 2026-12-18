@@ -243,7 +243,7 @@ static NSString *NewsHTML(NSString *body, NSString *message, BOOL compact, BOOL 
 @property(nonatomic,copy) dispatch_block_t didDismiss;
 @property(nonatomic,strong) NSURL *baseURL;
 @property(nonatomic) BOOL updatePrompt,announcement,projectPrompt;
-@property(nonatomic) BOOL previewProjectPrompt,firstInstallProjectPrompt;
+@property(nonatomic) BOOL firstInstallProjectPrompt;
 @end
 
 @implementation DGNewsPage {
@@ -431,7 +431,7 @@ static NSString *NewsHTML(NSString *body, NSString *message, BOOL compact, BOOL 
     if(WebURL(url))[UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
 }
 - (void)stopProjectPrompts {
-    if(!self.previewProjectPrompt)[NSUserDefaults.standardUserDefaults setBool:YES forKey:ProjectPromptDisabled];
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:ProjectPromptDisabled];
     [self close];
 }
 - (BOOL)allowLink:(WKNavigationAction *)action {
@@ -677,27 +677,15 @@ void DGPrepareProjectPrompt(BOOL firstInstall) {
 void DGOpenProjectPage(void) {
     [UIApplication.sharedApplication openURL:[NSURL URLWithString:ProjectURL] options:@{} completionHandler:nil];
 }
-static BOOL PresentProjectPrompt(UIViewController *host,BOOL preview) {
+static BOOL PresentProjectPrompt(UIViewController *host) {
     DGNewsPage *page=[DGNewsPage new];
     page.updatePrompt=YES;
     page.projectPrompt=YES;
-    page.previewProjectPrompt=preview;
-    page.firstInstallProjectPrompt=!preview&&ProjectPromptPending&&News().projectPromptID==0;
+    page.firstInstallProjectPrompt=ProjectPromptPending&&News().projectPromptID==0;
     page.title=@"给 Dou Lite 点个 Star 吧";
     page.body=@"如果你喜欢 Dou Lite，可以在 GitHub 项目主页点亮一颗星。";
     page.download=ProjectURL;
     return PresentPage(host,page);
-}
-void DGPreviewProjectPrompt(UIViewController *host) {
-    PresentProjectPrompt(host,YES);
-}
-void DGPreviewAnnouncement(UIViewController *host) {
-    DGNewsPage *page=[DGNewsPage new];
-    page.announcement=YES;
-    page.body=StringValue(News().content[@"announcement"]);
-    if(!page.body.length)page.body=@"这是一条测试公告。";
-    page.baseURL=[NSURL URLWithString:StringValue(News().content[@"announcementBase"])];
-    PresentPage(host,page);
 }
 static BOOL PresentAnnouncement(UIViewController *host) {
     NSString *body=StringValue(News().content[@"announcement"]);
@@ -754,7 +742,7 @@ void DGStopAppNews(void) {
 BOOL DGPresentAppNewsIfNeeded(UIViewController *host) {
     DGNewsStore *store=News();
     if(store.page||!CanPresent(host))return NO;
-    if(HasPendingProjectPrompt(store)&&PresentProjectPrompt(host,NO)){
+    if(HasPendingProjectPrompt(store)&&PresentProjectPrompt(host)){
         ProjectPromptPending=NO;
         if(store.projectPromptID>0)
             [NSUserDefaults.standardUserDefaults setInteger:store.projectPromptID forKey:SeenProjectPrompt];

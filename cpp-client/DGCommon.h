@@ -244,7 +244,8 @@ BOOL DGMusicMatches(NSString *identifier);
 NSString *DGCurrentMusicID(void);
 void DGShowImage(UIViewController *host, NSString *url, UIImageView *source);
 BOOL DGShowImageWithCompletion(UIViewController *host,NSString *url,UIImageView *source,dispatch_block_t completion);
-void DGShowDraftImage(UIViewController *host,DGDecodedImage *image,UIImageView *source);
+void DGShowDraftImages(UIViewController *host,NSArray<NSData *> *images,NSArray<UIImageView *> *thumbnails,
+                       NSUInteger selected,void (^revealThumbnail)(NSUInteger));
 BOOL DGFinishClosingImagePreview(UIViewController *host);
 BOOL DGHasInlineImagePreview(UIViewController *presenter);
 BOOL DGImagePreviewKeepsPlayback(UIViewController *controller);

@@ -41,6 +41,7 @@
 - (UIView *)authorTransitionSource;
 - (UIView *)musicTransitionSource;
 - (void)pagingInMotion:(BOOL)inMotion;
+- (void)resetDanmakuForReturn;
 - (void)applyPagingDepth:(CGFloat)offset direction:(CGFloat)direction;
 - (BOOL)hasRenderedMedia;
 - (BOOL)hasFailedPlayback;
@@ -59,6 +60,7 @@ void DGClearPlayers(void);
 void DGResetWorkPlayback(NSString *identifier);
 
 void DGTrimPlayers(void);
+BOOL DGDanmakuInputKeepsPlayback(UIViewController *controller);
 
 CGFloat DGFeedNotificationTop(UIViewController *host);
 void DGSaveCurrentFrame(UIViewController *host);

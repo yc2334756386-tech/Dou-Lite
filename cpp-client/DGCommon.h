@@ -170,6 +170,7 @@ static inline AVURLAsset *Asset(NSString *url) {
 }
 
 
+@class DGDecodedImage;
 @interface DGImage : UIImageView
 @property(nonatomic,copy) void (^imageReady)(UIImage *image);
 @property(nonatomic) NSUInteger maximumPixelSize;
@@ -182,6 +183,7 @@ static inline AVURLAsset *Asset(NSString *url) {
 @property(nonatomic,copy) NSString *motionURL;
 @property(nonatomic,readonly) BOOL isGIF;
 - (void)remote:(NSString *)url;
+- (void)showDraftImage:(DGDecodedImage *)decoded;
 - (void)setListVisible:(BOOL)visible;
 + (void)purgeCache;
 @end
@@ -242,6 +244,7 @@ BOOL DGMusicMatches(NSString *identifier);
 NSString *DGCurrentMusicID(void);
 void DGShowImage(UIViewController *host, NSString *url, UIImageView *source);
 BOOL DGShowImageWithCompletion(UIViewController *host,NSString *url,UIImageView *source,dispatch_block_t completion);
+void DGShowDraftImage(UIViewController *host,DGDecodedImage *image,UIImageView *source);
 BOOL DGFinishClosingImagePreview(UIViewController *host);
 BOOL DGHasInlineImagePreview(UIViewController *presenter);
 BOOL DGImagePreviewKeepsPlayback(UIViewController *controller);

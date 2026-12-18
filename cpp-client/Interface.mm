@@ -56,6 +56,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     UIVisualEffectView *_recommendRefreshGlass;
     UIRefreshControl *_pull;
     DGComments *_comments,*_retainedComments;NSString *_retainedCommentWorkID;
+    UITapGestureRecognizer *_outsideCommentTap;
     UIView *_commentHost;CADisplayLink *_commentVideoClock;CGFloat _commentDragOffset,_commentDragStart;BOOL _layingOutCommentOpen,_commentDragging;
     UIViewPropertyAnimator *_commentAnimator;
     NSUInteger _commentAnimationRevision;
@@ -290,7 +291,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  _follow.tintColor=[_operation isEqualToString:@"followFeed"]?UIColor.whiteColor:UIColor.secondaryLabelColor;_recommend.tintColor=[_operation isEqualToString:@"feed"]?UIColor.whiteColor:UIColor.secondaryLabelColor;
  if(_staticFeed&&!_positioned&&!_feed.works.empty()){_positioned=YES;_current=MAX(0,MIN(_selected,(NSInteger)_feed.works.size()-1));[_collection setContentOffset:CGPointMake(0,_current*size.height) animated:NO];}
  if(!_layingOutCommentOpen&&!_commentTransition){
-  __weak DGFeed *weak=self;for(DGFeedCell *cell in _collection.visibleCells){BOOL compact=_comments&&!_closingComments;if(compact)cell.dismissCommentsAction=^{[weak closeComments];};else cell.dismissCommentsAction=nil;[cell compact:compact];if(_commentDragging)[cell interactiveMediaHeight:media+_commentDragOffset];else [cell mediaHeight:compact?media:0];[cell layoutIfNeeded];}
+  __weak DGFeed *weak=self;for(DGFeedCell *cell in _collection.visibleCells){BOOL compact=_comments&&!_closingComments;if(compact)cell.dismissCommentsAction=^{[weak tapAboveComments];};else cell.dismissCommentsAction=nil;[cell compact:compact];if(_commentDragging)[cell interactiveMediaHeight:media+_commentDragOffset];else [cell mediaHeight:compact?media:0];[cell layoutIfNeeded];}
  }
 }
 - (CGRect)cleanKnobBounds {
@@ -507,6 +508,11 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 - (void)navigationChanged:(UISegmentedControl *)tabs{if(tabs.selectedSegmentIndex==0)[self followFeed];else if(tabs.selectedSegmentIndex==1)[self recommend];else [self messages];}
 - (void)navigationHold:(UILongPressGestureRecognizer *)gesture{if([gesture locationInView:_navigationTabs].x<_navigationTabs.bounds.size.width/3)[self followList:gesture];}
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
+ if(gesture==_outsideCommentTap){
+  if(!_comments||_closingComments||!_commentHost||self.presentedViewController||DGHasInlineImagePreview(self))return NO;
+  CALayer *panel=_commentHost.layer.presentationLayer?:_commentHost.layer;
+  return [touch locationInView:_workScene].y<CGRectGetMinY(panel.frame);
+ }
  if(gesture.view!=_navigationTabs)return YES;
  if(_showingMessages)return NO;
  CGFloat width=_navigationTabs.bounds.size.width,x=[touch locationInView:_navigationTabs].x;
@@ -982,6 +988,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
    }
   }
  }
+ if(previous!=_current)[selected resetDanmakuForReturn];
  [selected active:YES];
  if(selected){
   [self resolveBriefWorkAtIndex:_current];
@@ -1266,6 +1273,11 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 - (void)showComments:(NSString *)workID {
  if(_comments){[self closeComments];return;}
  _closingComments=NO;
+ if(!_outsideCommentTap){
+  _outsideCommentTap=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(tapAboveComments)];
+  _outsideCommentTap.delegate=self;
+  [self.view addGestureRecognizer:_outsideCommentTap];
+ }
  _comments=[_retainedCommentWorkID isEqualToString:workID]?_retainedComments:nil;
  if(!_comments)_comments=[[DGComments alloc]initWithBridge:_bridge work:workID parent:nil];
  _retainedComments=_comments;_retainedCommentWorkID=workID.copy;
@@ -1303,7 +1315,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   self->_commentHost.transform=CGAffineTransformIdentity;
   const CGFloat media=CGRectGetMinY(self->_commentHost.frame);
   for(DGFeedCell *cell in self->_collection.visibleCells){
-   cell.dismissCommentsAction=^{[weak closeComments];};
+   cell.dismissCommentsAction=^{[weak tapAboveComments];};
    [cell compact:YES];
    [cell mediaHeight:media animationDuration:panelDuration alongsidePanel:YES];
   }
@@ -1401,8 +1413,12 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   } completion:nil];
  }
 }
+- (void)tapAboveComments {
+ if(_comments&&![_comments dismissComposerInput])[self closeComments];
+}
 - (void)closeComments {
  if(!_comments||_closingComments)return;
+ [_comments dismissComposerInput];
  [self interruptCommentPanel];
  [_comments rememberPosition];
  _closingComments=YES;

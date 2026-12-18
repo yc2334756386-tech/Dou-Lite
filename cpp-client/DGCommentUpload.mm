@@ -1,6 +1,7 @@
 #import "DGCommentUpload.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <CommonCrypto/CommonHMAC.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <zlib.h>
 
 // ImageX comment upload follows the apply, upload and commit sequence in DouDuo.
@@ -10,9 +11,9 @@
 @implementation DGCommentPhoto
 @end
 
-DGCommentPhoto *DGReadCommentPhoto(NSURL *file) {
-    if(!file)return nil;
-    CGImageSourceRef source=CGImageSourceCreateWithURL((__bridge CFURLRef)file,nullptr);
+DGCommentPhoto *DGReadCommentPhoto(NSData *data) {
+    if(!data.length)return nil;
+    CGImageSourceRef source=CGImageSourceCreateWithData((__bridge CFDataRef)data,nullptr);
     if(!source)return nil;
     NSDictionary *options=@{(__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
         (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform:@YES,
@@ -22,7 +23,18 @@ DGCommentPhoto *DGReadCommentPhoto(NSURL *file) {
     if(resized){
         photo=[DGCommentPhoto new];
         photo.size=CGSizeMake(CGImageGetWidth(resized),CGImageGetHeight(resized));
-        photo.data=UIImageJPEGRepresentation([UIImage imageWithCGImage:resized],.85);
+        photo.format=@"jpeg";
+        if([(__bridge NSString *)CGImageSourceGetType(source) isEqualToString:UTTypeGIF.identifier]){
+            NSDictionary *properties=CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source,0,nullptr));
+            const double width=Number(properties[(__bridge NSString *)kCGImagePropertyPixelWidth]);
+            const double height=Number(properties[(__bridge NSString *)kCGImagePropertyPixelHeight]);
+            if(data.length>10*1024*1024||width<=0||height<=0||width>10000||height>10000){
+                CGImageRelease(resized);CFRelease(source);return nil;
+            }
+            photo.format=@"gif";
+            photo.size=CGSizeMake(width,height);
+            photo.data=data;
+        }else photo.data=UIImageJPEGRepresentation([UIImage imageWithCGImage:resized],.85);
         CGImageRelease(resized);
         NSMutableDictionary *small=options.mutableCopy;
         small[(__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize]=@120;
@@ -135,7 +147,9 @@ void Send(NSMutableURLRequest *request,NSString *stage,DGResult completion) {
         completion(object,object?nil:[NSString stringWithFormat:@"评论图片%@失败，请重试",stage]);
     }] resume];
 }
-void UploadPhoto(NSData *image,CGSize size,NSDictionary *auth,DGResult finish) {
+void UploadPhoto(DGCommentPhoto *photo,NSDictionary *auth,DGResult finish) {
+    NSData *image=photo.data;
+    CGSize size=photo.size;
     if(!image.length||image.length>10*1024*1024){finish(nil,@"评论图片大小无效");return;}
         NSDictionary *query=@{@"NeedFallback":@"true",@"FileSize":@(image.length).stringValue,@"s":NSUUID.UUID.UUIDString};
         Send(Gateway(@"ApplyImageUpload",query,nil,auth),@"申请",^(NSDictionary *applied,NSString *failure){
@@ -156,7 +170,7 @@ void UploadPhoto(NSData *image,CGSize size,NSDictionary *auth,DGResult finish) {
             [upload setValue:[NSString stringWithFormat:@"%08lx",crc32(0,static_cast<const Bytef *>(image.bytes),(uInt)image.length)] forHTTPHeaderField:@"Content-CRC32"];
             [upload setValue:auth[@"uid"] forHTTPHeaderField:@"X-Storage-U"];
             [upload setValue:@"application/octet-stream" forHTTPHeaderField:@"Content-Type"];
-            [upload setValue:@"attachment; filename=\"comment.jpg\"" forHTTPHeaderField:@"Content-Disposition"];
+            [upload setValue:[NSString stringWithFormat:@"attachment; filename=\"comment.%@\"",photo.format] forHTTPHeaderField:@"Content-Disposition"];
             Send(upload,@"上传",^(NSDictionary *uploaded,NSString *uploadError){
                 if(uploadError||Number(uploaded[@"code"])!=2000){finish(nil,uploadError?:@"平台未确认评论图片上传");return;}
                 NSData *body=[NSJSONSerialization dataWithJSONObject:@{@"SessionKey":sessionKey} options:0 error:nil];
@@ -171,7 +185,7 @@ void UploadPhoto(NSData *image,CGSize size,NSDictionary *auth,DGResult finish) {
                     const long long width=Number(info[@"ImageWidth"]),height=Number(info[@"ImageHeight"]);
                     NSString *format=Field(info[@"ImageFormat"]);
                     finish(@{@"uri":identifier,@"width":width>0?@(width):@((NSInteger)size.width),
-                        @"height":height>0?@(height):@((NSInteger)size.height),@"format":format.length?format:@"jpeg"},nil);
+                        @"height":height>0?@(height):@((NSInteger)size.height),@"format":format.length?format:photo.format},nil);
                 });
             });
         });
@@ -180,7 +194,7 @@ void UploadRemaining(NSArray<DGCommentPhoto *> *photos,NSDictionary *auth,DGResu
     NSMutableArray *images=[NSMutableArray arrayWithCapacity:photos.count];
     for(DGCommentPhoto *photo in photos){
         if(photo.uploaded){[images addObject:photo.uploaded];continue;}
-        UploadPhoto(photo.data,photo.size,auth,^(NSDictionary *image,NSString *error){
+        UploadPhoto(photo,auth,^(NSDictionary *image,NSString *error){
             dispatch_async(dispatch_get_main_queue(),^{
                 if(error){completion(nil,error);return;}
                 photo.uploaded=image;

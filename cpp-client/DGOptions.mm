@@ -429,4 +429,4 @@ UIViewController *DGMakeOptions(DGBridge *bridge,NSDictionary *work,NSDictionary
  return options;
 }
 UIViewController *DGMakeActions(DGBridge *bridge,NSDictionary *work,void (^saveFrame)(void)){DGOptions *options=(DGOptions *)DGOptionsController(bridge,work,YES);options.saveFrameAction=saveFrame;return options;}
-BOOL DGOptionsKeepsPlayback(UIViewController *controller){return [controller isKindOfClass:DGOptions.class]||DGImagePreviewKeepsPlayback(controller);}
+BOOL DGOptionsKeepsPlayback(UIViewController *controller){return [controller isKindOfClass:DGOptions.class]||DGImagePreviewKeepsPlayback(controller)||DGDanmakuInputKeepsPlayback(controller);}

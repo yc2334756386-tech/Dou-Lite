@@ -17,4 +17,5 @@ typedef NS_ENUM(NSInteger,DGCommentDragPhase) {
 - (void)focusComment:(NSString *)identifier parent:(NSString *)parent;
 - (void)rememberPosition;
 - (void)restorePosition;
+- (BOOL)dismissComposerInput;
 @end

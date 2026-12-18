@@ -2,6 +2,7 @@
 #import "DGAnimation.h"
 #import "DGDiagnostics.h"
 #import "DGImageMotion.h"
+#import "DGImagePipeline.h"
 #import <objc/runtime.h>
 #include "InteractionState.hpp"
 #include "ContrastMap.hpp"
@@ -56,6 +57,8 @@ static CGFloat DGScaledImageCorner(CGRect rect, CGFloat fraction) {
 @property(nonatomic,copy) NSString *stillMotionURL;
 @property(nonatomic) BOOL gif;
 @property(nonatomic,strong) UIImage *initialImage;
+@property(nonatomic) BOOL localDraft;
+@property(nonatomic,strong) DGDecodedImage *draftImage;
 @property(nonatomic,strong) UIView *backgroundSnapshot;
 @property(nonatomic,weak) UIImageView *source;
 @property(nonatomic,weak) UIImageView *originalSource;
@@ -135,6 +138,7 @@ static const void *DGInlinePreviewKey=&DGInlinePreviewKey;
  _close=Symbol(@"xmark",self,@selector(close));_close.accessibilityLabel=@"返回评论原位置";
  _save=Symbol(@"square.and.arrow.down",self,@selector(save));_save.accessibilityLabel=@"保存图片或表情包";
  _closeChrome=[self chromeForButton:_close];_saveChrome=[self chromeForButton:_save];
+ _saveChrome.hidden=self.localDraft;
  if(self.motionURL.length){
   _motion=[DGImageMotion new];_motion.source=@"comment";_liveGlass=Glass(21);
   _live=[UIButton buttonWithType:UIButtonTypeSystem];
@@ -403,9 +407,13 @@ static const void *DGInlinePreviewKey=&DGInlinePreviewKey;
  [presenter.view addSubview:self.view];
  [self didMoveToParentViewController:presenter];
  [self.view layoutIfNeeded];
+ if(self.draftImage){
+  [_image showDraftImage:self.draftImage];
+  self.draftImage=nil;
+ }
  if(self.motionURL.length)[_motion prepareURL:self.motionURL];
  if(self.stillMotionURL.length)DGLoadCommentStill(_image,self.stillMotionURL);
- else if(![self.url isEqualToString:self.motionURL])[_image remote:self.url];
+ else if(!self.localDraft&&![self.url isEqualToString:self.motionURL])[_image remote:self.url];
  BOOL reduce=UIAccessibilityIsReduceMotionEnabled();
  _scroll.transform=reduce?CGAffineTransformIdentity:[self sourceTransform];
  _scroll.alpha=reduce?0:1;
@@ -581,4 +589,23 @@ BOOL DGShowImageWithCompletion(UIViewController *host,NSString *url,UIImageView 
  uint64_t priority=DGBeginAnimationPriority(1);[presenter presentViewController:page animated:YES completion:^{DGEndAnimationPriority(priority);}];page.presentationController.delegate=page;return YES;
 }
 void DGShowImage(UIViewController *host,NSString *url,UIImageView *source){DGShowImageWithCompletion(host,url,source,nil);}
+void DGShowDraftImage(UIViewController *host,DGDecodedImage *image,UIImageView *source){
+ if(!host.viewIfLoaded.window||!image.poster||objc_getAssociatedObject(host,DGInlinePreviewKey))return;
+ UIViewController *presenter=host;
+ while(presenter.parentViewController&&![presenter.parentViewController isKindOfClass:UINavigationController.class])presenter=presenter.parentViewController;
+ if(presenter.presentedViewController)return;
+ DGImagePreview *page=[DGImagePreview new];
+ page.inlinePreview=YES;
+ page.localDraft=YES;
+ page.reader=host;
+ page.source=source;
+ page.originalSource=source;
+ page.sourceOriginalAlpha=source.alpha;
+ page.sourceOriginalMask=source.layer.mask;
+ page.initialImage=image.poster;
+ page.draftImage=image;
+ source.layer.mask=[CALayer layer];
+ objc_setAssociatedObject(host,DGInlinePreviewKey,page,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+ [page showInlineIn:presenter];
+}
 BOOL DGImagePreviewKeepsPlayback(UIViewController *controller){return [controller isKindOfClass:DGImagePreview.class];}

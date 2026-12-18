@@ -1,5 +1,6 @@
 #import "DGAppNews.h"
 #import "DGCommon.h"
+#import "DGUpdateSigning.h"
 #import <WebKit/WebKit.h>
 #import <CommonCrypto/CommonDigest.h>
 #include <array>
@@ -171,6 +172,16 @@ NSDictionary *ReleaseContent(NSString *tag, NSString *notes, NSString *download)
 NSString *ReleasePage(NSString *tag) {
     return [ReleasesPage stringByAppendingFormat:@"/tag/%@",tag];
 }
+NSURL *SigningPackageURL(NSString *tag, NSURL *url) {
+    if(!ParseVersion(tag)||!WebURL(url)||![url.scheme.lowercaseString isEqualToString:@"https"]||
+       url.query||url.fragment||(url.port&&url.port.integerValue!=443))return nil;
+    NSString *version=[tag hasPrefix:@"v"]?[tag substringFromIndex:1]:tag;
+    NSString *filename=[NSString stringWithFormat:@"DouGlass-%@-unsigned.ipa",version];
+    NSString *path=[NSString stringWithFormat:@"/downloads/%@/%@",tag,filename];
+    if([url.host.lowercaseString isEqualToString:@"yuyunapi.online"]&&[url.path isEqualToString:path])return url;
+    path=[NSString stringWithFormat:@"/yc2334756386-tech/DouGlass/releases/download/%@/%@",tag,filename];
+    return [url.host.lowercaseString isEqualToString:@"github.com"]&&[url.path isEqualToString:path]?url:nil;
+}
 NSURL *HostedRelease(NSString *name) {
     return [NSURL URLWithString:[HostedReleasesURL stringByAppendingFormat:@"%@.json",name]];
 }
@@ -230,7 +241,10 @@ static NSString *NewsHTML(NSString *body, NSString *message, BOOL compact, BOOL 
 @property(nonatomic,copy) NSString *body,*message,*download,*acknowledgement;
 @property(nonatomic,copy) dispatch_block_t didDismiss;
 @property(nonatomic,strong) NSURL *baseURL;
+@property(nonatomic,strong) NSURL *signingPackage;
+@property(nonatomic,copy) NSString *releaseTag;
 @property(nonatomic) BOOL updatePrompt,announcement,projectPrompt;
+- (void)closeWithCompletion:(dispatch_block_t)completion;
 @end
 
 @implementation DGNewsPage {
@@ -315,6 +329,15 @@ static NSString *NewsHTML(NSString *body, NSString *message, BOOL compact, BOOL 
     actions.spacing=10;
 
     UIStackView *content=[[UIStackView alloc]initWithArrangedSubviews:@[title,message,_webView,actions]];
+    if(self.signingPackage){
+        UIButtonConfiguration *signStyle=[UIButtonConfiguration filledButtonConfiguration];
+        signStyle.title=@"立刻更新";
+        signStyle.titleTextAttributesTransformer=actionText;
+        signStyle.cornerStyle=UIButtonConfigurationCornerStyleCapsule;
+        UIButton *sign=[UIButton buttonWithConfiguration:signStyle primaryAction:nil];
+        [sign addTarget:self action:@selector(startSigning) forControlEvents:UIControlEventTouchUpInside];
+        [content addArrangedSubview:sign];
+    }
     if(self.projectPrompt){
         UIImageView *star=[[UIImageView alloc]initWithImage:[UIImage systemImageNamed:@"star.fill"]];
         star.tintColor=UIColor.systemYellowColor;
@@ -342,7 +365,7 @@ static NSString *NewsHTML(NSString *body, NSString *message, BOOL compact, BOOL 
 
     UILayoutGuide *safe=self.view.safeAreaLayoutGuide;
     NSLayoutConstraint *preferredWidth=[panel.widthAnchor constraintEqualToConstant:360];
-    NSLayoutConstraint *preferredHeight=[panel.heightAnchor constraintEqualToConstant:304];
+    NSLayoutConstraint *preferredHeight=[panel.heightAnchor constraintEqualToConstant:self.signingPackage?352:304];
     preferredWidth.priority=UILayoutPriorityDefaultHigh;
     preferredHeight.priority=UILayoutPriorityDefaultHigh;
     [NSLayoutConstraint activateConstraints:@[
@@ -408,6 +431,15 @@ static NSString *NewsHTML(NSString *body, NSString *message, BOOL compact, BOOL 
     NSURL *url=[NSURL URLWithString:self.download];
     if(WebURL(url))[UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
 }
+- (void)startSigning {
+    NSURL *package=self.signingPackage;
+    NSString *tag=self.releaseTag;
+    UIViewController *host=self.presentingViewController;
+    if(!package||!host||_closing)return;
+    [self closeWithCompletion:^{
+        DGShowUpdateSigning(host,package,tag);
+    }];
+}
 - (BOOL)allowLink:(WKNavigationAction *)action {
     NSURL *url=action.request.URL;
     if(!WebURL(url))return NO;
@@ -438,6 +470,9 @@ static NSString *NewsHTML(NSString *body, NSString *message, BOOL compact, BOOL 
     return nil;
 }
 - (void)close {
+    [self closeWithCompletion:nil];
+}
+- (void)closeWithCompletion:(dispatch_block_t)completion {
     if(_closing)return;
     _closing=YES;
     if(self.acknowledgement.length)
@@ -449,6 +484,7 @@ static NSString *NewsHTML(NSString *body, NSString *message, BOOL compact, BOOL 
         self->_webView=nil;
         if(self.didDismiss)self.didDismiss();
         [NSNotificationCenter.defaultCenter postNotificationName:@"DGResumePlayback" object:nil];
+        if(completion)completion();
     }];
 }
 @end
@@ -557,8 +593,14 @@ typedef void (^DGReleaseCheck)(BOOL);
         [self fetch:[NSURL URLWithString:ReleasesAPI] accept:@"application/vnd.github+json" reply:^(NSData *source,NSInteger code){
             NSDictionary *release=code==200?JSONObject(source):nil;
             NSString *tag=StringValue(release[@"tag_name"]);
+            NSURL *package=nil;
+            for(NSDictionary *asset in Array(release[@"assets"])){
+                if(![asset isKindOfClass:NSDictionary.class])continue;
+                package=SigningPackageURL(tag,[NSURL URLWithString:StringValue(asset[@"browser_download_url"])]);
+                if(package)break;
+            }
             NSDictionary *fallback=release&&![release[@"draft"]boolValue]&&![release[@"prerelease"]boolValue]
-                ?ReleaseContent(tag,StringValue(release[@"body"]),@""):nil;
+                ?ReleaseContent(tag,StringValue(release[@"body"]),package.absoluteString?:@""):nil;
             const auto cached=ParseVersion(StringValue(self.content[@"tag"]));
             const auto fetched=ParseVersion(tag);
             if(cached&&fetched&&*fetched<=*cached&&[StringValue(self.content[@"releaseBase"]) hasPrefix:HostedReleasesURL]){
@@ -668,6 +710,8 @@ static BOOL PresentUpdate(UIViewController *host) {
     page.body=StringValue(store.content[@"notes"]);
     if(!page.body.length)page.body=@"暂无更新说明。";
     page.download=StringValue(store.content[@"download"]);
+    page.signingPackage=SigningPackageURL(tag,[NSURL URLWithString:page.download]);
+    page.releaseTag=tag;
     page.baseURL=[NSURL URLWithString:StringValue(store.content[@"releaseBase"])];
     return PresentPage(host,page);
 }

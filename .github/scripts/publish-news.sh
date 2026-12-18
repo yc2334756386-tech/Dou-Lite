@@ -46,13 +46,13 @@ cat > "$site/index.html" <<EOF
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Dou Lite 下载</title>
+<title>DouGlass 下载</title>
 <style>
   :root { color-scheme: light dark }
   body { font: 1rem/1.6 system-ui,sans-serif; margin: 14vh auto 0; padding: 0 1.5rem; max-width: 32rem }
 </style>
 <main>
-<h1>Dou Lite</h1>
+<h1>DouGlass</h1>
 <p>$tag</p>
 <p><a href="$download">下载 IPA</a></p>
 <p><a href="https://github.com/$GITHUB_REPOSITORY">GitHub 项目主页</a></p>

@@ -7,7 +7,7 @@
 
 namespace douglass {
 struct ImageDecodePlan {
-    std::size_t edge, frameStride, maximumFrames;
+    std::size_t edge, maximumFrames;
 };
 ImageDecodePlan imageDecodePlan(std::size_t edge,std::size_t frames,std::size_t encodedBytes,
                                 bool animated,std::size_t budget=0) noexcept;

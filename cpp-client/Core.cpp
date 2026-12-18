@@ -85,6 +85,13 @@ void CommentList::sortFrom(std::size_t first, bool latest) {
         positions_.find(items_[index].id)->second=index;
 }
 void CommentList::sort(bool latest) { sortFrom(0, latest); }
+bool CommentList::prependComment(const Comment &comment) {
+    if(comment.id.empty()||removed_.contains(comment.id)||positions_.contains(comment.id))return false;
+    items_.insert(items_.begin(),comment);
+    positions_.emplace(comment.id,0);
+    for(std::size_t i=1;i<items_.size();++i)positions_.at(items_[i].id)=i;
+    return true;
+}
 std::optional<std::size_t> CommentList::indexOf(const std::string &identifier) const {
     if (auto found=positions_.find(identifier); found!=positions_.end()) return found->second;
     return std::nullopt;

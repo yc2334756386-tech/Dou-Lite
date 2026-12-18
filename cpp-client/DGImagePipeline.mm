@@ -53,7 +53,7 @@ static DGDecodedImage *DecodeImage(NSData *data,DGImageJob *job) {
     const size_t frames=CGImageSourceGetCount(source);
     const auto base=douglass::imageDecodePlan(job.pixels,frames,data.length,job.animated);
     douglass::AnimationMemoryBudget::Reservation reservation;DGAnimationLease *lease=nil;
-    const NSUInteger requested=(job.pixels>640?8:3)*1024*1024;
+    const NSUInteger requested=(job.pixels>640?8:4)*1024*1024;
     if(base.maximumFrames>1){reservation=AnimationBudget().reserve(requested);if(reservation.ticket){lease=[DGAnimationLease new];lease->ticket=reservation.ticket;}}
     const auto plan=base.maximumFrames<=1?base:reservation.ticket?douglass::imageDecodePlan(job.pixels,frames,data.length,YES,reservation.bytes):douglass::imageDecodePlan(MIN(job.pixels,480),frames,data.length,NO);
     NSDictionary *options=@{
@@ -75,10 +75,12 @@ static DGDecodedImage *DecodeImage(NSData *data,DGImageJob *job) {
         double duration=0;
         NSUInteger cost=decoded.cost;
         const NSUInteger frameBudget=reservation.bytes;
+        std::size_t sample=1;
         for(size_t index=0;index<frames;++index){
             if(job->cancelled.load(std::memory_order_relaxed))break;
             @autoreleasepool {
-                if(index&&index%plan.frameStride==0&&images.count<plan.maximumFrames){
+                if(sample<plan.maximumFrames&&index==sample*frames/plan.maximumFrames){
+                    ++sample;
                     CGImageRef frame=CGImageSourceCreateThumbnailAtIndex(source,index,(__bridge CFDictionaryRef)options);
                     if(frame){
                         const size_t bytes=CGImageGetBytesPerRow(frame)*CGImageGetHeight(frame);

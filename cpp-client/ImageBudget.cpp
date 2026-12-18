@@ -4,14 +4,14 @@
 
 namespace douglass {
 ImageDecodePlan imageDecodePlan(std::size_t edge,std::size_t frames,std::size_t encodedBytes,bool animated,std::size_t available) noexcept {
-    if(frames<=1||!animated)return {edge,1,1};
-    if(encodedBytes>16*1024*1024||frames>2000)return {edge,1,1};
+    if(frames<=1||!animated)return {edge,1};
+    if(encodedBytes>16*1024*1024||frames>2000)return {edge,1};
     const bool preview=edge>640;
-    const std::size_t limit=(preview?8:3)*1024*1024,budget=available?std::min(limit,available):limit;
-    const auto count=std::min(frames,std::size_t(preview?96:48));
+    const std::size_t limit=(preview?8:4)*1024*1024,budget=available?std::min(limit,available):limit;
+    const auto count=std::min(frames,std::size_t(preview?120:84));
     const auto pixelLimit=static_cast<std::size_t>(std::sqrt(budget/(4.*count)));
     edge=std::min({edge,pixelLimit,std::size_t(preview?640:384)});
-    return {edge,1+(frames-1)/count,count};
+    return {edge,count};
 }
 double imageFrameDelay(double unclamped,double standard) noexcept {
     auto delay=std::isfinite(unclamped)&&unclamped>=.011?unclamped:standard;

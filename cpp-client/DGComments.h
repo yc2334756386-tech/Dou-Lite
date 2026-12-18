@@ -18,4 +18,5 @@ typedef NS_ENUM(NSInteger,DGCommentDragPhase) {
 - (void)rememberPosition;
 - (void)restorePosition;
 - (BOOL)dismissComposerInput;
+- (void)handleEdgeBack;
 @end

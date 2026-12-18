@@ -288,6 +288,7 @@ static UIColor *DGReplyLinkColor(void) {
 - (void)setReplyTarget:(NSString *)name;
 - (void)displayMentions:(NSArray<NSDictionary *> *)mentions;
 - (void)setWorkAuthor:(BOOL)workAuthor;
+- (void)setOwnComment:(BOOL)own;
 - (void)threadExpanded:(BOOL)expanded loading:(BOOL)loading replies:(std::int64_t)replies nested:(BOOL)nested;
 - (void)sizeContentForWidth:(CGFloat)width;
 - (void)showLikes:(long long)likes liked:(BOOL)liked enabled:(BOOL)enabled;
@@ -300,7 +301,7 @@ static UIColor *DGReplyLinkColor(void) {
     BOOL _lineAbove,_lineBelow;
     NSUInteger _replyDepth;
     NSLayoutConstraint *_avatarTop,*_stackTop,*_stackBottom;
-    UILabel *_name,*_authorBadge,*_meta;DGCommentText *_body;
+    UILabel *_name,*_authorBadge,*_ownBadge,*_meta;DGCommentText *_body;
     NSArray<NSDictionary *> *_bodyEmojis;
     UIButton *_reply;
     UIButton *_replyTarget;
@@ -331,7 +332,18 @@ static UIColor *DGReplyLinkColor(void) {
         NSLayoutConstraint *badgeWidth=[_authorBadge.widthAnchor constraintEqualToConstant:30];
         badgeWidth.priority=UILayoutPriorityRequired-1;
         badgeWidth.active=YES;
-        UIStackView *nameRow=[[UIStackView alloc]initWithArrangedSubviews:@[_name,_authorBadge,[UIView new]]];
+        _ownBadge=Label(10,UIFontWeightSemibold);
+        _ownBadge.text=@"你";
+        _ownBadge.textAlignment=NSTextAlignmentCenter;
+        _ownBadge.textColor=UIColor.systemBlueColor;
+        _ownBadge.backgroundColor=[UIColor.systemBlueColor colorWithAlphaComponent:.14];
+        _ownBadge.layer.cornerRadius=4;
+        _ownBadge.clipsToBounds=YES;
+        _ownBadge.hidden=YES;
+        NSLayoutConstraint *ownWidth=[_ownBadge.widthAnchor constraintEqualToConstant:20];
+        ownWidth.priority=UILayoutPriorityRequired-1;
+        ownWidth.active=YES;
+        UIStackView *nameRow=[[UIStackView alloc]initWithArrangedSubviews:@[_name,_ownBadge,_authorBadge,[UIView new]]];
         nameRow.alignment=UIStackViewAlignmentCenter;
         nameRow.spacing=5;
         _body=[DGCommentText new];_body.font=[UIFont systemFontOfSize:15];_body.textColor=UIColor.labelColor; _body.numberOfLines=0; _body.userInteractionEnabled=YES;
@@ -506,6 +518,9 @@ static UIColor *DGReplyLinkColor(void) {
 - (void)jumpToReplyTarget {if(self.replyTargetAction)self.replyTargetAction();}
 - (void)setWorkAuthor:(BOOL)workAuthor {
     _authorBadge.hidden=!workAuthor;
+}
+- (void)setOwnComment:(BOOL)own {
+    _ownBadge.hidden=!own;
 }
 - (void)threadExpanded:(BOOL)expanded loading:(BOOL)loading replies:(std::int64_t)replies nested:(BOOL)nested {
     _replyRow.hidden=nested||replies<=0;
@@ -742,6 +757,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     UIStackView *_emojiRows;
     NSLayoutConstraint *_emojiHeight;
     BOOL _loadingEmojis,_wantsEmojis;
+    NSUInteger _emojiAnimationRevision;
     CGFloat _composerCoveredHeight;
     NSString *_composeParent,*_composeTarget;
     douglass::ReadingPosition _composeOrigin;
@@ -873,11 +889,6 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     _empty=Label(14,UIFontWeightRegular); _empty.textColor=UIColor.secondaryLabelColor; _empty.textAlignment=NSTextAlignmentCenter; _empty.numberOfLines=0;
     __weak DGComments *weak=self;
     [self installComposer];
-    DGInstallRightEdgeBack(self,self.view,^BOOL{
-        DGComments *comments=weak;
-        return comments&&comments.viewIfLoaded.window&&comments.closeAction&&!comments.presentedViewController&&
-               !comments->_previewOpen&&!comments->_previewReturning&&!DGHasInlineImagePreview(comments);
-    },^{[weak close];});
     _table.backgroundView=_empty; [self loadMore];
     if(DGSessionMayBeSignedIn()){
         [_bridge request:@"profile" parameters:@{} completion:^(NSDictionary *profile,NSString *error){
@@ -1006,8 +1017,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
 }
 - (void)hideCommentEmojis {
     _wantsEmojis=NO;
-    _emojiHeight.constant=0;
-    _emojiTray.hidden=YES;
+    [self setCommentEmojiTrayExpanded:NO];
     [self updateComposerShade];
 }
 - (void)beginComposerEditing {
@@ -1020,7 +1030,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
         animations:^{self->_composerShade.alpha=expanded?1:0;} completion:nil];
 }
 - (BOOL)dismissComposerInput {
-    const BOOL focused=_commentInput.isFirstResponder||_wantsEmojis;
+    const BOOL focused=_commentInput.isFirstResponder||_wantsEmojis||_composeParent.length>0;
     [self suspendComposerInput];
     [self clearComposeReplyRestoringPosition:YES];
     return focused;
@@ -1086,8 +1096,31 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
 }
 - (void)showCommentEmojis {
     _emojiTray.backgroundColor=DGPageBackground();
-    _emojiHeight.constant=MIN(176,MAX(80,self.view.bounds.size.height*.36));
-    _emojiTray.hidden=NO;
+    [self setCommentEmojiTrayExpanded:YES];
+}
+- (void)setCommentEmojiTrayExpanded:(BOOL)expanded {
+    const CGFloat height=expanded?MIN(176,MAX(80,self.view.bounds.size.height*.36)):0;
+    if(fabs(_emojiHeight.constant-height)<.5)return;
+    const NSUInteger revision=++_emojiAnimationRevision;
+    [self.view layoutIfNeeded];
+    if(expanded&&_emojiTray.hidden){
+        _emojiTray.hidden=NO;
+        _emojiTray.alpha=0;
+    }
+    _emojiHeight.constant=height;
+    void (^changes)(void)=^{
+        self->_emojiTray.alpha=expanded?1:0;
+        [self.view layoutIfNeeded];
+    };
+    if(!self.viewIfLoaded.window||UIAccessibilityIsReduceMotionEnabled()){
+        [UIView performWithoutAnimation:changes];
+        _emojiTray.hidden=!expanded;
+        return;
+    }
+    [UIView animateWithDuration:.26 delay:0 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction|UIViewAnimationOptionCurveEaseInOut
+        animations:changes completion:^(BOOL finished){
+            if(revision==self->_emojiAnimationRevision)self->_emojiTray.hidden=!expanded;
+        }];
 }
 - (void)refreshCommentPhotos {
     for(UIView *item in _photoPreviews.arrangedSubviews)[item removeFromSuperview];
@@ -1358,6 +1391,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     NSString *identifier=Text(comment.id);
     const BOOL own=[_ownPublished containsObject:identifier]||
         douglass::matchesAuthor(comment.authorID,comment.authorUID,String(_viewerSec),String(_viewerUID));
+    [cell setOwnComment:own];
     [cell showDelete:own enabled:![_pendingDeletes containsObject:identifier]];
     __weak DGComments *weak=self;
     NSString *parentID=path.row?Text(parent.id):nil;
@@ -1492,6 +1526,10 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     _backdropShade.backgroundColor=blur?DGCommentBackground():UIColor.clearColor;
 }
 - (void)close { [self dismissComposerInput];if(self.closeAction)self.closeAction(); }
+- (void)handleEdgeBack {
+    if(self.presentedViewController||_previewOpen||_previewReturning||DGHasInlineImagePreview(self))return;
+    if(![self dismissComposerInput]&&self.closeAction)self.closeAction();
+}
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
     if(gesture!=_dismissComposerTap)return YES;
     if(!_commentInput.isFirstResponder&&!_wantsEmojis)return NO;

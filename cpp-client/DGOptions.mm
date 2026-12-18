@@ -8,7 +8,8 @@
 #import "DGAppearance.h"
 #import "DGPreferences.h"
 #import "DGAppNews.h"
-@interface DGOptions:UIViewController<UITableViewDataSource,UITableViewDelegate,UIViewControllerTransitioningDelegate,UIFontPickerViewControllerDelegate,UIDocumentPickerDelegate,UIColorPickerViewControllerDelegate>
+#import "DGUpdateSigning.h"
+@interface DGOptions:UIViewController<UITableViewDataSource,UITableViewDelegate,UIViewControllerTransitioningDelegate,UIFontPickerViewControllerDelegate,UIDocumentPickerDelegate>
 @property(nonatomic,strong) DGBridge *bridge;
 @property(nonatomic,strong) NSDictionary *work;
 @property(nonatomic) BOOL actions;
@@ -114,7 +115,34 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
 - (id<UIViewControllerAnimatedTransitioning>)animationControllerForPresentedController:(UIViewController *)presented presentingController:(UIViewController *)presenting sourceController:(UIViewController *)source{DGOptionsAnimator *animation=[DGOptionsAnimator new];animation.presenting=YES;return animation;}
 - (id<UIViewControllerAnimatedTransitioning>)animationControllerForDismissedController:(UIViewController *)dismissed{return [DGOptionsAnimator new];}
 - (UIPresentationController *)presentationControllerForPresentedViewController:(UIViewController *)presented presentingViewController:(UIViewController *)presenting sourceViewController:(UIViewController *)source{return [[DGOptionsPresentation alloc]initWithPresentedViewController:presented presentingViewController:presenting];}
-- (void)viewDidLoad{[super viewDidLoad];if(self.actions)_workActions=DGWorkActions(Array(self.work[@"images"]).count,!String(self.work[@"selectedMotion"]).empty());self.view.backgroundColor=UIColor.clearColor;UIButton *dismiss=[UIButton buttonWithType:UIButtonTypeCustom];dismiss.frame=self.view.bounds;dismiss.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;[dismiss addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];[self.view addSubview:dismiss];_glass=self.actions?Glass(28):DGGlassCard(28);[self.view addSubview:_glass];_title=Label(21,UIFontWeightSemibold);_title.text=self.actions?@"作品操作":@"更多设置";[_glass.contentView addSubview:_title];_close=Symbol(@"xmark.circle.fill",self,@selector(close));[_glass.contentView addSubview:_close];_table=[[UITableView alloc]initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];_table.backgroundColor=UIColor.clearColor;_table.scrollEnabled=!self.actions;_table.dataSource=self;_table.delegate=self;[_glass.contentView addSubview:_table];}
+- (void)viewDidLoad {
+ [super viewDidLoad];
+ if(self.actions)_workActions=DGWorkActions(Array(self.work[@"images"]).count,!String(self.work[@"selectedMotion"]).empty());
+ self.view.backgroundColor=UIColor.clearColor;
+ UIButton *dismiss=[UIButton buttonWithType:UIButtonTypeCustom];
+ dismiss.frame=self.view.bounds;
+ dismiss.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+ [dismiss addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
+ [self.view addSubview:dismiss];
+ _glass=self.actions?Glass(28):DGGlassCard(28);
+ [self.view addSubview:_glass];
+ _title=Label(21,UIFontWeightSemibold);
+ _title.text=self.actions?@"作品操作":@"更多设置";
+ [_glass.contentView addSubview:_title];
+ _close=Symbol(@"xmark.circle.fill",self,@selector(close));
+ [_glass.contentView addSubview:_close];
+ _table=[[UITableView alloc]initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
+ _table.backgroundColor=UIColor.clearColor;
+ _table.scrollEnabled=!self.actions;
+ _table.dataSource=self;
+ _table.delegate=self;
+ [_glass.contentView addSubview:_table];
+ __weak DGOptions *weak=self;
+ DGInstallRightEdgeBack(_glass.contentView,^BOOL{
+  DGOptions *panel=weak;
+  return panel&&panel.viewIfLoaded.window&&!panel.presentedViewController&&!panel.isBeingPresented&&!panel.isBeingDismissed;
+ },^{[weak close];});
+}
 - (NSArray<NSDictionary *> *)sections {
  if(!_sections)_sections=@[
   @{@"title":@"推荐过滤",@"rows":@[Switch(@"过滤广告",@"douglass.filter.ads",@"",NO),Switch(@"过滤直播间",@"douglass.filter.live",@"",YES)]},
@@ -126,15 +154,15 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
    Segments(@"评论区背景",DGCommentMaterialKey,@[@"纯色",@"毛玻璃"],DGCommentMaterialPlain,@"纯色跟随深浅模式"),
    Switch(@"播放器右侧玻璃",DGPlaybackControlsGlassKey,@"控制右侧操作栏和下方圆钮的玻璃背景",YES)]},
   @{@"title":@"信息",@"rows":@[Range(@"消息同步间隔",@"douglass.inbox.minutes",1,60,10,1,@"使用应用时自动同步，旧消息保留在本机"),Switch(@"显示新消息红点",@"douglass.inbox.badges",@"在信息入口和未读消息旁提醒",YES)]},
-  @{@"title":@"评论文字",@"rows":@[Action(@"评论字体",@"commentFont",@""),Action(@"自定义评论文字颜色",@"commentColor",@""),Range(@"评论字号",@"douglass.comments.fontSize",11,24,15,1,@"调整评论和回复的正文"),Action(@"恢复默认评论文字",@"resetCommentText",@"")]},
+  @{@"title":@"评论文字",@"rows":@[Action(@"字体替换",@"commentFont",@"选择系统字体或导入字体文件"),Action(@"自定义 RGB 颜色",@"commentColor",@"填写 R、G、B，范围 0～255"),Range(@"评论字号",@"douglass.comments.fontSize",11,24,15,1,@"调整评论和回复的正文"),Action(@"恢复默认评论文字",@"resetCommentText",@"")]},
   @{@"title":@"返回手势",@"rows":@[Switch(@"从右侧滑动返回",@"douglass.navigation.rightBack",@"从右边缘向左滑动，松手后返回",NO)]},
-  @{@"title":@"预览测试",@"rows":@[Action(@"测试 Star 提示",@"previewStars",@""),Action(@"测试公告动画",@"previewAnnouncement",@"")]},
+  @{@"title":@"预览测试",@"rows":@[Action(@"测试 Star 提示",@"previewStars",@""),Action(@"测试公告动画",@"previewAnnouncement",@""),Action(@"测试更新",@"testUpdateSigning",@"选择当前版本 IPA，签名后可手动安装")]},
   @{@"title":@"诊断日志",@"rows":@[Switch(@"启用日志",@"douglass.diagnostics",@"记录应用运行、内存和长按变速诊断",NO),Action(@"查看日志",@"logsView",@"在应用内查看最近记录"),Action(@"导出日志",@"logsExport",@"通过系统分享面板保存到文件"),Action(@"清空日志目录",@"logsClear",@"")]}
  ];
  NSDictionary *account=[self hasAccount]?Action(@"退出当前账号",@"logout",@""):Action(@"登录账号",@"login",@"");
  return [_sections arrayByAddingObjectsFromArray:@[
   @{@"title":@"账号",@"rows":@[account]},
-  @{@"title":@"关于",@"rows":@[Action(@"当前版本的更新日志",@"currentChangelog",@""),Action(@"打开 GitHub 项目主页",@"projectPage",@"")]}
+  @{@"title":@"关于",@"rows":@[Action(@"更新与签名",@"updateSigning",@"导入证书和描述文件"),Action(@"当前版本的更新日志",@"currentChangelog",@""),Action(@"打开 GitHub 项目主页",@"projectPage",@"")]}
  ]];
 }
 - (NSArray<NSDictionary *> *)rowsInSection:(NSInteger)section {
@@ -175,24 +203,120 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
  if([type isEqualToString:@"range"]){UISlider *slider=[UISlider new];slider.accessibilityIdentifier=key;slider.minimumValue=[row[@"min"]floatValue];slider.maximumValue=[row[@"max"]floatValue];slider.value=value;[slider addTarget:self action:@selector(rangeChanged:) forControlEvents:UIControlEventValueChanged];return [[DGSettingControlCell alloc]initWithTitle:[self rangeTitle:row value:value] detail:row[@"detail"] control:slider];}
  if([type isEqualToString:@"segments"]){UISegmentedControl *segments=[[UISegmentedControl alloc]initWithItems:row[@"items"]];segments.accessibilityIdentifier=key;segments.selectedSegmentIndex=MIN((NSInteger)Array(row[@"items"]).count-1,MAX(0,(NSInteger)value));[segments addTarget:self action:@selector(segmentsChanged:) forControlEvents:UIControlEventValueChanged];return [[DGSettingControlCell alloc]initWithTitle:row[@"title"] detail:row[@"detail"] control:segments];}
  UITableViewCell *cell=[[UITableViewCell alloc]initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];DGStyleSurface(cell,YES,.88);cell.textLabel.text=row[@"title"];cell.textLabel.font=[UIFont systemFontOfSize:15];cell.detailTextLabel.text=row[@"detail"];cell.detailTextLabel.numberOfLines=2;cell.detailTextLabel.font=[UIFont systemFontOfSize:11];cell.detailTextLabel.textColor=UIColor.secondaryLabelColor;
- if([type isEqualToString:@"switch"]){UISwitch *toggle=[UISwitch new];toggle.accessibilityIdentifier=key;toggle.on=value!=0;if([key isEqualToString:@"douglass.force120"]){toggle.enabled=(self.view.window.windowScene.screen?:UIScreen.mainScreen).maximumFramesPerSecond>=120;cell.detailTextLabel.text=DGRefreshRateStatus();}[toggle addTarget:self action:@selector(toggleChanged:) forControlEvents:UIControlEventValueChanged];cell.accessoryView=toggle;cell.selectionStyle=UITableViewCellSelectionStyleNone;}else{cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;if([row[@"action"]isEqualToString:@"logout"])cell.textLabel.textColor=UIColor.systemRedColor;if([row[@"action"]isEqualToString:@"font"]){NSString *font=[NSUserDefaults.standardUserDefaults stringForKey:@"douglass.danmaku.fontName"];if(font.length)cell.detailTextLabel.text=font;}}return cell;
+ if([type isEqualToString:@"switch"]){UISwitch *toggle=[UISwitch new];toggle.accessibilityIdentifier=key;toggle.on=value!=0;if([key isEqualToString:@"douglass.force120"]){toggle.enabled=(self.view.window.windowScene.screen?:UIScreen.mainScreen).maximumFramesPerSecond>=120;cell.detailTextLabel.text=DGRefreshRateStatus();}[toggle addTarget:self action:@selector(toggleChanged:) forControlEvents:UIControlEventValueChanged];cell.accessoryView=toggle;cell.selectionStyle=UITableViewCellSelectionStyleNone;}else{cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;if([row[@"action"]isEqualToString:@"logout"])cell.textLabel.textColor=UIColor.systemRedColor;if([@[@"font",@"commentFont"] containsObject:row[@"action"]?:@""]){NSString *font=[NSUserDefaults.standardUserDefaults stringForKey:[self fontKeyForComments:[row[@"action"]isEqualToString:@"commentFont"]]];if(font.length)cell.detailTextLabel.text=font;}}return cell;
 }
 - (void)notifyKey:(NSString *)key{if([key hasPrefix:@"douglass.comments."]){[NSNotificationCenter.defaultCenter postNotificationName:@"DGCommentTextChanged" object:nil];return;}if([key hasPrefix:@"douglass.inbox."]){[NSNotificationCenter.defaultCenter postNotificationName:@"DGInboxPreferencesChanged" object:nil];return;}if([key isEqualToString:@"douglass.appearance"]){DGApplyAppearance();return;}if([key isEqualToString:@"douglass.diagnostics"]){DGDiagnosticEnable([NSUserDefaults.standardUserDefaults boolForKey:key]);return;}if([key isEqualToString:@"douglass.force120"]){DGRefreshRateApply();return;}NSString *notification=[key hasPrefix:@"douglass.filter."]?@"DGFiltersChanged":([key isEqualToString:DGPlaybackQualityKey]||[key isEqualToString:@"douglass.highFPS"])?@"DGPlaybackQualityChanged":@"DouGlassSettingsChanged";[NSNotificationCenter.defaultCenter postNotificationName:notification object:nil];}
 - (void)toggleChanged:(UISwitch *)control{NSString *key=control.accessibilityIdentifier;if([key isEqualToString:@"douglass.backgroundAudio"])DGHaptic();[NSUserDefaults.standardUserDefaults setBool:control.on forKey:key];[self notifyKey:key];if([key isEqualToString:@"douglass.force120"])[self refreshRateDetail];}
 - (NSDictionary *)rowForControl:(UIView *)control{for(NSDictionary *section in [self sections])for(NSDictionary *row in section[@"rows"])if([row[@"key"]isEqualToString:control.accessibilityIdentifier])return row;return @{};}
 - (void)rangeChanged:(UISlider *)control{NSDictionary *row=[self rowForControl:control];double step=[row[@"step"]doubleValue],value=round(control.value/step)*step;[NSUserDefaults.standardUserDefaults setDouble:value forKey:control.accessibilityIdentifier];for(UIView *view=control.superview;view;view=view.superview)if([view isKindOfClass:DGSettingControlCell.class]){((DGSettingControlCell *)view).heading.text=[self rangeTitle:row value:value];break;}[self notifyKey:control.accessibilityIdentifier];}
-- (void)segmentsChanged:(UISegmentedControl *)control{NSString *key=control.accessibilityIdentifier;NSInteger selected=control.selectedSegmentIndex;[NSUserDefaults.standardUserDefaults setInteger:selected forKey:key];if([key isEqualToString:@"douglass.danmaku.color"])[NSUserDefaults.standardUserDefaults removeObjectForKey:@"douglass.danmaku.rgb"];if([key isEqualToString:@"douglass.danmaku.font"])[NSUserDefaults.standardUserDefaults removeObjectForKey:@"douglass.danmaku.fontName"];[self notifyKey:key];}
-- (void)fontPickerViewControllerDidPickFont:(UIFontPickerViewController *)picker{UIFont *font=[UIFont fontWithDescriptor:picker.selectedFontDescriptor size:14];NSString *key=_pickingCommentFont?@"douglass.comments.fontName":@"douglass.danmaku.fontName";if(font.fontName.length)[NSUserDefaults.standardUserDefaults setObject:font.fontName forKey:key];[picker dismissViewControllerAnimated:YES completion:nil];[self notifyKey:key];[_table reloadData];}
-- (void)colorPickerViewControllerDidFinish:(UIColorPickerViewController *)picker {
- CGFloat red,green,blue,alpha;
- UIColor *color=[picker.selectedColor resolvedColorWithTraitCollection:self.traitCollection];
- if(![color getRed:&red green:&green blue:&blue alpha:&alpha])return;
- [NSUserDefaults.standardUserDefaults setObject:@[@(red),@(green),@(blue)] forKey:@"douglass.comments.color"];
- [self notifyKey:@"douglass.comments.color"];
+- (void)segmentsChanged:(UISegmentedControl *)control{NSString *key=control.accessibilityIdentifier;NSInteger selected=control.selectedSegmentIndex;[NSUserDefaults.standardUserDefaults setInteger:selected forKey:key];if([key isEqualToString:@"douglass.danmaku.color"])[NSUserDefaults.standardUserDefaults removeObjectForKey:DGDanmakuRGBKey];if([key isEqualToString:@"douglass.danmaku.font"])[NSUserDefaults.standardUserDefaults removeObjectForKey:@"douglass.danmaku.fontName"];[self notifyKey:key];}
+- (NSString *)fontKeyForComments:(BOOL)comments {
+ return comments?@"douglass.comments.fontName":@"douglass.danmaku.fontName";
 }
-- (void)fontPickerViewControllerDidCancel:(UIFontPickerViewController *)picker{[picker dismissViewControllerAnimated:YES completion:nil];}
-- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls{NSURL *source=urls.firstObject;if(!source)return;BOOL scoped=[source startAccessingSecurityScopedResource];NSData *data=[NSData dataWithContentsOfURL:source];if(scoped)[source stopAccessingSecurityScopedResource];if(!data.length||data.length>30*1024*1024){DGToast(self,@"字体文件为空或超过 30MB");return;}NSURL *folder=[[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject URLByAppendingPathComponent:@"Fonts" isDirectory:YES];[NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil];NSURL *file=[folder URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingPathExtension:source.pathExtension.lowercaseString]];[data writeToURL:file atomically:YES];CFArrayRef descriptors=CTFontManagerCreateFontDescriptorsFromURL((__bridge CFURLRef)file);NSArray *fonts=CFBridgingRelease(descriptors);if(!fonts.count){[NSFileManager.defaultManager removeItemAtURL:file error:nil];DGToast(self,@"文件不是可用字体");return;}CFErrorRef error=NULL;BOOL ok=CTFontManagerRegisterFontsForURL((__bridge CFURLRef)file,kCTFontManagerScopeProcess,&error);if(error)CFRelease(error);NSString *name=CFBridgingRelease(CTFontDescriptorCopyAttribute((__bridge CTFontDescriptorRef)fonts.firstObject,kCTFontNameAttribute));if(!ok||!name.length){DGToast(self,@"字体无法加载");return;}[NSUserDefaults.standardUserDefaults setObject:name forKey:@"douglass.danmaku.fontName"];[self notifyKey:@"douglass.danmaku.fontName"];[_table reloadData];DGToast(self,@"字体已导入");}
-- (void)rgb{NSArray *saved=[NSUserDefaults.standardUserDefaults arrayForKey:@"douglass.danmaku.rgb"]?:@[@255,@255,@255];UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"自定义弹幕颜色" message:@"RGB 每项为 0～255" preferredStyle:UIAlertControllerStyleAlert];for(NSUInteger index=0;index<3;index++)[alert addTextFieldWithConfigurationHandler:^(UITextField *field){field.placeholder=@[@"R",@"G",@"B"][index];field.text=[saved[index]description];field.keyboardType=UIKeyboardTypeNumberPad;}];[alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];[alert addAction:[UIAlertAction actionWithTitle:@"应用" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){NSMutableArray *values=[NSMutableArray array];for(UITextField *field in alert.textFields){NSScanner *scanner=[NSScanner scannerWithString:field.text];NSInteger value;if(![scanner scanInteger:&value]||!scanner.isAtEnd||value<0||value>255){DGToast(self,@"请输入 0～255 的整数");return;}[values addObject:@(value)];}[NSUserDefaults.standardUserDefaults setObject:values forKey:@"douglass.danmaku.rgb"];[self notifyKey:@"douglass.danmaku.rgb"];}]];[self presentViewController:alert animated:YES completion:nil];}
+- (void)applyFontName:(NSString *)name {
+ if(!name.length)return;
+ NSString *key=[self fontKeyForComments:_pickingCommentFont];
+ [NSUserDefaults.standardUserDefaults setObject:name forKey:key];
+ [self notifyKey:key];
+ [_table reloadData];
+}
+- (void)fontPickerViewControllerDidPickFont:(UIFontPickerViewController *)picker {
+ UIFontDescriptor *descriptor=picker.selectedFontDescriptor;
+ UIFont *font=descriptor?[UIFont fontWithDescriptor:descriptor size:14]:nil;
+ [self applyFontName:font.fontName];
+ [picker dismissViewControllerAnimated:YES completion:nil];
+}
+- (void)fontPickerViewControllerDidCancel:(UIFontPickerViewController *)picker {
+ [picker dismissViewControllerAnimated:YES completion:nil];
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+ NSURL *source=urls.firstObject;
+ if(!source)return;
+ BOOL scoped=[source startAccessingSecurityScopedResource];
+ NSData *data=[NSData dataWithContentsOfURL:source];
+ if(scoped)[source stopAccessingSecurityScopedResource];
+ if(!data.length||data.length>30*1024*1024){DGToast(self,@"字体文件为空或超过 30MB");return;}
+ NSFileManager *files=NSFileManager.defaultManager;
+ NSURL *folder=[[files URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject URLByAppendingPathComponent:@"Fonts" isDirectory:YES];
+ [files createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil];
+ NSURL *file=[folder URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingPathExtension:source.pathExtension.lowercaseString]];
+ if(![data writeToURL:file atomically:YES]){DGToast(self,@"无法保存字体");return;}
+ NSArray *descriptors=CFBridgingRelease(CTFontManagerCreateFontDescriptorsFromURL((__bridge CFURLRef)file));
+ if(!descriptors.count){[files removeItemAtURL:file error:nil];DGToast(self,@"文件不是可用字体");return;}
+ NSString *name=CFBridgingRelease(CTFontDescriptorCopyAttribute((__bridge CTFontDescriptorRef)descriptors.firstObject,kCTFontNameAttribute));
+ if(!name.length){[files removeItemAtURL:file error:nil];DGToast(self,@"字体无法加载");return;}
+ BOOL loaded=CTFontManagerRegisterFontsForURL((__bridge CFURLRef)file,kCTFontManagerScopeProcess,NULL);
+ if(!loaded){
+  [files removeItemAtURL:file error:nil];
+  if(![UIFont fontWithName:name size:14]){DGToast(self,@"字体无法加载");return;}
+ }
+ [self applyFontName:name];
+ DGToast(self,@"字体已导入");
+}
+- (void)chooseFontForComments:(BOOL)comments source:(CGRect)source {
+ _pickingCommentFont=comments;
+ UIAlertController *chooser=[UIAlertController alertControllerWithTitle:@"字体替换" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+ [chooser addAction:[UIAlertAction actionWithTitle:@"选择系统字体" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+  UIFontPickerViewControllerConfiguration *configuration=[UIFontPickerViewControllerConfiguration new];
+  configuration.includeFaces=YES;
+  UIFontPickerViewController *picker=[[UIFontPickerViewController alloc]initWithConfiguration:configuration];
+  picker.delegate=self;
+  [self presentViewController:picker animated:YES completion:nil];
+ }]];
+ [chooser addAction:[UIAlertAction actionWithTitle:@"从文件导入" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+  UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc]initForOpeningContentTypes:@[UTTypeFont] asCopy:YES];
+  picker.delegate=self;
+  [self presentViewController:picker animated:YES completion:nil];
+ }]];
+ [chooser addAction:[UIAlertAction actionWithTitle:@"恢复默认字体" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+  NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
+  NSString *key=[self fontKeyForComments:comments];
+  [prefs removeObjectForKey:key];
+  if(!comments)[prefs removeObjectForKey:@"douglass.danmaku.font"];
+  [self notifyKey:key];
+  [self->_table reloadData];
+ }]];
+ [chooser addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+ chooser.popoverPresentationController.sourceView=_table;
+ chooser.popoverPresentationController.sourceRect=source;
+ [self presentViewController:chooser animated:YES completion:nil];
+}
+- (void)editRGBForComments:(BOOL)comments {
+ NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
+ NSString *key=comments?DGCommentRGBKey:DGDanmakuRGBKey;
+ NSArray *saved=comments?DGCommentRGB():[prefs arrayForKey:key];
+ if(!DGColorFromRGB(saved)){
+  UIColor *base=[(comments?UIColor.labelColor:UIColor.whiteColor) resolvedColorWithTraitCollection:self.traitCollection];
+  CGFloat red=1,green=1,blue=1;
+  [base getRed:&red green:&green blue:&blue alpha:nullptr];
+  saved=@[@(std::lround(red*255)),@(std::lround(green*255)),@(std::lround(blue*255))];
+ }
+ UIAlertController *alert=[UIAlertController alertControllerWithTitle:(comments?@"自定义评论颜色":@"自定义弹幕颜色") message:@"RGB 每项为 0～255" preferredStyle:UIAlertControllerStyleAlert];
+ for(NSUInteger index=0;index<3;++index){
+  [alert addTextFieldWithConfigurationHandler:^(UITextField *field){
+   field.placeholder=@[@"R",@"G",@"B"][index];
+   field.text=[saved[index] description];
+   field.keyboardType=UIKeyboardTypeNumberPad;
+  }];
+ }
+ [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+ __weak UIAlertController *weakAlert=alert;
+ [alert addAction:[UIAlertAction actionWithTitle:@"应用" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+  NSMutableArray *values=[NSMutableArray arrayWithCapacity:3];
+  NSArray<UITextField *> *fields=weakAlert.textFields;
+  if(fields.count!=3)return;
+  for(UITextField *field in fields){
+   NSScanner *scanner=[NSScanner scannerWithString:field.text?:@""];
+   NSInteger value;
+   if(![scanner scanInteger:&value]||!scanner.isAtEnd||value<0||value>255){DGToast(self,@"请输入 0～255 的整数");return;}
+   [values addObject:@(value)];
+  }
+  [prefs setObject:values forKey:key];
+  if(comments)[prefs removeObjectForKey:@"douglass.comments.color"];
+  [self notifyKey:key];
+ }]];
+ [self presentViewController:alert animated:YES completion:nil];
+}
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path{
  [tableView deselectRowAtIndexPath:path animated:YES];NSDictionary *work=self.work;
  if(self.actions){
@@ -246,37 +370,24 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
   }];
   return;
  }
- NSDictionary *row=[self rowsInSection:path.section][path.row];NSString *action=row[@"action"];if([action isEqualToString:@"font"]){_pickingCommentFont=NO;
-  UIAlertController *chooser=[UIAlertController alertControllerWithTitle:@"字体替换" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-  [chooser addAction:[UIAlertAction actionWithTitle:@"选择系统字体" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){UIFontPickerViewControllerConfiguration *configuration=[UIFontPickerViewControllerConfiguration new];configuration.includeFaces=YES;UIFontPickerViewController *picker=[[UIFontPickerViewController alloc]initWithConfiguration:configuration];picker.delegate=self;[self presentViewController:picker animated:YES completion:nil];}]];
-  [chooser addAction:[UIAlertAction actionWithTitle:@"从文件导入" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc]initForOpeningContentTypes:@[UTTypeFont] asCopy:YES];picker.delegate=self;[self presentViewController:picker animated:YES completion:nil];}]];
-  [chooser addAction:[UIAlertAction actionWithTitle:@"恢复默认字体" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;[prefs removeObjectForKey:@"douglass.danmaku.fontName"];[prefs removeObjectForKey:@"douglass.danmaku.font"];[self notifyKey:@"douglass.danmaku.fontName"];[self->_table reloadData];}]];
-  [chooser addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-  chooser.popoverPresentationController.sourceView=tableView;chooser.popoverPresentationController.sourceRect=[tableView rectForRowAtIndexPath:path];[self presentViewController:chooser animated:YES completion:nil];return;
+ NSDictionary *row=[self rowsInSection:path.section][path.row];
+ NSString *action=row[@"action"];
+ if([action isEqualToString:@"font"]||[action isEqualToString:@"commentFont"]){
+  [self chooseFontForComments:[action isEqualToString:@"commentFont"] source:[tableView rectForRowAtIndexPath:path]];
+  return;
  }
-
+ if([action isEqualToString:@"rgb"]||[action isEqualToString:@"commentColor"]){
+  [self editRGBForComments:[action isEqualToString:@"commentColor"]];
+  return;
+ }
  if([action isEqualToString:@"projectPage"]){DGOpenProjectPage();return;}
+ if([action isEqualToString:@"updateSigning"]){DGShowUpdateSigning(self,nil,nil);return;}
+ if([action isEqualToString:@"testUpdateSigning"]){DGShowUpdateSigningTest(self);return;}
  if([action isEqualToString:@"previewStars"]){DGPreviewProjectPrompt(self);return;}
  if([action isEqualToString:@"previewAnnouncement"]){DGPreviewAnnouncement(self);return;}
- if([action isEqualToString:@"commentFont"]){
-  _pickingCommentFont=YES;
-  UIFontPickerViewController *picker=[UIFontPickerViewController new];
-  picker.delegate=self;
-  [self presentViewController:picker animated:YES completion:nil];
-  return;
- }
- if([action isEqualToString:@"commentColor"]){
-  UIColorPickerViewController *picker=[UIColorPickerViewController new];
-  picker.supportsAlpha=NO;
-  picker.delegate=self;
-  NSArray *rgb=[NSUserDefaults.standardUserDefaults arrayForKey:@"douglass.comments.color"];
-  picker.selectedColor=rgb.count==3?[UIColor colorWithRed:[rgb[0]doubleValue] green:[rgb[1]doubleValue] blue:[rgb[2]doubleValue] alpha:1]:UIColor.labelColor;
-  [self presentViewController:picker animated:YES completion:nil];
-  return;
- }
  if([action isEqualToString:@"resetCommentText"]){
   NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
-  for(NSString *key in @[@"douglass.comments.fontName",@"douglass.comments.fontSize",@"douglass.comments.color"])[prefs removeObjectForKey:key];
+  for(NSString *key in @[@"douglass.comments.fontName",@"douglass.comments.fontSize",@"douglass.comments.color",DGCommentRGBKey])[prefs removeObjectForKey:key];
   [self notifyKey:@"douglass.comments.fontSize"];
   [_table reloadData];
   return;
@@ -294,7 +405,6 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
   }];
   return;
  }
- if([action isEqualToString:@"rgb"])[self rgb];
  if([action isEqualToString:@"login"]){
   if([self hasAccount])return;
   dispatch_block_t login=self.loginAction;

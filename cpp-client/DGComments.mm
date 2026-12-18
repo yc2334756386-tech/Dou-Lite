@@ -449,8 +449,7 @@ static UIColor *DGReplyLinkColor(void) {
     const CGFloat size=std::clamp(preferredSize?preferredSize.doubleValue:15.,11.,24.)-(childReply?2:0);
     NSString *fontName=[prefs stringForKey:@"douglass.comments.fontName"];
     _body.font=(fontName.length?[UIFont fontWithName:fontName size:size]:nil)?:[UIFont systemFontOfSize:size];
-    NSArray *rgb=[prefs arrayForKey:@"douglass.comments.color"];
-    _body.textColor=rgb.count==3?[UIColor colorWithRed:[rgb[0]doubleValue] green:[rgb[1]doubleValue] blue:[rgb[2]doubleValue] alpha:1]:UIColor.labelColor;
+    _body.textColor=DGColorFromRGB(DGCommentRGB())?:UIColor.labelColor;
     _meta.font=[UIFont systemFontOfSize:childReply?10:11];
     [self setNeedsLayout];
 }
@@ -780,6 +779,12 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
     _loadSpinner.autoresizingMask=UIViewAutoresizingFlexibleLeftMargin|UIViewAutoresizingFlexibleRightMargin|UIViewAutoresizingFlexibleTopMargin|UIViewAutoresizingFlexibleBottomMargin;
     [_footer addSubview:_loadSpinner];
     _empty=Label(14,UIFontWeightRegular); _empty.textColor=UIColor.secondaryLabelColor; _empty.textAlignment=NSTextAlignmentCenter; _empty.numberOfLines=0;
+    __weak DGComments *weak=self;
+    DGInstallRightEdgeBack(self.view,^BOOL{
+        DGComments *comments=weak;
+        return comments&&comments.viewIfLoaded.window&&comments.closeAction&&!comments.presentedViewController&&
+               !comments->_previewOpen&&!comments->_previewReturning&&!DGHasInlineImagePreview(comments);
+    },^{[weak close];});
     _table.backgroundView=_empty; [self loadMore];
 }
 - (void)viewDidLayoutSubviews {

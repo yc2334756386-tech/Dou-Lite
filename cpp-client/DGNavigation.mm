@@ -125,13 +125,95 @@ void DGConfigureSearchTransition(UIViewController *controller,UIView *source,UIV
  transition.searchSource=source;
  transition.searchDestination=destination;
 }
+
+@interface DGRightEdgeBack:NSObject<UIGestureRecognizerDelegate>
+@property(nonatomic,copy) BOOL (^canReturn)(void);
+@property(nonatomic,copy) dispatch_block_t returnAction;
+- (void)installInView:(UIView *)view;
+@end
+@implementation DGRightEdgeBack {
+ CAShapeLayer *_surface;
+ UIImageView *_arrow;
+ CGFloat _startY,_furthest;
+}
+- (void)installInView:(UIView *)view {
+ UIPanGestureRecognizer *gesture=[[UIPanGestureRecognizer alloc]initWithTarget:self action:@selector(pan:)];
+ gesture.maximumNumberOfTouches=1;
+ gesture.delegate=self;
+ [view addGestureRecognizer:gesture];
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
+ if(![NSUserDefaults.standardUserDefaults boolForKey:@"douglass.navigation.rightBack"]||!self.canReturn||!self.canReturn())return NO;
+ UIView *view=gesture.view;
+ CGPoint point=[touch locationInView:view];
+ if(CGRectGetMaxX(view.bounds)-point.x>26)return NO;
+ for(UIView *control=touch.view;control&&control!=view;control=control.superview)
+  if([control isKindOfClass:UISlider.class])return NO;
+ _startY=point.y;
+ return YES;
+}
+- (BOOL)gestureRecognizerShouldBegin:(UIPanGestureRecognizer *)gesture {
+ CGPoint velocity=[gesture velocityInView:gesture.view];
+ return velocity.x<-fabs(velocity.y)*.50&&self.canReturn&&self.canReturn();
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
+ if(![NSUserDefaults.standardUserDefaults boolForKey:@"douglass.navigation.rightBack"])return NO;
+ return [other.view isKindOfClass:UIScrollView.class]&&other==((UIScrollView *)other.view).panGestureRecognizer;
+}
+- (void)pan:(UIPanGestureRecognizer *)gesture {
+ UIView *view=gesture.view;
+ const CGFloat distance=MAX(0,-[gesture translationInView:view].x);
+ const CGFloat threshold=MIN(96,view.bounds.size.width*.25);
+ if(gesture.state==UIGestureRecognizerStateBegan){
+  _furthest=0;
+  _surface=[CAShapeLayer layer];
+  _surface.frame=view.bounds;
+  _surface.fillColor=[UIColor colorWithWhite:.10 alpha:.82].CGColor;
+  [view.layer addSublayer:_surface];
+  _arrow=[[UIImageView alloc]initWithImage:[UIImage systemImageNamed:@"chevron.left"]];
+  _arrow.tintColor=UIColor.whiteColor;
+  _arrow.contentMode=UIViewContentModeCenter;
+  _arrow.userInteractionEnabled=NO;
+  _arrow.bounds=CGRectMake(0,0,26,32);
+  [view addSubview:_arrow];
+ }
+ if(gesture.state==UIGestureRecognizerStateBegan||gesture.state==UIGestureRecognizerStateChanged){
+  if(_furthest<threshold&&distance>=threshold)DGHaptic();
+  _furthest=MAX(_furthest,distance);
+  const CGFloat reveal=MIN(1,distance/MAX(1,threshold));
+  const CGFloat width=48*reveal,right=CGRectGetMaxX(view.bounds);
+  const CGFloat center=std::clamp(_startY,44.,MAX(44.,CGRectGetMaxY(view.bounds)-44.));
+  UIBezierPath *shape=[UIBezierPath bezierPath];
+  [shape moveToPoint:CGPointMake(right,center-43)];
+  [shape addQuadCurveToPoint:CGPointMake(right-width,center) controlPoint:CGPointMake(right-width,center-32)];
+  [shape addQuadCurveToPoint:CGPointMake(right,center+43) controlPoint:CGPointMake(right-width,center+32)];
+  [shape closePath];
+  [CATransaction begin];[CATransaction setDisableActions:YES];
+  _surface.path=shape.CGPath;
+  [CATransaction commit];
+  _arrow.center=CGPointMake(right-width*.5,center);
+  _arrow.alpha=reveal;
+  return;
+ }
+ [_surface removeFromSuperlayer];_surface=nil;
+ [_arrow removeFromSuperview];_arrow=nil;
+ if(gesture.state==UIGestureRecognizerStateEnded&&distance>=threshold&&
+    _furthest-distance<=14&&[gesture velocityInView:view].x<100&&self.canReturn&&self.canReturn())
+  self.returnAction();
+}
+@end
+void DGInstallRightEdgeBack(UIView *view,BOOL (^canReturn)(void),dispatch_block_t returnAction) {
+ static char key;
+ DGRightEdgeBack *edge=[DGRightEdgeBack new];
+ edge.canReturn=canReturn;
+ edge.returnAction=returnAction;
+ [edge installInView:view];
+ objc_setAssociatedObject(view,&key,edge,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
 @interface DGNavigationController()<UIGestureRecognizerDelegate>
 @end
 @implementation DGNavigationController{
- UIScreenEdgePanGestureRecognizer *_rootBack,*_rightBack;
- CAShapeLayer *_rightBackSurface;
- UIImageView *_rightBackArrow;
- CGFloat _rightBackPeak;
+ UIScreenEdgePanGestureRecognizer *_rootBack;
 }
 - (void)trackTransition:(uint64_t)priority started:(CFTimeInterval)started operation:(NSString *)operation{
  id<UIViewControllerTransitionCoordinator> transition=self.transitionCoordinator;if(!transition){DGEndAnimationPriority(priority);return;}
@@ -145,24 +227,18 @@ void DGConfigureSearchTransition(UIViewController *controller,UIView *source,UIV
 - (void)viewDidLoad{
  [super viewDidLoad];DGStyleSurface(self.view,NO,1);self.navigationBar.tintColor=UIColor.labelColor;self.interactivePopGestureRecognizer.enabled=YES;self.interactivePopGestureRecognizer.delegate=self;
  _rootBack=[[UIScreenEdgePanGestureRecognizer alloc]initWithTarget:self action:@selector(rootBack:)];_rootBack.edges=UIRectEdgeLeft;_rootBack.delegate=self;[self.view addGestureRecognizer:_rootBack];
- _rightBack=[[UIScreenEdgePanGestureRecognizer alloc]initWithTarget:self action:@selector(rightBack:)];_rightBack.edges=UIRectEdgeRight;_rightBack.delegate=self;[self.view addGestureRecognizer:_rightBack];
- _rightBackSurface=[CAShapeLayer layer];
- _rightBackArrow=[[UIImageView alloc]initWithImage:[UIImage systemImageNamed:@"chevron.left"]];
- _rightBackArrow.tintColor=UIColor.whiteColor;
- _rightBackArrow.contentMode=UIViewContentModeCenter;
- _rightBackArrow.userInteractionEnabled=NO;
+ __weak DGNavigationController *weak=self;
+ DGInstallRightEdgeBack(self.view,^BOOL{
+  DGNavigationController *nav=weak;
+  if(!nav)return NO;
+  if(nav.viewControllers.count==1)return DGCanSwipeToDismissNavigationRoot(nav);
+  return [nav gestureRecognizerShouldBegin:nav.interactivePopGestureRecognizer];
+ },^{[weak returnFromRightEdge];});
 }
 - (UIViewController *)childViewControllerForStatusBarStyle{return self.topViewController;}
 - (UIViewController *)childViewControllerForStatusBarHidden{return self.topViewController;}
 - (void)traitCollectionDidChange:(UITraitCollection *)previous{[super traitCollectionDidChange:previous];if([previous hasDifferentColorAppearanceComparedToTraitCollection:self.traitCollection])[self setNeedsStatusBarAppearanceUpdate];}
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture{
- if(gesture==_rightBack){
-  if(![NSUserDefaults.standardUserDefaults boolForKey:@"douglass.navigation.rightBack"])return NO;
-  CGPoint velocity=[_rightBack velocityInView:self.view];
-  if(velocity.x>=-fabs(velocity.y))return NO;
-  if(self.viewControllers.count==1)return DGCanSwipeToDismissNavigationRoot(self);
-  return [self gestureRecognizerShouldBegin:self.interactivePopGestureRecognizer];
- }
  if(gesture==_rootBack){
   return [objc_getAssociatedObject(self,DGPageKey)isKindOfClass:DGPageTransition.class]&&
       DGCanSwipeToDismissNavigationRoot(self);
@@ -176,37 +252,7 @@ void DGConfigureSearchTransition(UIViewController *controller,UIView *source,UIV
  if([top conformsToProtocol:@protocol(DGInPageBack)]&&[(id<DGInPageBack>)top dgHasPreviousPage])return NO;
  return self.viewControllers.count>1;
 }
-- (void)rightBack:(UIScreenEdgePanGestureRecognizer *)gesture{
- const CGFloat distance=MAX(0,-[gesture translationInView:self.view].x);
- const CGFloat threshold=MIN(96,self.view.bounds.size.width*.25);
- if(gesture.state==UIGestureRecognizerStateBegan){
-  _rightBackPeak=0;
-  [self.view.layer addSublayer:_rightBackSurface];
-  [self.view addSubview:_rightBackArrow];
- }
- if(gesture.state==UIGestureRecognizerStateBegan||gesture.state==UIGestureRecognizerStateChanged){
-  if(_rightBackPeak<threshold&&distance>=threshold)DGHaptic();
-  _rightBackPeak=MAX(_rightBackPeak,distance);
-  const CGFloat reveal=MIN(1,distance/MAX(1,threshold));
-  const CGFloat width=48*reveal,right=CGRectGetMaxX(self.view.bounds);
-  const CGFloat center=std::clamp([gesture locationInView:self.view].y,44.,MAX(44.,CGRectGetMaxY(self.view.bounds)-44.));
-  UIBezierPath *shape=[UIBezierPath bezierPath];
-  [shape moveToPoint:CGPointMake(right,center-43)];
-  [shape addQuadCurveToPoint:CGPointMake(right-width,center) controlPoint:CGPointMake(right-width,center-32)];
-  [shape addQuadCurveToPoint:CGPointMake(right,center+43) controlPoint:CGPointMake(right-width,center+32)];
-  [shape closePath];
-  [CATransaction begin];[CATransaction setDisableActions:YES];
-  _rightBackSurface.path=shape.CGPath;
-  _rightBackSurface.fillColor=[UIColor colorWithWhite:.1 alpha:.82].CGColor;
-  [CATransaction commit];
-  _rightBackArrow.center=CGPointMake(right-width*.50,center);
-  _rightBackArrow.bounds=CGRectMake(0,0,26,32);
-  _rightBackArrow.alpha=reveal;
-  return;
- }
- [_rightBackSurface removeFromSuperlayer];[_rightBackArrow removeFromSuperview];
- if(gesture.state!=UIGestureRecognizerStateEnded||distance<threshold||
-    _rightBackPeak-distance>14||[gesture velocityInView:self.view].x>100)return;
+- (void)returnFromRightEdge {
  if(self.viewControllers.count>1){[self popViewControllerAnimated:YES];return;}
  if(DGCanSwipeToDismissNavigationRoot(self)){
   UIViewController *page=self.topViewController;

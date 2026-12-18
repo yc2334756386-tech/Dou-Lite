@@ -287,7 +287,7 @@ static UIColor *DGReplyLinkColor(void) {
 - (void)showLikes:(long long)likes liked:(BOOL)liked enabled:(BOOL)enabled;
 @end
 @implementation DGCommentCell {
-    UIButton *_commentLike,*_composeReply;
+    UIButton *_commentLike,*_composeReplyButton;
     DGImage *_avatar;
     CAShapeLayer *_threadPath;
     BOOL _lineAbove,_lineBelow;
@@ -338,13 +338,13 @@ static UIColor *DGReplyLinkColor(void) {
         _commentLike=[UIButton buttonWithType:UIButtonTypeSystem];
         [_commentLike addTarget:self action:@selector(tapLike) forControlEvents:UIControlEventTouchUpInside];
         [_commentLike setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-        _composeReply=[UIButton buttonWithType:UIButtonTypeSystem];
-        [_composeReply setTitle:@"回复" forState:UIControlStateNormal];
-        _composeReply.titleLabel.font=[UIFont systemFontOfSize:11];
-        _composeReply.tintColor=UIColor.secondaryLabelColor;
-        [_composeReply addTarget:self action:@selector(tapComposeReply) forControlEvents:UIControlEventTouchUpInside];
-        [_composeReply setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-        UIStackView *metadata=[[UIStackView alloc]initWithArrangedSubviews:@[_meta,_commentLike,_composeReply,[UIView new]]];
+        _composeReplyButton=[UIButton buttonWithType:UIButtonTypeSystem];
+        [_composeReplyButton setTitle:@"回复" forState:UIControlStateNormal];
+        _composeReplyButton.titleLabel.font=[UIFont systemFontOfSize:11];
+        _composeReplyButton.tintColor=UIColor.secondaryLabelColor;
+        [_composeReplyButton addTarget:self action:@selector(tapComposeReply) forControlEvents:UIControlEventTouchUpInside];
+        [_composeReplyButton setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        UIStackView *metadata=[[UIStackView alloc]initWithArrangedSubviews:@[_meta,_commentLike,_composeReplyButton,[UIView new]]];
         metadata.spacing=8;
         metadata.alignment=UIStackViewAlignmentCenter;
         [_meta setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];

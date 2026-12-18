@@ -14,14 +14,12 @@ namespace {
 NSString *const HostedAnnouncementURL=@"https://yuyunapi.online/announcement.json";
 NSString *const HostedReleasesURL=@"https://yuyunapi.online/releases/";
 NSString *const AnnouncementURL=@"https://raw.githubusercontent.com/yc2334756386-tech/DouGlass/main/docs/announcement.md";
-NSString *const AnnouncementAPI=@"https://api.github.com/repos/yc2334756386-tech/DouGlass/contents/docs/announcement.md";
 NSString *const ReleasesAPI=@"https://api.github.com/repos/yc2334756386-tech/DouGlass/releases/latest";
 NSString *const ReleasesPage=@"https://github.com/yc2334756386-tech/DouGlass/releases";
 NSString *const CacheKey=@"douglass.news.content";
 NSString *const SeenAnnouncement=@"douglass.news.seenAnnouncement";
 NSString *const ProjectURL=@"https://github.com/yc2334756386-tech/DouGlass";
-NSString *const ProjectPromptURL=@"https://raw.githubusercontent.com/yc2334756386-tech/DouGlass/dou-lite-star/star-prompt.json";
-NSString *const ProjectPromptAPI=@"https://api.github.com/repos/yc2334756386-tech/DouGlass/contents/star-prompt.json?ref=dou-lite-star";
+NSString *const ProjectPromptURL=@"https://yuyunapi.online/star-prompt.json";
 NSString *const ProjectPromptDisabled=@"douglass.news.projectPromptDisabled";
 NSString *const SeenProjectPrompt=@"douglass.news.seenProjectPrompt";
 BOOL ProjectPromptPending=NO;
@@ -557,10 +555,7 @@ typedef void (^DGReleaseCheck)(BOOL);
         }
         [NSNotificationCenter.defaultCenter postNotificationName:DGAppNewsChanged object:nil];
     };
-    [self fetch:[NSURL URLWithString:ProjectPromptURL] accept:@"application/json" reply:^(NSData *data,NSInteger status){
-        if(status==200||status==404){finish(data,status);return;}
-        [self fetch:[NSURL URLWithString:ProjectPromptAPI] accept:@"application/vnd.github.raw+json" reply:finish];
-    }];
+    [self fetch:[NSURL URLWithString:ProjectPromptURL] accept:@"application/json" reply:finish];
 }
 - (void)refreshAnnouncement {
     if(self.refreshingAnnouncement)return;
@@ -577,14 +572,7 @@ typedef void (^DGReleaseCheck)(BOOL);
             finish(Bounded(payload[@"body"],262144),HostedAnnouncementURL);
             return;
         }
-        DGNewsReply receive=^(NSData *source,NSInteger code){
-            NSString *raw=code==200&&source.length<=262144?[[NSString alloc]initWithData:source encoding:NSUTF8StringEncoding]:nil;
-            finish(code==404?@"":raw,AnnouncementURL);
-        };
-        [self fetch:[NSURL URLWithString:AnnouncementURL] accept:nil reply:^(NSData *source,NSInteger code){
-            if(code==200){receive(source,code);return;}
-            [self fetch:[NSURL URLWithString:AnnouncementAPI] accept:@"application/vnd.github.raw+json" reply:receive];
-        }];
+        finish(nil,HostedAnnouncementURL);
     }];
 }
 - (void)refreshRelease:(DGReleaseCheck)completion {

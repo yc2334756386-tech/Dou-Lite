@@ -41,7 +41,7 @@ xcrun --sdk iphoneos clang++ \
   -lavformat -lavcodec -lavfilter -lswresample -lswscale -lavutil \
   -framework VideoToolbox -framework Metal -framework MetalKit -framework Accelerate -framework CoreFoundation -framework CoreMotion -framework GLKit -liconv -lbz2 \
   -framework UIKit -framework Foundation -framework WebKit -framework AVFoundation \
-  -framework CoreMedia -framework CoreGraphics -framework QuartzCore -framework ImageIO -framework AudioToolbox -framework Photos -framework Security -framework MediaPlayer -framework CoreImage -framework CoreVideo -framework CoreText -framework UniformTypeIdentifiers -lz \
+  -framework CoreMedia -framework CoreGraphics -framework QuartzCore -framework ImageIO -framework AudioToolbox -framework Photos -framework PhotosUI -framework Security -framework MediaPlayer -framework CoreImage -framework CoreVideo -framework CoreText -framework UniformTypeIdentifiers -lz \
   -o "$APP/DouGlass"
 cp "$CLIENT/current-changelog.md" "$APP/current-changelog.md"
 cp "$CLIENT/Assets/IconOriginal.png" "$APP/DouLitePreview.png"

@@ -106,10 +106,10 @@ NSDictionary *NativePeoplePage(NSDictionary *page){
 NSDictionary *NativeDanmakuPage(NSDictionary *page){
     CFTimeInterval started=CACurrentMediaTime();FoundationWebReader reader;auto &catalog=SharedEmojiCatalog();
     catalog.update({&reader,(__bridge const void *)page[@"danmakuEmojis"]});EmojiCatalogKnown.store(catalog.ready(),std::memory_order_relaxed);
-    const auto rows=catalog.read({&reader,(__bridge const void *)page[@"danmakuRows"]});
+    const auto rows=catalog.read({&reader,(__bridge const void *)page[@"danmakuRows"]},String(page[@"viewerUID"]));
     NSMutableArray *items=[NSMutableArray arrayWithCapacity:rows.size()];
-    for(const auto &row:rows){NSMutableArray *emoticons=[NSMutableArray arrayWithCapacity:row.emoticons.size()];for(const auto &[name,url]:row.emoticons)[emoticons addObject:@{@"name":Text(name),@"url":Text(url)}];[items addObject:@{@"id":Text(row.id),@"text":Text(row.text),@"offset":@(row.offset),@"emoticons":emoticons}];}
-    NSMutableDictionary *result=[page mutableCopy];[result removeObjectForKey:@"danmakuRows"];[result removeObjectForKey:@"danmakuEmojis"];result[@"items"]=items;
+    for(const auto &row:rows){NSMutableArray *emoticons=[NSMutableArray arrayWithCapacity:row.emoticons.size()];for(const auto &[name,url]:row.emoticons)[emoticons addObject:@{@"name":Text(name),@"url":Text(url)}];[items addObject:@{@"id":Text(row.id),@"text":Text(row.text),@"offset":@(row.offset),@"emoticons":emoticons,@"own":@(row.own)}];}
+    NSMutableDictionary *result=[page mutableCopy];[result removeObjectForKey:@"danmakuRows"];[result removeObjectForKey:@"danmakuEmojis"];[result removeObjectForKey:@"viewerUID"];result[@"items"]=items;
     DGDiagnostic(@"bridge.native_danmaku",[NSString stringWithFormat:@"rows=%lu emoji_ready=%d ms=%.2f",(unsigned long)items.count,catalog.ready(),(CACurrentMediaTime()-started)*1000]);return result;
 }
 NSDictionary *NativeCommentPage(NSDictionary *page){

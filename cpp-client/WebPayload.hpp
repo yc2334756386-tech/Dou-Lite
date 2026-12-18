@@ -53,12 +53,13 @@ std::vector<WebPerson> readWebPeople(WebValue payload,std::string_view viewerUID
 struct WebDanmaku {
     std::string id,text;double offset=0;
     std::vector<std::pair<std::string,std::string>> emoticons;
+    bool own=false;
 };
 class DanmakuCatalog {
 public:
     void update(WebValue catalog);
     bool ready() const noexcept { return !emojis_.empty(); }
-    std::vector<WebDanmaku> read(WebValue rows) const;
+    std::vector<WebDanmaku> read(WebValue rows,std::string_view viewerUID={}) const;
     std::vector<std::pair<std::string,std::string>> match(std::string_view text) const;
 private:
     std::unordered_map<std::string,std::string> emojis_;

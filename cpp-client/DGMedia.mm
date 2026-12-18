@@ -260,6 +260,36 @@ static constexpr NSTimeInterval DGHoldRecognitionDelay=.30;
 static constexpr NSTimeInterval DGEdgeHoldRecognitionDelay=.18;
 
 static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value=0;return [NSString stringWithFormat:@"%02ld:%02ld",(long)value/60,(long)value%60];}
+static UIImage *DanmakuWriteIcon(){
+ static UIImage *icon;
+ static dispatch_once_t once;
+ dispatch_once(&once,^{
+  UIGraphicsImageRenderer *render=[[UIGraphicsImageRenderer alloc]initWithSize:CGSizeMake(24,24)];
+  icon=[[render imageWithActions:^(UIGraphicsImageRendererContext *context){
+   [UIColor.whiteColor setFill];
+   [@"弹" drawAtPoint:CGPointMake(0,1) withAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:19 weight:UIFontWeightSemibold]}];
+   UIImage *pencil=[UIImage systemImageNamed:@"pencil" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:11 weight:UIImageSymbolWeightBold]];
+   [[pencil imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal] drawInRect:CGRectMake(15,12,10,10)];
+  }] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+ });
+ return icon;
+}
+static NSString *DanmakuReceiptKey(){
+ return [@"douglass.danmaku.own." stringByAppendingString:DGCurrentFeedScope()?:@"anonymous"];
+}
+static BOOL DanmakuReceipt(NSString *identifier){
+ return identifier.length&&[[NSUserDefaults.standardUserDefaults arrayForKey:DanmakuReceiptKey()] containsObject:identifier];
+}
+static void SaveDanmakuReceipt(NSString *identifier,BOOL own){
+ if(!identifier.length)return;
+ NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
+ NSString *key=DanmakuReceiptKey();
+ NSMutableArray *ids=[[prefs arrayForKey:key] mutableCopy]?:[NSMutableArray array];
+ [ids removeObject:identifier];
+ if(own)[ids addObject:identifier];
+ if(ids.count>512)[ids removeObjectsInRange:NSMakeRange(0,ids.count-512)];
+ [prefs setObject:ids forKey:key];
+}
 @interface DGFeedCell()<UIScrollViewDelegate,UIGestureRecognizerDelegate>
 - (BOOL)openMoreFromCleanShortcut;
 - (void)updateCleanShortcut;
@@ -271,10 +301,13 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
 - (void)applyVideoGravityAnimated:(BOOL)animated;
 - (void)updatePlaybackClock;
 - (void)playVideoAllowingPreviewLoop:(BOOL)previewLoop;
+- (void)showDanmaku:(NSDictionary *)row lane:(NSUInteger)lane immediate:(BOOL)immediate;
 @end
 @implementation DGFeedCell {
  UIButton *_sendDanmakuButton;
  NSString *_danmakuDraft,*_danmakuDraftWork;
+ NSString *_tappedOwnDanmaku;
+ NSMutableSet<NSString *> *_deletedDanmaku;
  BOOL _sendingDanmaku;
  DGAmbient *_ambient;UIPanGestureRecognizer *_railShield,*_moreShield;NSCache *_frameCache;
  UIActivityIndicatorView *_loadingSpinner;UILabel *_elapsed,*_totalTime;UIButton *_expandCaption;BOOL _captionExpanded;BOOL _backgroundSoundState;UITapGestureRecognizer *_danmakuTap,*_commentCloseTap;NSString *_tappedDanmaku;
@@ -348,10 +381,12 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
  _likeButton=Symbol(@"heart",self,@selector(like));_commentButton=Symbol(@"text.bubble",self,@selector(comments));_collectButton=Symbol(@"star",self,@selector(collect));_fillButton=Symbol(@"headphones",self,@selector(fill));_likeButton.accessibilityLabel=@"点赞";_commentButton.accessibilityLabel=@"评论";_collectButton.accessibilityLabel=@"收藏";_fillButton.accessibilityLabel=@"后台音频播放";
  UIImageSymbolConfiguration *railSymbols=[UIImageSymbolConfiguration configurationWithPointSize:21 weight:UIImageSymbolWeightMedium];for(UIButton *button in @[_likeButton,_commentButton,_collectButton])[button setPreferredSymbolConfiguration:railSymbols forImageInState:UIControlStateNormal];_likeCount=Label(11,UIFontWeightMedium);_commentCount=Label(11,UIFontWeightMedium);_collectCount=Label(11,UIFontWeightMedium);for(UILabel *l in @[_likeCount,_commentCount,_collectCount])l.textAlignment=NSTextAlignmentCenter;for(UIView *v in @[_likeButton,_likeCount,_commentButton,_commentCount,_collectButton,_collectCount,_fillButton])[_rail.contentView addSubview:v];
  _moreGlass=Glass(25);_moreButton=Symbol(@"ellipsis",self,@selector(more));_moreButton.accessibilityLabel=@"更多选项";[_moreGlass.contentView addSubview:_moreButton];[self.contentView addSubview:_moreGlass];_photoGlass=Glass(16);_photoCount=Label(11,UIFontWeightMedium);_photoCount.textAlignment=NSTextAlignmentCenter;[_photoGlass.contentView addSubview:_photoCount];[self.contentView addSubview:_photoGlass];
- _sendDanmakuButton=Symbol(@"text.bubble",self,@selector(composeDanmaku));
- [_sendDanmakuButton setTitle:@" 发弹幕" forState:UIControlStateNormal];
- _sendDanmakuButton.titleLabel.font=[UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
+ _sendDanmakuButton=[UIButton buttonWithType:UIButtonTypeSystem];
+ [_sendDanmakuButton setImage:DanmakuWriteIcon() forState:UIControlStateNormal];
+ [_sendDanmakuButton addTarget:self action:@selector(composeDanmaku) forControlEvents:UIControlEventTouchUpInside];
  _sendDanmakuButton.tintColor=UIColor.whiteColor;
+ _sendDanmakuButton.backgroundColor=[UIColor colorWithWhite:0 alpha:.35];
+ _sendDanmakuButton.layer.cornerRadius=16;
  _sendDanmakuButton.accessibilityLabel=@"发弹幕";
  [self.contentView addSubview:_sendDanmakuButton];
  _cleanShortcutHold=[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(holdCleanShortcut:)];
@@ -444,7 +479,7 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
  _photoGlass.frame=CGRectMake(w-110,top+5,90,30);_photoCount.frame=_photoGlass.bounds;_pause.frame=CGRectMake((w-80)/2,(h-80)/2,80,80);_message.frame=CGRectMake(25,h/2+48,w-50,50);_slider.frame=CGRectMake(20,h-bottom-27,w-40,24);_elapsed.frame=CGRectMake(20,CGRectGetMaxY(_slider.frame),75,13);_totalTime.frame=CGRectMake(w-95,CGRectGetMaxY(_slider.frame),75,13);_elapsed.hidden=_cleanScreen||_compact||_work.photo();_totalTime.hidden=_cleanScreen||_compact||_work.photo();
  CGSize source=_player.presentationSize;if(source.width<1||source.height<1)source=CGSizeMake(9,16);CGFloat ratio=source.width/source.height;CGFloat imageW=MIN(272,w-48),imageH=imageW/ratio,maxH=MIN(330,MAX(100,h*.44));if(imageH>maxH){imageH=maxH;imageW=imageH*ratio;}CGFloat pw=imageW+12,ph=imageH+40;CGFloat px=MAX(12,MIN(w-pw-12,20+_slider.value*(w-40)-pw/2));_previewGlass.frame=CGRectMake(px,MAX(0,CGRectGetMinY(_slider.frame)-ph-12),pw,ph);_previewImage.frame=CGRectMake(6,6,imageW,imageH);_previewTime.frame=CGRectMake(6,imageH+12,imageW,22);_speedBadge.frame=CGRectMake((w-184)/2,top+8,184,38);_speedText.frame=_speedBadge.bounds;
  const BOOL clean=_cleanScreen;
- _sendDanmakuButton.frame=CGRectMake((w-88)/2,CGRectGetMaxY(_slider.frame)-2,88,22);
+ _sendDanmakuButton.frame=CGRectMake(20,MAX(top,(_following.hidden?CGRectGetMinY(_author.frame):CGRectGetMinY(_following.frame))-38),32,32);
  id danmakuSetting=[NSUserDefaults.standardUserDefaults objectForKey:@"douglass.danmaku"];
  _sendDanmakuButton.hidden=clean||_compact||_work.photo()||_work.isLive||_work.id.empty()||
      (danmakuSetting&&![danmakuSetting boolValue]);
@@ -1145,6 +1180,7 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
  _backgroundStill.transform=_playerLayer.transform;
  _cover.transform=_photos.transform=_photoBrowse.transform=CGAffineTransformMakeTranslation(0,video);
  _following.transform=_author.transform=CGAffineTransformMakeTranslation(0,distance*18);
+ _sendDanmakuButton.transform=_author.transform;
  _caption.transform=_expandCaption.transform=CGAffineTransformMakeTranslation(0,distance*22);
  _metadata.transform=CGAffineTransformMakeTranslation(0,distance*26);
  _musicAvatarAnchor.transform=_musicButton.transform=CGAffineTransformMakeTranslation(0,distance*30);
@@ -1185,6 +1221,7 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
 }
 - (void)toggle {if(self.dismissCommentsAction){self.dismissCommentsAction();return;}if(DGMusicPlayer()){DGMusicStop();_core.pause(NO,CACurrentMediaTime());[_galleryMotion setPlaybackPaused:NO];[self active:YES];return;}if(_player.status==AVPlayerItemStatusFailed||_core.state().watchdogExhausted){_core.resetRecovery();[self recover];return;}_core.pause(!_core.state().paused,CACurrentMediaTime());[_galleryMotion setPlaybackPaused:_core.state().paused];_pause.hidden=!_core.state().paused;if(!_core.state().paused){_core.touchProgress(CACurrentMediaTime());_core.frameClock(_core.state().progressAt);}[self active:_core.state().active];}
 - (BOOL)gestureRecognizer:(UIGestureRecognizer*)gesture shouldReceiveTouch:(UITouch*)touch {
+ if([touch.view isDescendantOfView:_sendDanmakuButton])return NO;
  if(gesture==_workPan)return _cleanScreen&&!_compact&&!_core.state().pagingMotion&&
     ![touch.view isDescendantOfView:_moreGlass]&&!_photoNavigator.browsing;
  if(gesture==_workPinch)return !_compact&&!_core.state().pagingMotion&&!_photoNavigator.browsing&&!_core.state().dragging;
@@ -1195,7 +1232,14 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
  if(gesture==_edgeHold)return !_work.photo()&&[self canHoldBoost]&&[self isBoostEdge:[touch locationInView:self.contentView]];
  if(gesture==_actionHold&&!_work.photo()&&[self canHoldBoost]&&[self isBoostEdge:[touch locationInView:self.contentView]])return NO;
  if(self.dismissCommentsAction&&[gesture isKindOfClass:UITapGestureRecognizer.class])return NO;
- if(gesture==_danmakuTap){_tappedDanmaku=[(DGDanmakuOverlay *)_danmaku textAtPoint:[touch locationInView:_danmaku]];return _tappedDanmaku.length>0;}
+ if(gesture==_danmakuTap){
+  CGPoint point=[touch locationInView:_danmaku];
+  DGDanmakuLabel *label=[_danmaku labelAtPoint:point];
+  CGRect frame=(label.layer.presentationLayer?:label.layer).frame;
+  _tappedDanmaku=label.plain;
+  _tappedOwnDanmaku=point.x>=CGRectGetMaxX(frame)-23?label.ownIdentifier:nil;
+  return _tappedDanmaku.length>0;
+ }
  if([gesture isKindOfClass:UILongPressGestureRecognizer.class]){
   for(UIView *view=touch.view;view&&view!=self.contentView;view=view.superview)
    if(view==_caption||view==_author||view==_musicButton||view==_musicAvatar||view==_slider||view==_photoNavigator)return NO;
@@ -1804,36 +1848,78 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
  NSString *workID=Text(_work.id);
  const double offset=[self currentPlaybackPosition];
  const NSUInteger generation=_generation;
+ const BOOL wasPaused=_core.state().paused;
+ [self finishHoldBoost:@"danmaku_input" restoreRate:YES];
+ _core.pause(YES,CACurrentMediaTime());
+ [self active:YES];
  UIAlertController *editor=[UIAlertController alertControllerWithTitle:@"发弹幕" message:TimeLabel(offset)
      preferredStyle:UIAlertControllerStyleAlert];
  [editor addTextFieldWithConfigurationHandler:^(UITextField *field){
   field.placeholder=@"输入弹幕";
   if([self->_danmakuDraftWork isEqualToString:workID])field.text=self->_danmakuDraft;
  }];
- [editor addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
  __weak DGFeedCell *weak=self;
+ void (^resume)(BOOL)=^(BOOL shouldPlay){
+  DGFeedCell *cell=weak;
+  if(!cell||generation!=cell->_generation||!shouldPlay)return;
+  cell->_core.pause(NO,CACurrentMediaTime());
+  cell->_pause.hidden=YES;
+  if(cell->_core.state().active)[cell active:YES];
+ };
+ [editor addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action){resume(!wasPaused);}]];
  __weak UIAlertController *weakEditor=editor;
  [editor addAction:[UIAlertAction actionWithTitle:@"发送" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
   DGFeedCell *cell=weak;
   if(!cell||generation!=cell->_generation||cell->_sendingDanmaku)return;
   NSString *draft=[weakEditor.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-  if(!draft.length)return;
+  if(!draft.length){resume(!wasPaused);return;}
   cell->_danmakuDraft=draft;cell->_danmakuDraftWork=workID;
-  if(draft.length>100){DGToast(host,@"弹幕最多 100 字");return;}
+  if(draft.length>100){resume(!wasPaused);DGToast(host,@"弹幕最多 100 字");return;}
   cell->_sendingDanmaku=YES;
+  NSString *scope=DGCurrentFeedScope();
   [cell.bridge request:@"danmakuPublish" parameters:@{@"id":workID,@"text":draft,@"offset":@(llround(offset*1000))} completion:^(NSDictionary *result,NSString *error){
    DGFeedCell *current=weak;
    if(!current)return;
    current->_sendingDanmaku=NO;
-   if(error||![result[@"ok"] boolValue]){DGToast(host,error?:@"平台未确认弹幕");return;}
+   if(error||![result[@"ok"] boolValue]){resume(!wasPaused);DGToast(host,error?:@"平台未确认弹幕");return;}
+   NSString *identifier=Text(String(result[@"id"]));
+   if([scope isEqualToString:DGCurrentFeedScope()])SaveDanmakuReceipt(identifier,YES);
+   if(generation!=current->_generation)return;
    current->_danmakuDraft=nil;current->_danmakuDraftWork=nil;
-   if(generation==current->_generation)current->_danmakuTimeline.reset();
-   DGToast(host,@"弹幕已发送");
+   resume(YES);
+   [current showDanmaku:@{@"id":identifier,@"text":draft,@"own":@YES} lane:0 immediate:YES];
+   if(!identifier.length)DGToast(host,@"已发送，平台未返回可删除的弹幕标识");
   }];
  }]];
  [host presentViewController:editor animated:YES completion:nil];
 }
-- (void)copyDanmaku:(UITapGestureRecognizer *)gesture{if(gesture.state!=UIGestureRecognizerStateRecognized)return;NSString *text=_tappedDanmaku;_tappedDanmaku=nil;if(text.length)DGConfirmTextCopy(self.presenter,text,@"复制这条弹幕？",@"弹幕已复制");}
+- (void)copyDanmaku:(UITapGestureRecognizer *)gesture {
+ if(gesture.state!=UIGestureRecognizerStateRecognized)return;
+ NSString *text=_tappedDanmaku,*identifier=_tappedOwnDanmaku;
+ _tappedDanmaku=nil;_tappedOwnDanmaku=nil;
+ if(!identifier.length){if(text.length)DGConfirmTextCopy(self.presenter,text,@"复制这条弹幕？",@"弹幕已复制");return;}
+ UIViewController *host=self.presenter;
+ if(!host||host.presentedViewController)return;
+ UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"删除这条弹幕？" message:nil preferredStyle:UIAlertControllerStyleAlert];
+ [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+ __weak DGFeedCell *weak=self;
+ [alert addAction:[UIAlertAction actionWithTitle:@"删除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action){
+  DGFeedCell *cell=weak;
+  if(!cell)return;
+  NSString *scope=DGCurrentFeedScope();
+  [cell.bridge request:@"danmakuDelete" parameters:@{@"id":identifier} completion:^(NSDictionary *result,NSString *error){
+   if(error||![result[@"ok"] boolValue]){DGToast(host,error?:@"平台未确认删除");return;}
+   if([scope isEqualToString:DGCurrentFeedScope()])SaveDanmakuReceipt(identifier,NO);
+   DGFeedCell *current=weak;
+   if(!current)return;
+   if(!current->_deletedDanmaku)current->_deletedDanmaku=[NSMutableSet set];
+   [current->_deletedDanmaku addObject:identifier];
+   for(DGDanmakuLabel *label in current->_danmaku.subviews.copy)
+    if([label.ownIdentifier isEqualToString:identifier])[label removeFromSuperview];
+  }];
+ }]];
+ [host presentViewController:alert animated:YES completion:nil];
+}
 - (void)emojiReady{for(DGDanmakuLabel *label in _danmaku.subviews){DGRenderDanmaku(label,label.plain,label.emoticons);[label refreshAppearance];}[self syncDanmakuPlayback];}
 - (void)syncDanmakuPlayback{
  const auto observed=[self playbackObservation];
@@ -1881,22 +1967,37 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
   if(douglass::danmakuBlocksLane(now-label.born,CGRectGetMaxX(frame),area))occupied[label.tag]=1;
  }
  for(const auto &placement:_danmakuTimeline.place(seconds,occupied)){
-  NSDictionary *row=_danmakuItems[placement.row];
-  DGDanmakuLabel *label=[DGDanmakuLabel new];
-  label.plain=row[@"text"];
-  label.emoticons=Array(row[@"emoticons"]);
-  DGRenderDanmaku(label,label.plain,label.emoticons);
-  label.tag=placement.lane;
-  label.born=now;
-  [label sizeToFit];
-  const CGFloat width=MIN(900,label.bounds.size.width);
-  label.frame=CGRectMake(area,placement.lane*(font+12),width,font+8);
-  [_danmaku addSubview:label];
-  [UIView animateWithDuration:douglass::danmakuDuration(width,area) delay:0
-     options:UIViewAnimationOptionCurveLinear|UIViewAnimationOptionAllowUserInteraction animations:^{
-      label.frame=CGRectOffset(label.frame,-area-width,0);
-     } completion:^(BOOL done){[label removeFromSuperview];}];
+  [self showDanmaku:_danmakuItems[placement.row] lane:placement.lane immediate:NO];
  }
+}
+- (void)showDanmaku:(NSDictionary *)row lane:(NSUInteger)lane immediate:(BOOL)immediate {
+ NSString *identifier=Text(String(row[@"id"]));
+ if([_deletedDanmaku containsObject:identifier])return;
+ const BOOL own=[row[@"own"]boolValue]||DanmakuReceipt(identifier);
+ if(own&&identifier.length)
+  for(DGDanmakuLabel *visible in _danmaku.subviews)if([visible.ownIdentifier isEqualToString:identifier])return;
+ const CGFloat area=_danmaku.bounds.size.width;
+ if(_danmaku.hidden||area<=0)return;
+ double font=[NSUserDefaults.standardUserDefaults doubleForKey:@"douglass.danmaku.size"];
+ if(font<12||font>28)font=14;
+ DGDanmakuLabel *label=[DGDanmakuLabel new];
+ label.own=own;
+ label.ownIdentifier=own?identifier:nil;
+ label.plain=row[@"text"];
+ label.emoticons=Array(row[@"emoticons"]);
+ DGRenderDanmaku(label,label.plain,label.emoticons);
+ label.tag=lane;
+ label.born=[_danmaku.layer convertTime:CACurrentMediaTime() fromLayer:nil];
+ [label sizeToFit];
+ const CGFloat padding=own?10+(identifier.length?22:0):0;
+ const CGFloat width=MIN(own?MAX(1,area-16):900,label.bounds.size.width+padding);
+ const CGFloat start=immediate?MAX(0,area-width-8):area;
+ label.frame=CGRectMake(start,lane*(font+12),width,font+8);
+ [_danmaku addSubview:label];
+ const double duration=douglass::danmakuDuration(width,area)*(start+width)/(area+width);
+ [UIView animateWithDuration:duration delay:0 options:UIViewAnimationOptionCurveLinear|UIViewAnimationOptionAllowUserInteraction animations:^{
+  label.frame=CGRectOffset(label.frame,-start-width,0);
+ } completion:^(BOOL done){[label removeFromSuperview];}];
 }
 - (void)dealloc {_core.activate(NO);DGUpdateGalleryWake();[_playerLayer removeObserver:self forKeyPath:@"readyForDisplay"];[NSNotificationCenter.defaultCenter removeObserver:self];[self unlock];[self detach];}
 @end

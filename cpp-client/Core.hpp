@@ -73,7 +73,8 @@ public:
     std::size_t appendCommentPage(std::vector<Comment> &&page, std::optional<bool> latest = std::nullopt);
     void sort(bool latest);
     std::optional<std::size_t> indexOf(const std::string &identifier) const;
-    void addReplies(const std::string &identifier,std::size_t count);
+    void adjustReplies(const std::string &identifier,std::int64_t change);
+    bool remove(const std::string &identifier);
     const Comment &operator[](std::size_t index) const noexcept { return items_[index]; }
     std::size_t size() const noexcept { return items_.size(); }
     bool empty() const noexcept { return items_.empty(); }
@@ -84,6 +85,7 @@ private:
     template <class Page> std::size_t append(Page &&page, std::optional<bool> latest);
     std::vector<Comment> items_;
     std::unordered_map<std::string,std::size_t> positions_;
+    std::unordered_set<std::string> removed_;
 };
 struct CommentReplyRow {
     std::size_t item,depth;

@@ -271,14 +271,16 @@ void DanmakuCatalog::update(WebValue catalog){
     }
     if(!updated.empty())emojis_=std::move(updated);
 }
-std::vector<WebDanmaku> DanmakuCatalog::read(WebValue rows) const{
+std::vector<WebDanmaku> DanmakuCatalog::read(WebValue rows,std::string_view viewerUID) const{
     std::vector<WebDanmaku> result;if(rows.kind()!=WebKind::array)return result;
     result.reserve(std::min<std::size_t>(rows.size(),5000));
     for(std::size_t index=0;index<std::min<std::size_t>(rows.size(),5000);++index){
         auto row=rows.at(index);WebDanmaku item;item.text=row["text"].text();
         item.offset=row["offset_time"].number()/1000.;
         if(item.text.empty()||item.text.size()>16384||!std::isfinite(item.offset)||item.offset<0)continue;
-        item.id=stableID(any(row,{"danmaku_id","id"}));item.emoticons=match(item.text);
+        item.id=stableID(any(row,{"danmaku_id_str","danmaku_id","id"}));item.emoticons=match(item.text);
+        const auto author=stableID(any(row,{"user_id_str","user_id","uid"}));
+        item.own=flag(row["is_self"])||(!viewerUID.empty()&&(author==viewerUID||accountUID(row["user"])==viewerUID));
         result.push_back(std::move(item));
     }
     std::stable_sort(result.begin(),result.end(),[](const auto &a,const auto &b){return a.offset<b.offset;});

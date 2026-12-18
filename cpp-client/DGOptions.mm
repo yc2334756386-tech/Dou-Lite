@@ -8,7 +8,6 @@
 #import "DGAppearance.h"
 #import "DGPreferences.h"
 #import "DGAppNews.h"
-#import "DGUpdateSigning.h"
 @interface DGOptions:UIViewController<UITableViewDataSource,UITableViewDelegate,UIViewControllerTransitioningDelegate,UIFontPickerViewControllerDelegate,UIDocumentPickerDelegate>
 @property(nonatomic,strong) DGBridge *bridge;
 @property(nonatomic,strong) NSDictionary *work;
@@ -156,13 +155,13 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
   @{@"title":@"信息",@"rows":@[Range(@"消息同步间隔",@"douglass.inbox.minutes",1,60,10,1,@"使用应用时自动同步，旧消息保留在本机"),Switch(@"显示新消息红点",@"douglass.inbox.badges",@"在信息入口和未读消息旁提醒",YES)]},
   @{@"title":@"评论文字",@"rows":@[Action(@"字体替换",@"commentFont",@"选择系统字体或导入字体文件"),Action(@"自定义 RGB 颜色",@"commentColor",@"填写 R、G、B，范围 0～255"),Range(@"评论字号",@"douglass.comments.fontSize",11,24,15,1,@"调整评论和回复的正文"),Action(@"恢复默认评论文字",@"resetCommentText",@"")]},
   @{@"title":@"返回手势",@"rows":@[Switch(@"从右侧滑动返回",@"douglass.navigation.rightBack",@"从右边缘向左滑动，松手后返回",NO)]},
-  @{@"title":@"预览测试",@"rows":@[Action(@"测试 Star 提示",@"previewStars",@""),Action(@"测试公告动画",@"previewAnnouncement",@""),Action(@"测试更新",@"testUpdateSigning",@"选择当前版本 IPA，签名后覆盖安装")]},
+  @{@"title":@"预览测试",@"rows":@[Action(@"测试 Star 提示",@"previewStars",@""),Action(@"测试公告动画",@"previewAnnouncement",@"")]},
   @{@"title":@"诊断日志",@"rows":@[Switch(@"启用日志",@"douglass.diagnostics",@"记录应用运行、内存和长按变速诊断",NO),Action(@"查看日志",@"logsView",@"在应用内查看最近记录"),Action(@"导出日志",@"logsExport",@"通过系统分享面板保存到文件"),Action(@"清空日志目录",@"logsClear",@"")]}
  ];
  NSDictionary *account=[self hasAccount]?Action(@"退出当前账号",@"logout",@""):Action(@"登录账号",@"login",@"");
  return [_sections arrayByAddingObjectsFromArray:@[
   @{@"title":@"账号",@"rows":@[account]},
-  @{@"title":@"关于",@"rows":@[Action(@"更新与签名",@"updateSigning",@"导入证书和描述文件"),Action(@"当前版本的更新日志",@"currentChangelog",@""),Action(@"打开 GitHub 项目主页",@"projectPage",@"")]}
+  @{@"title":@"关于",@"rows":@[Action(@"当前版本的更新日志",@"currentChangelog",@""),Action(@"打开 GitHub 项目主页",@"projectPage",@"")]}
  ]];
 }
 - (NSArray<NSDictionary *> *)rowsInSection:(NSInteger)section {
@@ -381,8 +380,6 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
   return;
  }
  if([action isEqualToString:@"projectPage"]){DGOpenProjectPage();return;}
- if([action isEqualToString:@"updateSigning"]){DGShowUpdateSigning(self,nil,nil);return;}
- if([action isEqualToString:@"testUpdateSigning"]){DGShowUpdateSigningTest(self);return;}
  if([action isEqualToString:@"previewStars"]){DGPreviewProjectPrompt(self);return;}
  if([action isEqualToString:@"previewAnnouncement"]){DGPreviewAnnouncement(self);return;}
  if([action isEqualToString:@"resetCommentText"]){

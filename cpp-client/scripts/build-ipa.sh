@@ -29,21 +29,13 @@ for source in "$CLIENT"/*.cpp; do
     -miphoneos-version-min=18.0 -c "$source" -o "$object"
   OBJECTS+=("$object")
 done
-SAYO="$CLIENT/vendor/sayosign"
-SAYO_SOURCES=("$SAYO"/src/*.c)
-for source in "${SAYO_SOURCES[@]}"; do
-  object="$OUTPUT/sayo-$(basename "${source%.c}").o"
-  xcrun --sdk iphoneos clang -std=gnu11 -O2 -DNDEBUG -arch arm64 -isysroot "$SDK" \
-    -miphoneos-version-min=18.0 -I"$SAYO/include" -c "$source" -o "$object"
-  OBJECTS+=("$object")
-done
 OBJCXX_SOURCES=("$CLIENT"/*.mm)
-echo "Translation units: $((${#OBJECTS[@]} - ${#SAYO_SOURCES[@]})) C++20, ${#OBJCXX_SOURCES[@]} Objective-C++, ${#SAYO_SOURCES[@]} C, 0 Swift"
+echo "Translation units: ${#OBJECTS[@]} C++20, ${#OBJCXX_SOURCES[@]} Objective-C++, 0 Swift"
 xcrun --sdk iphoneos clang++ \
   -std=c++20 -O2 -DNDEBUG -fobjc-arc -fmodules -fvisibility=hidden \
   -Wno-deprecated-declarations -arch arm64 -isysroot "$SDK" \
   -miphoneos-version-min=18.0 -Wl,-dead_strip \
-  -I"$SGPLAYER/include" -I"$SGPLAYER/include/SGPlayer" -I"$SGPLAYER/ffmpeg/include" -I"$SAYO/include" \
+  -I"$SGPLAYER/include" -I"$SGPLAYER/include/SGPlayer" -I"$SGPLAYER/ffmpeg/include" \
   "${OBJECTS[@]}" "${OBJCXX_SOURCES[@]}" \
   "$SGPLAYER/libSGPlayer.a" -L"$SGPLAYER/ffmpeg/lib" \
   -lavformat -lavcodec -lavfilter -lswresample -lswscale -lavutil \
@@ -61,11 +53,10 @@ rm -f "$APP/verification-watch.js"
 cp "$ROOT/resources/DouyinPublicationRegions.json" "$APP/DouyinPublicationRegions.json"
 cp "$ROOT/LICENSE" "$APP/DOUDUO-LICENSE.txt"
 cp "$CLIENT/NOTICE.txt" "$APP/NOTICE.txt"
-cp "$SAYO/LICENSE" "$APP/SAYOSIGN-LICENSE.txt"
 cp "$SGPLAYER"/SGPlayer-*/LICENSE "$APP/SGPLAYER-LICENSE.txt"
 cp "$SGPLAYER"/FFmpeg-*/COPYING.LGPLv2.1 "$APP/FFMPEG-LICENSE.txt"
 # Clear retired resources when reusing a local build directory.
-rm -f "$APP/RIFE-LICENSE.txt" "$APP/METAL-CPP-LICENSE.txt" "$APP/DouGlassBadge.png"
+rm -f "$APP/RIFE-LICENSE.txt" "$APP/METAL-CPP-LICENSE.txt" "$APP/DouGlassBadge.png" "$APP/SAYOSIGN-LICENSE.txt"
 if [ -d "$APP/RIFE425.mlmodelc" ]; then rm -rf -- "$APP/RIFE425.mlmodelc"; fi
 python3 - "$APP" "$OUTPUT/asset-info.plist" "$BUILD" <<'PY'
 import pathlib, plistlib, sys

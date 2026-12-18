@@ -89,6 +89,9 @@ std::optional<std::size_t> CommentList::indexOf(const std::string &identifier) c
     if (auto found=positions_.find(identifier); found!=positions_.end()) return found->second;
     return std::nullopt;
 }
+void CommentList::addReplies(const std::string &identifier,std::size_t count) {
+    if(const auto index=indexOf(identifier))items_[*index].replies+=count;
+}
 template <class Page>
 std::size_t CommentList::append(Page &&page, std::optional<bool> latest) {
     const auto first=items_.size();

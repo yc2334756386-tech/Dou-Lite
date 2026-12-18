@@ -1,5 +1,4 @@
 #pragma once
-#include <string>
 #include <string_view>
 
 namespace douglass {
@@ -17,12 +16,4 @@ inline bool profileAllowsBundle(std::string_view pattern,std::string_view id) {
     return id.starts_with(prefix);
 }
 
-inline std::string testSigningBundle(std::string_view pattern,std::string_view installed) {
-    if(profileAllowsBundle(pattern,installed))return std::string(installed);
-    if(pattern.ends_with(".*")){
-        const auto target=std::string(pattern.substr(0,pattern.size()-1))+"doulite";
-        return validBundleID(target)?target:std::string{};
-    }
-    return validBundleID(pattern)?std::string(pattern):std::string{};
-}
 }

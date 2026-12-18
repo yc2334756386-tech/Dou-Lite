@@ -1,0 +1,13 @@
+name = "dou-lite-install"
+main = "worker.mjs"
+compatibility_date = "2026-12-12"
+workers_dev = false
+preview_urls = false
+
+[[r2_buckets]]
+binding = "INSTALL_PACKAGES"
+bucket_name = "dou-lite-install-private"
+
+[[routes]]
+pattern = "yuyunapi.online/dou-lite-install/*"
+zone_name = "yuyunapi.online"

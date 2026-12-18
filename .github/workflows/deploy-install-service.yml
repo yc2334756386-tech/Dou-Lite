@@ -35,6 +35,22 @@ jobs:
           auth=(--header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" --header "Content-Type: application/json")
           result=$(mktemp)
           if ! curl --silent --show-error --fail-with-body --max-time 20 "${auth[@]}" "$url" -o "$result"; then
+            if jq -e '.errors | any(.code == 10042)' "$result" >/dev/null; then
+              kv="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/storage/kv/namespaces"
+              title=dou-lite-install-private
+              curl --silent --show-error --max-time 20 "${auth[@]}" "$kv?per_page=100&search=$title" -o "$result"
+              jq -e '.success' "$result" >/dev/null || { jq -c '{errors: [.errors[]? | {code, message}]}' "$result"; exit 1; }
+              id=$(jq -r --arg title "$title" '.result[] | select(.title==$title) | .id' "$result")
+              if [[ -z "$id" ]]; then
+                curl --silent --show-error --max-time 20 "${auth[@]}" --data '{"title":"dou-lite-install-private"}' "$kv" -o "$result"
+                jq -e '.success' "$result" >/dev/null || { jq -c '{errors: [.errors[]? | {code, message}]}' "$result"; exit 1; }
+                id=$(jq -er '.result.id' "$result")
+              fi
+              [[ "$id" =~ ^[a-f0-9]{32}$ ]]
+              sed -i '/^\[\[r2_buckets\]\]/,/^$/d' cloudflare/install/wrangler.toml
+              printf '\n[[kv_namespaces]]\nbinding = "INSTALL_KV"\nid = "%s"\n' "$id" >> cloudflare/install/wrangler.toml
+              exit 0
+            fi
             if ! jq -e '.errors | any(.code == 10006)' "$result" >/dev/null; then
               jq -c '{errors: [.errors[]? | {code, message}]}' "$result"
               exit 1

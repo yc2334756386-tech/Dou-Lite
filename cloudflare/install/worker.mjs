@@ -1,6 +1,7 @@
 const origin = "https://yuyunapi.online";
 const base = "/dou-lite-install";
 const maxBytes = 64 * 1024 * 1024;
+const kvMaxBytes = 25 * 1024 * 1024;
 const lifetime = 15 * 60 * 1000;
 const noStore = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
 
@@ -26,7 +27,7 @@ async function upload(request, env) {
     if (!await authenticated(request, env)) return reply(401);
     const length = Number(request.headers.get("Content-Length"));
     if (!request.body || !Number.isSafeInteger(length) || length < 4) return reply(411);
-    if (length > maxBytes) return reply(413);
+    if (length > (env.INSTALL_PACKAGES ? maxBytes : kvMaxBytes)) return reply(413);
 
     const bundle = request.headers.get("X-App-Bundle") ?? "";
     const build = request.headers.get("X-App-Build") ?? "";
@@ -37,10 +38,15 @@ async function upload(request, env) {
     const id = crypto.randomUUID().replaceAll("-", "");
     const stream = new FixedLengthStream(length);
     const transfer = request.body.pipeTo(stream.writable);
-    const stored = env.INSTALL_PACKAGES.put(id, stream.readable, {
-        customMetadata: { bundle, build },
-        httpMetadata: { contentType: "application/octet-stream" },
-    });
+    const stored = env.INSTALL_PACKAGES
+        ? env.INSTALL_PACKAGES.put(id, stream.readable, {
+            customMetadata: { bundle, build },
+            httpMetadata: { contentType: "application/octet-stream" },
+        })
+        : env.INSTALL_KV.put(id, stream.readable, {
+            expirationTtl: lifetime / 1000,
+            metadata: { bundle, build, size: length },
+        });
     await Promise.all([transfer, stored]);
     return Response.json({ manifest: origin + base + "/" + id + "/manifest.plist" },
         { status: 201, headers: noStore });
@@ -64,14 +70,25 @@ async function asset(request, env, match) {
     const [, id, name] = match;
     if (request.method === "DELETE") {
         if (!await authenticated(request, env)) return reply(401);
-        await env.INSTALL_PACKAGES.delete(id);
+        await (env.INSTALL_PACKAGES ?? env.INSTALL_KV).delete(id);
         return reply(204);
     }
     if (request.method !== "HEAD" && request.method !== "GET") return reply(405);
-    const object = await env.INSTALL_PACKAGES.head(id);
-    if (!object || Date.now() - object.uploaded.getTime() >= lifetime) return reply(404);
+    let metadata, size, contents;
+    if (env.INSTALL_PACKAGES) {
+        const object = await env.INSTALL_PACKAGES.head(id);
+        if (!object || Date.now() - object.uploaded.getTime() >= lifetime) return reply(404);
+        metadata = object.customMetadata;
+        size = object.size;
+    } else {
+        const file = await env.INSTALL_KV.getWithMetadata(id, "arrayBuffer");
+        if (!file.value || !file.metadata) return reply(404);
+        contents = file.value;
+        metadata = file.metadata;
+        size = metadata.size;
+    }
     if (name === "manifest.plist") {
-        const xml = manifest(id, object.customMetadata);
+        const xml = manifest(id, metadata);
         return new Response(request.method === "HEAD" ? null : xml, {
             headers: { ...noStore, "Content-Type": "text/xml; charset=utf-8" },
         });
@@ -79,28 +96,30 @@ async function asset(request, env, match) {
 
     const headers = new Headers({
         ...noStore, "Content-Type": "application/octet-stream", "Accept-Ranges": "bytes",
-        "Content-Length": String(object.size),
+        "Content-Length": String(size),
     });
     if (request.method === "HEAD") return new Response(null, { headers });
     const range = request.headers.get("Range");
     if (!range) {
+        if (contents) return new Response(contents, { headers });
         const file = await env.INSTALL_PACKAGES.get(id);
         return file ? new Response(file.body, { headers }) : reply(404);
     }
     const bytes = /^bytes=(\d*)-(\d*)$/.exec(range);
     if (!bytes || (!bytes[1] && !bytes[2])) {
-        return new Response(null, { status: 416, headers: { ...noStore, "Content-Range": "bytes */" + object.size } });
+        return new Response(null, { status: 416, headers: { ...noStore, "Content-Range": "bytes */" + size } });
     }
-    const start = bytes[1] ? Number(bytes[1]) : Math.max(0, object.size - Number(bytes[2]));
-    const end = bytes[1] && bytes[2] ? Math.min(Number(bytes[2]), object.size - 1) : object.size - 1;
-    if (start >= object.size || end < start) {
-        return new Response(null, { status: 416, headers: { ...noStore, "Content-Range": "bytes */" + object.size } });
+    const start = bytes[1] ? Number(bytes[1]) : Math.max(0, size - Number(bytes[2]));
+    const end = bytes[1] && bytes[2] ? Math.min(Number(bytes[2]), size - 1) : size - 1;
+    if (start >= size || end < start) {
+        return new Response(null, { status: 416, headers: { ...noStore, "Content-Range": "bytes */" + size } });
     }
     const length = end - start + 1;
+    headers.set("Content-Length", String(length));
+    headers.set("Content-Range", `bytes ${start}-${end}/${size}`);
+    if (contents) return new Response(contents.slice(start, end + 1), { status: 206, headers });
     const file = await env.INSTALL_PACKAGES.get(id, { range: { offset: start, length } });
     if (!file) return reply(404);
-    headers.set("Content-Length", String(length));
-    headers.set("Content-Range", `bytes ${start}-${end}/${object.size}`);
     return new Response(file.body, { status: 206, headers });
 }
 

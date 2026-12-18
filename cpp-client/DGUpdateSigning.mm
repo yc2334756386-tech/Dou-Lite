@@ -4,6 +4,7 @@
 #import <Security/Security.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <cstring>
+#include "SigningTarget.hpp"
 #include "sayo.h"
 
 namespace {
@@ -98,26 +99,42 @@ int SignMessage(void *context,const uint8_t *message,size_t count,sayo_buf *resu
  CFRelease(signature);
  return status;
 }
-NSString *ValidateProfile(NSDictionary *profile,NSData *certificate) {
- NSString *bundle=NSBundle.mainBundle.bundleIdentifier;
+NSString *ProfileAppID(NSDictionary *profile) {
  NSDictionary *entitlements=profile[@"Entitlements"];
- if(![entitlements isKindOfClass:NSDictionary.class])return @"描述文件缺少应用权限";
+ if(![entitlements isKindOfClass:NSDictionary.class])return nil;
  NSString *allowed=entitlements[@"application-identifier"];
+ if(![allowed isKindOfClass:NSString.class])return nil;
+ const NSRange separator=[allowed rangeOfString:@"."];
+ return separator.location!=NSNotFound&&separator.location>0&&NSMaxRange(separator)<allowed.length?allowed:nil;
+}
+NSString *ProfileBundlePattern(NSDictionary *profile) {
+ NSString *appID=ProfileAppID(profile);
+ if(!appID)return nil;
+ return [appID substringFromIndex:NSMaxRange([appID rangeOfString:@"."])];
+}
+NSString *ValidateProfile(NSDictionary *profile,NSData *certificate,NSString *bundle) {
+ NSString *pattern=ProfileBundlePattern(profile);
  NSDate *expires=profile[@"ExpirationDate"];
  if(![expires isKindOfClass:NSDate.class]||[expires timeIntervalSinceNow]<=0)return @"描述文件无效或已过期";
  if(![Array(profile[@"DeveloperCertificates"]) containsObject:certificate])return @"证书与描述文件不匹配";
- if(![allowed isKindOfClass:NSString.class]||!allowed.length||!bundle.length)return @"描述文件缺少应用标识";
- NSRange separator=[allowed rangeOfString:@"."];
- if(separator.location==NSNotFound)return @"描述文件缺少应用标识";
- NSString *pattern=[allowed substringFromIndex:NSMaxRange(separator)];
- BOOL matching=[pattern isEqualToString:bundle]||([pattern hasSuffix:@"*"]&&[bundle hasPrefix:[pattern substringToIndex:pattern.length-1]]);
- if(!matching)return @"描述文件不支持当前应用标识";
- NSURL *embedded=[NSBundle.mainBundle URLForResource:@"embedded" withExtension:@"mobileprovision"];
- NSDictionary *installed=embedded?ProfileContents([NSData dataWithContentsOfURL:embedded]):nil;
- NSString *team=[Array(installed[@"TeamIdentifier"]) firstObject];
+ if(!pattern)return @"描述文件缺少应用标识";
+ if(!douglass::profileAllowsBundle(String(pattern),String(bundle)))
+  return [NSString stringWithFormat:@"描述文件允许 %@，无法为 %@ 签名。",pattern,bundle];
  NSString *newTeam=[Array(profile[@"TeamIdentifier"]) firstObject];
  if(![newTeam isKindOfClass:NSString.class]||!newTeam.length)return @"描述文件缺少签名团队";
- if(team.length&&![team isEqualToString:newTeam])return @"覆盖安装需要使用当前应用的签名团队";
+ if([bundle isEqualToString:NSBundle.mainBundle.bundleIdentifier]){
+  NSURL *embedded=[NSBundle.mainBundle URLForResource:@"embedded" withExtension:@"mobileprovision"];
+  NSDictionary *installed=embedded?ProfileContents([NSData dataWithContentsOfURL:embedded]):nil;
+  NSString *team=[Array(installed[@"TeamIdentifier"]) firstObject];
+  if(team.length&&![team isEqualToString:newTeam])return @"签名团队与当前应用不同，请换用原签名团队的描述文件";
+  NSString *installedID=ProfileAppID(installed);
+  NSString *newID=ProfileAppID(profile);
+  if(installedID){
+   NSString *installedPrefix=[installedID substringToIndex:[installedID rangeOfString:@"."].location];
+   NSString *newPrefix=[newID substringToIndex:[newID rangeOfString:@"."].location];
+   if(![installedPrefix isEqualToString:newPrefix])return @"覆盖安装需要沿用当前应用的 App ID 前缀";
+  }
+ }
  sayo_cert_info details{};
  if(sayo_cert_parse(static_cast<const uint8_t *>(certificate.bytes),certificate.length,&details)!=0||
     details.not_before>NSDate.date.timeIntervalSince1970||details.not_after<=NSDate.date.timeIntervalSince1970)return @"签名证书无效或已过期";
@@ -133,7 +150,7 @@ NSString *ValidateProfile(NSDictionary *profile,NSData *certificate) {
 @property(nonatomic,copy) NSString *tag;
 @property(nonatomic) BOOL active;
 - (void)start;
-- (void)startWithTestPackage:(NSURL *)testPackage;
+- (void)startWithTestPackage:(NSURL *)testPackage bundle:(NSString *)bundle;
 @end
 
 namespace {
@@ -155,7 +172,7 @@ void SigningProgress(void *context,double fraction,const char *stage) {
  DGSigningJob *job=(__bridge DGSigningJob *)context;
  dispatch_async(dispatch_get_main_queue(),^{job.status=@"正在打包已签名 IPA…";});
 }
-NSString *SignPackage(NSURL *input,NSURL *output,NSURL *directory,NSString *version,NSDictionary *credentials,DGSigningJob *job) {
+NSString *SignPackage(NSURL *input,NSURL *output,NSURL *directory,NSString *version,NSString *bundle,NSDictionary *credentials,DGSigningJob *job) {
  NSURL *extracted=[directory URLByAppendingPathComponent:@"extracted" isDirectory:YES];
  if(sayo_unzip(input.fileSystemRepresentation,extracted.fileSystemRepresentation,nullptr,nullptr)!=0)return @"更新包解压失败";
  NSURL *app=[extracted URLByAppendingPathComponent:@"Payload/DouGlass.app" isDirectory:YES];
@@ -166,7 +183,7 @@ NSString *SignPackage(NSURL *input,NSURL *output,NSURL *directory,NSString *vers
  SecKeyRef key=nullptr;
  if(!ImportIdentity(credentials[@"p12"],credentials[@"password"],&key,&certificate))return @"无法读取证书或证书密码错误";
  NSData *profile=credentials[@"profile"];
- NSString *problem=ValidateProfile(ProfileContents(profile),certificate);
+ NSString *problem=ValidateProfile(ProfileContents(profile),certificate,bundle);
  if(problem){CFRelease(key);return problem;}
  const uint8_t *chain[4]={};
  size_t chainLengths[4]={};
@@ -178,8 +195,8 @@ NSString *SignPackage(NSURL *input,NSURL *output,NSURL *directory,NSString *vers
  }
  sayo_identity identity{der,certificate.length,chain,chainLengths,count,SignMessage,static_cast<void *>(key)};
  sayo_sign_options options{};
- NSString *bundle=NSBundle.mainBundle.bundleIdentifier;
  options.bundle_id=bundle.UTF8String;
+ if(![bundle isEqualToString:NSBundle.mainBundle.bundleIdentifier])options.display_name="Dou Lite 测试";
  options.compression_level=1;
  const int signStatus=sayo_sign_app(app.fileSystemRepresentation,static_cast<const uint8_t *>(profile.bytes),profile.length,&identity,&options,SigningProgress,(__bridge void *)job);
  CFRelease(key);
@@ -217,16 +234,21 @@ BOOL PackageMatches(NSURL *file,NSString *expected) {
  self.status=message;
 }
 - (void)start {
- [self startWithTestPackage:nil];
+ [self startWithTestPackage:nil bundle:NSBundle.mainBundle.bundleIdentifier];
 }
-- (void)startWithTestPackage:(NSURL *)testPackage {
+- (void)startWithTestPackage:(NSURL *)testPackage bundle:(NSString *)bundle {
  BOOL testing=testPackage!=nil;
  NSURL *package=testing?testPackage:self.package;
  NSString *tag=testing?[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]:self.tag;
- if(self.active||!package||!tag.length)return;
+ if(self.active||!package||!tag.length||!bundle.length)return;
  NSDictionary *credentials=LoadCredentials();
  if(![credentials[@"p12"] length]||![credentials[@"profile"] length]){
   self.status=@"先导入 .p12 证书和 .mobileprovision 描述文件";
+  return;
+ }
+ NSString *pattern=ProfileBundlePattern(ProfileContents(credentials[@"profile"]));
+ if(!douglass::profileAllowsBundle(String(pattern),String(bundle))){
+  self.status=pattern.length?[NSString stringWithFormat:@"描述文件允许 %@，无法为 %@ 签名。",pattern,bundle]:@"描述文件缺少应用标识";
   return;
  }
  self.active=YES;
@@ -274,7 +296,7 @@ BOOL PackageMatches(NSURL *file,NSString *expected) {
    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
     NSURL *output=[folder URLByAppendingPathComponent:@"signed.ipa"];
     NSString *message=testing||PackageMatches(input,expected)
-     ?SignPackage(input,output,folder,version,credentials,self):@"IPA 的 SHA-256 校验失败";
+     ?SignPackage(input,output,folder,version,bundle,credentials,self):@"IPA 的 SHA-256 校验失败";
     dispatch_async(dispatch_get_main_queue(),^{
      NSString *result=message;
      if(!result&&!expired){
@@ -321,6 +343,7 @@ BOOL PackageMatches(NSURL *file,NSString *expected) {
 @property(nonatomic,strong) NSURL *package;
 @property(nonatomic,copy) NSString *tag;
 @property(nonatomic) BOOL testing;
+@property(nonatomic,copy) NSString *testBundle;
 @end
 
 @implementation DGUpdateSigningPage
@@ -349,7 +372,13 @@ BOOL PackageMatches(NSURL *file,NSString *expected) {
  cell.detailTextLabel.numberOfLines=0;
  switch(path.row){
   case 0:cell.textLabel.text=@"导入 .p12 证书";cell.detailTextLabel.text=credentials[@"p12"]?@"已保存在本机钥匙串":@"选择含私钥的签名证书";break;
-  case 1:cell.textLabel.text=@"导入描述文件";cell.detailTextLabel.text=credentials[@"profile"]?@"已保存在本机钥匙串":@"选择匹配的 .mobileprovision 文件";break;
+  case 1:{
+   cell.textLabel.text=@"导入描述文件";
+   NSString *pattern=ProfileBundlePattern(ProfileContents(credentials[@"profile"]));
+   NSString *bundle=NSBundle.mainBundle.bundleIdentifier;
+   cell.detailTextLabel.text=pattern?[NSString stringWithFormat:@"描述文件允许 %@\n当前应用 %@",pattern,bundle]:@"选择匹配的 .mobileprovision 文件";
+   break;
+  }
   case 2:cell.textLabel.text=self.testing?@"选择当前版本 IPA":@"立刻更新";cell.detailTextLabel.text=job.status?:(self.testing?@"从「文件」选择已安装版本对应的 Dou Lite IPA":@"发现新版后可下载并签名");break;
   case 3:cell.textLabel.text=@"导出 IPA 手动安装";cell.detailTextLabel.text=signedFile?@"将已签名的 IPA 交给安装工具":@"签名完成后可用";break;
   case 4:cell.textLabel.text=@"移除签名资料";cell.textLabel.textColor=UIColor.systemRedColor;break;
@@ -379,10 +408,22 @@ BOOL PackageMatches(NSURL *file,NSString *expected) {
     SigningJob().status=@"先导入 .p12 证书和 .mobileprovision 描述文件";
     break;
    }
-   UTType *type=[UTType typeWithFilenameExtension:@"ipa"]?:UTTypeData;
-   UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc]initForOpeningContentTypes:@[type] asCopy:YES];
-   picker.delegate=self;
-   [self presentViewController:picker animated:YES completion:nil];
+   NSString *installed=NSBundle.mainBundle.bundleIdentifier;
+   NSString *pattern=ProfileBundlePattern(ProfileContents(credentials[@"profile"]));
+   NSString *target=Text(douglass::testSigningBundle(String(pattern),String(installed)));
+   if(!target.length){SigningJob().status=@"描述文件缺少可用的应用标识，请重新导入";break;}
+   if([target isEqualToString:installed]){[self pickTestIPA:target];break;}
+   if([target caseInsensitiveCompare:installed]==NSOrderedSame){
+    SigningJob().status=@"描述文件中的应用标识大小写与当前应用不一致，请换用匹配的描述文件";
+    break;
+   }
+   NSString *message=[NSString stringWithFormat:@"描述文件允许 %@。将使用 %@ 生成可独立安装的测试包，现有 Dou Lite 的数据不会继承。",pattern,target];
+   UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"签成独立测试包？" message:message preferredStyle:UIAlertControllerStyleAlert];
+   [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+   [alert addAction:[UIAlertAction actionWithTitle:@"选择 IPA" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+    [self pickTestIPA:target];
+   }]];
+   [self presentViewController:alert animated:YES completion:nil];
    break;
   }
   case 3:{
@@ -401,6 +442,13 @@ BOOL PackageMatches(NSURL *file,NSString *expected) {
   }
  }
 }
+- (void)pickTestIPA:(NSString *)bundle {
+ self.testBundle=bundle;
+ UTType *type=[UTType typeWithFilenameExtension:@"ipa"]?:UTTypeData;
+ UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc]initForOpeningContentTypes:@[type] asCopy:YES];
+ picker.delegate=self;
+ [self presentViewController:picker animated:YES completion:nil];
+}
 - (void)saveValue:(NSData *)data key:(NSString *)key password:(NSString *)password {
  NSMutableDictionary *credentials=[LoadCredentials() mutableCopy]?:[NSMutableDictionary dictionary];
  credentials[key]=data;
@@ -413,7 +461,8 @@ BOOL PackageMatches(NSURL *file,NSString *expected) {
  NSURL *url=urls.firstObject;
  if(!url)return;
  if(self.testing&&[url.pathExtension.lowercaseString isEqualToString:@"ipa"]){
-  [SigningJob() startWithTestPackage:url];
+  [SigningJob() startWithTestPackage:url bundle:self.testBundle];
+  self.testBundle=nil;
   return;
  }
  BOOL scoped=[url startAccessingSecurityScopedResource];
@@ -424,7 +473,9 @@ BOOL PackageMatches(NSURL *file,NSString *expected) {
  if(!data.length){DGToast(self,@"无法读取签名文件，或文件超过 1 MB");return;}
  NSString *extension=url.pathExtension.lowercaseString;
  if([extension isEqualToString:@"mobileprovision"]){
-  if(!ProfileContents(data)){DGToast(self,@"描述文件无法读取");return;}
+  NSDictionary *profile=ProfileContents(data);
+  if(!profile){DGToast(self,@"描述文件无法读取");return;}
+  if(!ProfileBundlePattern(profile)){DGToast(self,@"描述文件缺少应用标识");return;}
   [self saveValue:data key:@"profile" password:nil];
   return;
  }

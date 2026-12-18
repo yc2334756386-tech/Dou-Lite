@@ -80,14 +80,16 @@ jobs:
           curl --silent --show-error --fail --retry 4 --retry-all-errors --max-time 15 "$base/health"
           printf 'PK\003\004Dou Lite deployment check' > "$RUNNER_TEMP/install-probe.ipa"
           auth=(--header "Authorization: Bearer $UPLOAD_CODE")
-          response=$(curl --silent --show-error --fail --max-time 20 "${auth[@]}" \
+          response=$(curl --silent --show-error --fail --retry 4 --retry-all-errors --retry-delay 3 --max-time 20 "${auth[@]}" \
             --header 'X-App-Bundle: io.github.yc2334756386.douglass' \
             --header 'X-App-Build: 1' --header 'Content-Type: application/octet-stream' \
             --data-binary @"$RUNNER_TEMP/install-probe.ipa" "$base/upload")
           manifest=$(jq -er '.manifest' <<< "$response")
           [[ "$manifest" =~ ^https://yuyunapi\.online/dou-lite-install/[a-f0-9]{32}/manifest\.plist$ ]]
           trap 'curl --silent --show-error --max-time 15 "${auth[@]}" --request DELETE "$manifest" >/dev/null' EXIT
-          curl --silent --show-error --fail --max-time 15 "$manifest" | grep -q 'io.github.yc2334756386.douglass'
+          curl --silent --show-error --fail --retry 4 --retry-all-errors --retry-delay 3 --max-time 15 "$manifest" \
+            --output "$RUNNER_TEMP/install-manifest.plist"
+          grep -q 'io.github.yc2334756386.douglass' "$RUNNER_TEMP/install-manifest.plist"
           code=$(curl --silent --show-error --fail --max-time 15 --range 0-3 --output "$RUNNER_TEMP/install-range" \
             --write-out '%{http_code}' "${manifest%/*}/app.ipa")
           test "$code" = 206

@@ -2872,7 +2872,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
  return [self sourceForReturningWork:identifier];
 }
 - (UIView *)sourceForReturningWork:(NSString *)identifier{
- if(!identifier.length)return nil;
+ if(!identifier.length||_aligningReturnSource)return nil;
  UIView *cached=_returnSource;if([_returnSourceID isEqualToString:identifier]&&[cached isKindOfClass:DGGridTile.class]&&[((DGGridTile *)cached).identifier isEqualToString:identifier]&&cached.superview&&!cached.hidden){[(DGGridTile *)cached refreshLiveBadge];return cached;}
  const auto workID=String(identifier);
  auto position=_displayList.find(workID);

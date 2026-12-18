@@ -59,7 +59,6 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     UIView *_commentHost;CADisplayLink *_commentVideoClock;CGFloat _commentDragOffset,_commentDragStart;BOOL _layingOutCommentOpen,_commentDragging;
     UIViewPropertyAnimator *_commentAnimator;
     NSUInteger _commentAnimationRevision;
-    BOOL _commentCloseRequested;
     UIVisualEffectView *_cleanKnob;UIButton *_cleanKnobButton;UIView *_cleanUpdateDot;BOOL _cleanScreen,_newsRetryQueued;UIViewController *_messageChannel;BOOL _showingMessages;UIVisualEffectView *_messageRefreshGlass;UIView *_messageDot;
     NSDictionary *_profile;NSString *_messageScope;
     BOOL _profileLoading;NSUInteger _accountGeneration,_profileFailures;CFTimeInterval _profileCheckedAt;
@@ -1283,12 +1282,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   _noticeComment=nil;_noticeParent=nil;
  }
  __weak DGFeed *weak=self;
- _comments.closeAction=^{
-  DGFeed *feed=weak;
-  if(!feed||feed->_closingComments)return;
-  if(feed->_commentTransition)feed->_commentCloseRequested=YES;
-  else [feed closeComments];
- };
+ _comments.closeAction=^{[weak closeComments];};
  _comments.dragAction=^(CGFloat offset,DGCommentDragPhase phase){[weak commentDragged:offset phase:phase];};
  _comments.profileAction=^(NSString *sec,NSString *name,UIView *source){
   DGFeed *self=weak;if(!self)return;
@@ -1353,10 +1347,6 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   [feed syncCommentVideoAtOffset:feed->_commentHost.transform.ty];
   for(DGFeedCell *cell in feed->_collection.visibleCells)[cell finishCommentVideoSync];
   if(completion)completion();
-  if(feed->_commentCloseRequested){
-   feed->_commentCloseRequested=NO;
-   dispatch_async(dispatch_get_main_queue(),^{[feed closeComments];});
-  }
  };
  [_commentVideoClock invalidate];
  _commentVideoClock=[CADisplayLink displayLinkWithTarget:self selector:@selector(tickCommentVideo:)];
@@ -1413,7 +1403,6 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 }
 - (void)closeComments {
  if(!_comments||_closingComments)return;
- _commentCloseRequested=NO;
  [self interruptCommentPanel];
  [_comments rememberPosition];
  _closingComments=YES;

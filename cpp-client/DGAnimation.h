@@ -3,6 +3,8 @@
 NSTimeInterval DGDuration(NSTimeInterval base);
 CAMediaTimingFunction *DGTiming(void);
 UIViewPropertyAnimator *DGAnimate(NSTimeInterval duration, void (^changes)(void), void (^done)(BOOL));
+void DGAnimatePresentation(UIViewController *owner, NSTimeInterval duration, dispatch_block_t changes, void (^done)(BOOL));
+BOOL DGReversePresentation(UIViewController *owner);
 UIViewController *DGMakeAnimationSettings(void);
 void DGRefreshRateApply(void);
 

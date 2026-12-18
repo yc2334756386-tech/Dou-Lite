@@ -8,5 +8,6 @@ features.
 
 Dou Lite's ZIP extraction limits archive size and file count and rejects
 symbolic links. Dou Lite's update packages contain regular files only.
+Wildcard signing keeps the App ID prefix declared by the provisioning profile.
 
 https://github.com/Asuka4scape-team/SayoSign/tree/69fb936b56992dc6d287c0fce56408de76374344

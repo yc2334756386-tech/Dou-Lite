@@ -356,7 +356,11 @@ static pl_node *bundle_ents(sctx *c, const char *dir, const char *bundle_id, boo
     if (prof_appid && *prof_appid && !strchr(prof_appid, '*')) {
         snprintf(appid, sizeof appid, "%s", prof_appid);
     } else {
-        snprintf(appid, sizeof appid, "%s.%s", c->team, bundle_id);
+        const char *separator = prof_appid ? strchr(prof_appid, '.') : NULL;
+        if (separator && separator != prof_appid)
+            snprintf(appid, sizeof appid, "%.*s.%s", (int)(separator - prof_appid), prof_appid, bundle_id);
+        else
+            snprintf(appid, sizeof appid, "%s.%s", c->team, bundle_id);
     }
     pl_set(base, "application-identifier", pl_new_str(appid));
 

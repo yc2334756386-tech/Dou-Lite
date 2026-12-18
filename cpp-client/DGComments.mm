@@ -5,6 +5,7 @@
 #import "DGAnimation.h"
 #import "DGPreferences.h"
 #import "DGCommentUpload.h"
+#import "DGFeedCache.h"
 #import <PhotosUI/PhotosUI.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>

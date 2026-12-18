@@ -719,7 +719,7 @@ static UIButton *DGSearchIcon(NSString *symbol, NSString *label) {
 @end
 
 typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExploreMusic,DGExploreFollowing};
-@interface DGExplore : UIViewController <UITableViewDataSource,UITableViewDelegate,UITextFieldDelegate,DGPageResume>
+@interface DGExplore : UIViewController <UITableViewDataSource,UITableViewDelegate,UITextFieldDelegate,DGPageResume,DGInPageBack>
 - (instancetype)initWithBridge:(DGBridge *)bridge mode:(DGExploreMode)mode;
 - (NSUInteger)workColumns;
 - (void)reloadListForWorkReturn:(BOOL)returning;
@@ -2449,6 +2449,15 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
         [UIView animateWithDuration:.25 delay:0 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:shade completion:nil];
     else [UIView performWithoutAnimation:shade];
     [self.view setNeedsLayout];
+    [self.navigationController.viewIfLoaded setNeedsLayout];
+}
+- (BOOL)dgHasPreviousPage {
+    return _mode==DGExploreSearch&&(_searchFlow.showingResults()||_editingSearch||_expandedSearchButton);
+}
+- (BOOL)dgHandleBackGesture {
+    if(![self dgHasPreviousPage])return NO;
+    [self searchBack];
+    return YES;
 }
 - (void)searchBack {
     if(_editingSearch||_expandedSearchButton){[self dismissSearchSuggestions];return;}

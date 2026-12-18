@@ -57,6 +57,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     UIRefreshControl *_pull;
     DGComments *_comments,*_retainedComments;NSString *_retainedCommentWorkID;
     UITapGestureRecognizer *_outsideCommentTap;
+    UIScreenEdgePanGestureRecognizer *_commentLeftBack;
     UIView *_commentHost;CADisplayLink *_commentVideoClock;CGFloat _commentDragOffset,_commentDragStart;BOOL _layingOutCommentOpen,_commentDragging;
     UIViewPropertyAnimator *_commentAnimator;
     NSUInteger _commentAnimationRevision;
@@ -508,6 +509,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 - (void)navigationChanged:(UISegmentedControl *)tabs{if(tabs.selectedSegmentIndex==0)[self followFeed];else if(tabs.selectedSegmentIndex==1)[self recommend];else [self messages];}
 - (void)navigationHold:(UILongPressGestureRecognizer *)gesture{if([gesture locationInView:_navigationTabs].x<_navigationTabs.bounds.size.width/3)[self followList:gesture];}
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
+ if(gesture==_commentLeftBack)return [self canSwipeBackFromComments];
  if(gesture==_outsideCommentTap){
   if(!_comments||_closingComments||!_commentHost||self.presentedViewController||DGHasInlineImagePreview(self))return NO;
   CALayer *panel=_commentHost.layer.presentationLayer?:_commentHost.layer;
@@ -518,6 +520,27 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  CGFloat width=_navigationTabs.bounds.size.width,x=[touch locationInView:_navigationTabs].x;
  if(_navigationTabs.selectedSegmentIndex==0&&[_operation isEqualToString:@"followFeed"])return x>=0&&x<width/3;
  return _navigationTabs.selectedSegmentIndex==1&&[_operation isEqualToString:@"feed"]&&x>=width/3&&x<width*2/3;
+}
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
+ if(gesture!=_commentLeftBack)return YES;
+ const CGPoint velocity=[_commentLeftBack velocityInView:self.view];
+ return [self canSwipeBackFromComments]&&velocity.x>fabs(velocity.y)*.7;
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
+ if(gesture!=_commentLeftBack||![self canSwipeBackFromComments])return NO;
+ UIScrollView *scroll=[other.view isKindOfClass:UIScrollView.class]?(UIScrollView *)other.view:nil;
+ return other==scroll.panGestureRecognizer;
+}
+- (BOOL)canSwipeBackFromComments {
+ return _comments&&!_closingComments&&self.viewIfLoaded.window&&!self.presentedViewController&&
+     !self.navigationController.presentedViewController&&!DGHasInlineImagePreview(self);
+}
+- (void)commentLeftBack:(UIScreenEdgePanGestureRecognizer *)gesture {
+ if(gesture.state!=UIGestureRecognizerStateEnded||![self canSwipeBackFromComments])return;
+ const CGFloat distance=[gesture translationInView:self.view].x;
+ const CGFloat speed=[gesture velocityInView:self.view].x;
+ if(distance>20&&(distance>=MIN(90,self.view.bounds.size.width*.22)||speed>600))
+  [_comments handleEdgeBack];
 }
 - (void)navigationTap:(UITapGestureRecognizer *)gesture {
  BOOL selected=(_navigationTabs.selectedSegmentIndex==0&&[_operation isEqualToString:@"followFeed"])||(_navigationTabs.selectedSegmentIndex==1&&[_operation isEqualToString:@"feed"]);
@@ -1277,6 +1300,15 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   _outsideCommentTap=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(tapAboveComments)];
   _outsideCommentTap.delegate=self;
   [self.view addGestureRecognizer:_outsideCommentTap];
+  _commentLeftBack=[[UIScreenEdgePanGestureRecognizer alloc]initWithTarget:self action:@selector(commentLeftBack:)];
+  _commentLeftBack.edges=UIRectEdgeLeft;
+  _commentLeftBack.delegate=self;
+  [self.view addGestureRecognizer:_commentLeftBack];
+  __weak DGFeed *weak=self;
+  DGInstallRightEdgeBack(self,self.view,^BOOL{return [weak canSwipeBackFromComments];},^{
+   DGFeed *feed=weak;
+   if(feed)[feed->_comments handleEdgeBack];
+  });
  }
  _comments=[_retainedCommentWorkID isEqualToString:workID]?_retainedComments:nil;
  if(!_comments)_comments=[[DGComments alloc]initWithBridge:_bridge work:workID parent:nil];
@@ -1332,7 +1364,8 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  _workScene.transform=previewing?CGAffineTransformMake(scale,0,0,scale,0,-rise):CGAffineTransformIdentity;
 }
 - (BOOL)allowsWorkReturnGestureFromContent:(BOOL)fromContent {
- return !_staticFeed||(!fromContent&&!_comments&&!_commentTransition&&!DGHasInlineImagePreview(self));
+ if(_comments||_commentTransition||DGHasInlineImagePreview(self))return NO;
+ return !_staticFeed||!fromContent;
 }
 - (void)syncCommentVideoAtOffset:(CGFloat)offset {
  if(!_commentHost)return;

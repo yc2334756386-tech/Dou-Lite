@@ -192,6 +192,7 @@ static inline AVURLAsset *Asset(NSString *url) {
 @protocol DGInPageBack <NSObject>
 - (BOOL)dgHasPreviousPage;
 @optional
+- (BOOL)dgHandleBackGesture;
 - (void)dgDidReturnToPreviousPage;
 @end
 void DGConfigurePageTransition(UIViewController *controller);

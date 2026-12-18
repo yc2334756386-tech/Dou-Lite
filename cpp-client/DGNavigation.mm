@@ -119,6 +119,12 @@
 - (UIPresentationController *)presentationControllerForPresentedViewController:(UIViewController *)presented presentingViewController:(UIViewController *)presenting sourceViewController:(UIViewController *)source{return [[DGPagePresentation alloc]initWithPresentedViewController:presented presentingViewController:presenting];}
 @end
 static const void *DGPageKey=&DGPageKey;
+static id<DGInPageBack> InPageBackTarget(UIViewController *page) {
+ id<DGInPageBack> target=(id<DGInPageBack>)page;
+ if(![page conformsToProtocol:@protocol(DGInPageBack)]||
+    ![page respondsToSelector:@selector(dgHandleBackGesture)]||![target dgHasPreviousPage])return nil;
+ return target;
+}
 static BOOL CanDismissNavigationRoot(UINavigationController *navigation,BOOL allowTransition) {
  UIViewController *root=navigation.topViewController;
  if(!root||navigation.viewControllers.count!=1||!navigation.presentingViewController||
@@ -281,6 +287,7 @@ void DGInstallRightEdgeBack(UIViewController *owner,UIView *view,BOOL (^canRetur
 @end
 @implementation DGNavigationController{
  UIScreenEdgePanGestureRecognizer *_rootBack;
+ __weak UIViewController *_inPageBackSource;
 }
 - (void)trackTransition:(uint64_t)priority started:(CFTimeInterval)started operation:(NSString *)operation{
  id<UIViewControllerTransitionCoordinator> transition=self.transitionCoordinator;if(!transition){DGEndAnimationPriority(priority);return;}
@@ -298,6 +305,8 @@ void DGInstallRightEdgeBack(UIViewController *owner,UIView *view,BOOL (^canRetur
  DGInstallRightEdgeBack(self,self.view,^BOOL{
   DGNavigationController *nav=weak;
   if(!nav)return NO;
+  if(InPageBackTarget(nav.topViewController))
+   return !nav.presentedViewController&&!nav.isBeingDismissed&&!DGHasInlineImagePreview(nav.topViewController);
   if(nav.viewControllers.count==1)return CanDismissNavigationRoot(nav,YES);
   return [nav canPopFromEdgeAllowingTransition:YES];
  },^{[weak returnFromRightEdge];});
@@ -307,6 +316,8 @@ void DGInstallRightEdgeBack(UIViewController *owner,UIView *view,BOOL (^canRetur
 - (void)traitCollectionDidChange:(UITraitCollection *)previous{[super traitCollectionDidChange:previous];if([previous hasDifferentColorAppearanceComparedToTraitCollection:self.traitCollection])[self setNeedsStatusBarAppearanceUpdate];}
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture{
  if(gesture==_rootBack){
+  if(InPageBackTarget(self.topViewController))
+   return !self.presentedViewController&&!self.transitionCoordinator&&!DGHasInlineImagePreview(self.topViewController);
   return [objc_getAssociatedObject(self,DGPageKey)isKindOfClass:DGPageTransition.class]&&
       DGCanSwipeToDismissNavigationRoot(self);
  }
@@ -322,12 +333,18 @@ void DGInstallRightEdgeBack(UIViewController *owner,UIView *view,BOOL (^canRetur
  if([top conformsToProtocol:@protocol(DGInPageBack)]&&[(id<DGInPageBack>)top dgHasPreviousPage])return NO;
  return self.viewControllers.count>1;
 }
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
+ if(gesture!=_rootBack||!InPageBackTarget(self.topViewController))return NO;
+ UIScrollView *scroll=[other.view isKindOfClass:UIScrollView.class]?(UIScrollView *)other.view:nil;
+ return other==scroll.panGestureRecognizer;
+}
 - (void)returnFromRightEdge {
  UIViewController *top=self.topViewController;
  id<UIViewControllerTransitionCoordinator> transition=self.transitionCoordinator?:top.transitionCoordinator;
  const BOOL zoomPush=top.preferredTransition&&!transition.isInteractive&&
      [transition viewControllerForKey:UITransitionContextToViewControllerKey]==top;
  if(transition&&!zoomPush)return;
+ if([InPageBackTarget(top) dgHandleBackGesture])return;
  if([self canPopFromEdgeAllowingTransition:zoomPush]){[self popViewControllerAnimated:YES];return;}
  if(DGCanSwipeToDismissNavigationRoot(self)){
   UIViewController *page=self.topViewController;
@@ -340,10 +357,21 @@ void DGInstallRightEdgeBack(UIViewController *owner,UIView *view,BOOL (^canRetur
 - (void)viewDidLayoutSubviews {
  [super viewDidLayoutSubviews];
  if(@available(iOS 26.0,*)){
-  self.interactiveContentPopGestureRecognizer.enabled=DGWorkAllowsReturnGesture(self.topViewController,YES);
+  self.interactiveContentPopGestureRecognizer.enabled=DGWorkAllowsReturnGesture(self.topViewController,YES)&&!InPageBackTarget(self.topViewController);
  }
 }
 - (void)rootBack:(UIScreenEdgePanGestureRecognizer *)gesture{
+ if(gesture.state==UIGestureRecognizerStateBegan)
+  _inPageBackSource=InPageBackTarget(self.topViewController)?self.topViewController:nil;
+ if(UIViewController *page=_inPageBackSource){
+  if(gesture.state==UIGestureRecognizerStateEnded){
+   CGPoint move=[gesture translationInView:self.view],velocity=[gesture velocityInView:self.view];
+   if(page==self.topViewController&&move.x>20&&(move.x>=MIN(90,self.view.bounds.size.width*.22)||velocity.x>600))
+    [InPageBackTarget(page) dgHandleBackGesture];
+   _inPageBackSource=nil;
+  }else if(gesture.state==UIGestureRecognizerStateCancelled||gesture.state==UIGestureRecognizerStateFailed)_inPageBackSource=nil;
+  return;
+ }
  DGPageTransition *transition=objc_getAssociatedObject(self,DGPageKey);if(!transition)return;
  CGFloat fraction=MIN(1,MAX(0,[gesture translationInView:self.view].x/MAX(1,self.view.bounds.size.width)));
  switch(gesture.state){

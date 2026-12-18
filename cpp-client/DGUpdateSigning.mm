@@ -86,6 +86,10 @@ NSDictionary *ProfileContents(NSData *profile) {
  id value=data?[NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:nullptr error:nil]:nil;
  return [value isKindOfClass:NSDictionary.class]?value:nil;
 }
+NSData *InstalledProfileData() {
+ NSURL *url=[NSBundle.mainBundle URLForResource:@"embedded" withExtension:@"mobileprovision"];
+ return url?[NSData dataWithContentsOfURL:url]:nil;
+}
 BOOL ImportIdentity(NSData *p12,NSString *password,SecKeyRef *key,NSData **certificate) {
  if(!p12.length)return NO;
  CFArrayRef imported=nullptr;
@@ -140,32 +144,48 @@ NSString *ProfileBundlePattern(NSDictionary *profile) {
  if(!appID)return nil;
  return [appID substringFromIndex:NSMaxRange([appID rangeOfString:@"."])];
 }
-NSString *ValidateProfile(NSDictionary *profile,NSData *certificate,NSString *bundle) {
+NSString *ValidateProfile(NSDictionary *profile,NSData *certificate,NSString *bundle,NSDictionary *installed) {
  NSString *pattern=ProfileBundlePattern(profile);
- NSDate *expires=profile[@"ExpirationDate"];
- if(![expires isKindOfClass:NSDate.class]||[expires timeIntervalSinceNow]<=0)return @"描述文件无效或已过期";
- if(![Array(profile[@"DeveloperCertificates"]) containsObject:certificate])return @"证书与描述文件不匹配";
  if(!pattern)return @"描述文件缺少应用标识";
  if(!douglass::profileAllowsBundle(String(pattern),String(bundle)))
-  return [NSString stringWithFormat:@"描述文件允许 %@，无法为 %@ 签名。",pattern,bundle];
+  return [NSString stringWithFormat:@"描述文件允许 %@。覆盖安装需要授权 %@。",pattern,bundle];
+ NSDate *expires=profile[@"ExpirationDate"];
+ if(![expires isKindOfClass:NSDate.class]||[expires timeIntervalSinceNow]<=0)return @"描述文件无效或已过期";
+ if(![Array(profile[@"DeveloperCertificates"]) containsObject:certificate])return @"请导入与描述文件匹配的 .p12 证书";
  NSString *newTeam=[Array(profile[@"TeamIdentifier"]) firstObject];
  if(![newTeam isKindOfClass:NSString.class]||!newTeam.length)return @"描述文件缺少签名团队";
- if([bundle isEqualToString:NSBundle.mainBundle.bundleIdentifier]){
-  NSURL *embedded=[NSBundle.mainBundle URLForResource:@"embedded" withExtension:@"mobileprovision"];
-  NSDictionary *installed=embedded?ProfileContents([NSData dataWithContentsOfURL:embedded]):nil;
-  NSString *team=[Array(installed[@"TeamIdentifier"]) firstObject];
-  if(team.length&&![team isEqualToString:newTeam])return @"签名团队与当前应用不同，请换用原签名团队的描述文件";
-  NSString *installedID=ProfileAppID(installed);
+ NSString *team=[Array(installed[@"TeamIdentifier"]) firstObject];
+ if(team.length&&![team isEqualToString:newTeam])return @"签名团队与当前应用不同，请换用原签名团队的描述文件";
+ NSString *installedID=ProfileAppID(installed);
+ if(installedID){
   NSString *newID=ProfileAppID(profile);
-  if(installedID){
-   NSString *installedPrefix=[installedID substringToIndex:[installedID rangeOfString:@"."].location];
-   NSString *newPrefix=[newID substringToIndex:[newID rangeOfString:@"."].location];
-   if(![installedPrefix isEqualToString:newPrefix])return @"覆盖安装需要沿用当前应用的 App ID 前缀";
-  }
+  NSString *installedPrefix=[installedID substringToIndex:[installedID rangeOfString:@"."].location];
+  NSString *newPrefix=[newID substringToIndex:[newID rangeOfString:@"."].location];
+  if(![installedPrefix isEqualToString:newPrefix])return @"覆盖安装需要沿用当前应用的 App ID 前缀";
  }
+ return nil;
+}
+NSData *SelectProfile(NSData *importedData,NSData *certificate,NSString *bundle,NSString **problem) {
  sayo_cert_info details{};
  if(sayo_cert_parse(static_cast<const uint8_t *>(certificate.bytes),certificate.length,&details)!=0||
-    details.not_before>NSDate.date.timeIntervalSince1970||details.not_after<=NSDate.date.timeIntervalSince1970)return @"签名证书无效或已过期";
+    details.not_before>NSDate.date.timeIntervalSince1970||details.not_after<=NSDate.date.timeIntervalSince1970){
+  *problem=@"签名证书无效或已过期";
+  return nil;
+ }
+ NSData *installedData=InstalledProfileData();
+ NSDictionary *installed=ProfileContents(installedData);
+ NSString *importProblem=nil;
+ if(importedData.length){
+  importProblem=ValidateProfile(ProfileContents(importedData),certificate,bundle,installed);
+  if(!importProblem)return importedData;
+ }
+ if(installed){
+  NSString *installedProblem=ValidateProfile(installed,certificate,bundle,installed);
+  if(!installedProblem)return installedData;
+  *problem=importProblem?[NSString stringWithFormat:@"%@\n随应用安装的描述文件也不可用。%@",importProblem,installedProblem]:installedProblem;
+ }else{
+  *problem=importProblem?:[NSString stringWithFormat:@"请导入授权 %@ 的描述文件。",bundle];
+ }
  return nil;
 }
 }
@@ -203,9 +223,9 @@ NSString *SignPackage(NSURL *input,NSURL *output,NSURL *directory,NSString *vers
  NSData *certificate=nil;
  SecKeyRef key=nullptr;
  if(!ImportIdentity(credentials[@"p12"],credentials[@"password"],&key,&certificate))return @"无法读取证书或证书密码错误";
- NSData *profile=credentials[@"profile"];
- NSString *problem=ValidateProfile(ProfileContents(profile),certificate,bundle);
- if(problem){CFRelease(key);return problem;}
+ NSString *problem=nil;
+ NSData *profile=SelectProfile(credentials[@"profile"],certificate,bundle,&problem);
+ if(!profile){CFRelease(key);return problem;}
  const uint8_t *chain[4]={};
  size_t chainLengths[4]={};
  const auto *der=static_cast<const uint8_t *>(certificate.bytes);
@@ -326,13 +346,8 @@ BOOL PackageMatches(NSURL *file,NSString *expected) {
  NSString *tag=testing?[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]:self.tag;
  if(self.active||!package||!tag.length||!bundle.length)return;
  NSDictionary *credentials=LoadCredentials();
- if(![credentials[@"p12"] length]||![credentials[@"profile"] length]){
-  self.status=@"先导入 .p12 证书和 .mobileprovision 描述文件";
-  return;
- }
- NSString *pattern=ProfileBundlePattern(ProfileContents(credentials[@"profile"]));
- if(!douglass::profileAllowsBundle(String(pattern),String(bundle))){
-  self.status=pattern.length?[NSString stringWithFormat:@"描述文件允许 %@，无法为 %@ 签名。",pattern,bundle]:@"描述文件缺少应用标识";
+ if(![credentials[@"p12"] length]){
+  self.status=@"先导入可用于当前应用的 .p12 证书";
   return;
  }
  self.active=YES;
@@ -460,7 +475,13 @@ BOOL PackageMatches(NSURL *file,NSString *expected) {
    cell.textLabel.text=@"导入描述文件";
    NSString *pattern=ProfileBundlePattern(ProfileContents(credentials[@"profile"]));
    NSString *bundle=NSBundle.mainBundle.bundleIdentifier;
-   cell.detailTextLabel.text=pattern?[NSString stringWithFormat:@"描述文件允许 %@\n当前应用 %@",pattern,bundle]:@"选择匹配的 .mobileprovision 文件";
+   NSString *installedPattern=ProfileBundlePattern(ProfileContents(InstalledProfileData()));
+   NSString *detail=pattern?[NSString stringWithFormat:@"已导入 %@\n当前应用 %@",pattern,bundle]:
+    [NSString stringWithFormat:@"当前应用 %@",bundle];
+   if(douglass::profileAllowsBundle(String(installedPattern),String(bundle))){
+    detail=[detail stringByAppendingString:@"\n签名时也会检查随应用安装的描述文件"];
+   }
+   cell.detailTextLabel.text=detail;
    break;
   }
   case 2:cell.textLabel.text=self.testing?@"选择当前版本 IPA":@"立刻更新";cell.detailTextLabel.text=job.status?:(self.testing?@"选择相同版本的 IPA 签名，再覆盖安装":@"发现新版后可下载并签名");break;
@@ -488,14 +509,8 @@ BOOL PackageMatches(NSURL *file,NSString *expected) {
   case 2:{
    if(!self.testing){[SigningJob() start];break;}
    NSDictionary *credentials=LoadCredentials();
-   if(!credentials[@"p12"]||!credentials[@"profile"]){
-    SigningJob().status=@"先导入 .p12 证书和 .mobileprovision 描述文件";
-    break;
-   }
-   NSString *installed=NSBundle.mainBundle.bundleIdentifier;
-   NSString *pattern=ProfileBundlePattern(ProfileContents(credentials[@"profile"]));
-   if(!douglass::profileAllowsBundle(String(pattern),String(installed))){
-    SigningJob().status=pattern.length?[NSString stringWithFormat:@"覆盖测试需要授权 %@ 的描述文件。当前授权 %@。",installed,pattern]:@"描述文件缺少应用标识";
+   if(![credentials[@"p12"] length]){
+    SigningJob().status=@"先导入可用于当前应用的 .p12 证书";
     break;
    }
    [self pickTestIPA];
@@ -545,7 +560,7 @@ BOOL PackageMatches(NSURL *file,NSString *expected) {
  if(password)credentials[@"password"]=password;
  if(!SaveCredentials(credentials)){DGToast(self,@"无法将签名资料保存到钥匙串");return;}
  [self refresh];
- if(self.package&&credentials[@"p12"]&&credentials[@"profile"])[SigningJob() start];
+ if(self.package&&[credentials[@"p12"] length])[SigningJob() start];
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
  NSURL *url=urls.firstObject;

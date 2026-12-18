@@ -9,24 +9,48 @@ static UIColor *DGCharcoalInk(CGFloat lineHeight){
 }
 @implementation DGDanmakuLabel{
  BOOL _adaptive;UILabel *_white,*_black;CALayer *_whiteMask,*_blackMask;
+ UIImageView *_trash;
+}
+- (void)setOwn:(BOOL)own {
+ _own=own;
+ self.layer.cornerRadius=5;
+ self.layer.borderWidth=own?1:0;
+ self.layer.borderColor=[UIColor colorWithWhite:1 alpha:.88].CGColor;
+ self.backgroundColor=own?[UIColor colorWithWhite:0 alpha:.60]:UIColor.clearColor;
+ [self setNeedsLayout];
+}
+- (void)setOwnIdentifier:(NSString *)identifier {
+ _ownIdentifier=identifier.copy;
+ if(identifier.length&&!_trash){
+  _trash=[[UIImageView alloc]initWithImage:[UIImage systemImageNamed:@"trash" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:11 weight:UIImageSymbolWeightMedium]]];
+  _trash.tintColor=UIColor.whiteColor;
+  _trash.contentMode=UIViewContentModeCenter;
+  _trash.layer.zPosition=3;
+  [self addSubview:_trash];
+ }
+ _trash.hidden=!identifier.length;
+ [self setNeedsLayout];
+}
+- (CGRect)textBounds {
+ return self.own?CGRectInset(CGRectMake(0,0,self.bounds.size.width-(self.ownIdentifier.length?22:0),self.bounds.size.height),5,0):self.bounds;
 }
 - (BOOL)adaptiveEligible{
  NSString *text=[self.plain stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
  return text.length>0;
 }
-- (void)drawTextInRect:(CGRect)rect{if(!_adaptive||![self adaptiveEligible])[super drawTextInRect:rect];}
+- (void)drawTextInRect:(CGRect)rect{if(!_adaptive||![self adaptiveEligible]||self.own)[super drawTextInRect:self.own?[self textBounds]:rect];}
 - (void)adaptive:(BOOL)enabled{if(_adaptive==enabled)return;_adaptive=enabled;[self refreshAppearance];}
 - (void)refreshAppearance{
  id shadow=[NSUserDefaults.standardUserDefaults objectForKey:@"douglass.danmaku.shadow"];BOOL shadows=!shadow||[shadow boolValue];
- if(!_adaptive||![self adaptiveEligible]){[_white removeFromSuperview];[_black removeFromSuperview];_white=nil;_black=nil;_whiteMask=nil;_blackMask=nil;self.layer.shadowOpacity=shadows?.85:0;[self setNeedsDisplay];return;}
+ if(!_adaptive||![self adaptiveEligible]||self.own){[_white removeFromSuperview];[_black removeFromSuperview];_white=nil;_black=nil;_whiteMask=nil;_blackMask=nil;self.layer.shadowOpacity=shadows?.85:0;[self setNeedsDisplay];return;}
  if(!_white){_white=[UILabel new];_black=[UILabel new];_whiteMask=[CALayer layer];_blackMask=[CALayer layer];[self addSubview:_white];[self addSubview:_black];}
  NSArray<UILabel *> *copies=@[_white,_black];NSArray<UIColor *> *ink=@[[UIColor colorWithWhite:.98 alpha:1],DGCharcoalInk(self.font.lineHeight)],*shade=@[UIColor.blackColor,UIColor.whiteColor];
  for(NSUInteger index=0;index<2;++index){UILabel *copy=copies[index];NSMutableAttributedString *text=[self.attributedText mutableCopy];if(text.length)[text addAttribute:NSForegroundColorAttributeName value:ink[index] range:NSMakeRange(0,text.length)];if(index==1&&text.length)[text addAttributes:@{NSStrokeColorAttributeName:[UIColor colorWithWhite:1 alpha:.25],NSStrokeWidthAttributeName:@(-.75)} range:NSMakeRange(0,text.length)];copy.font=self.font;copy.numberOfLines=self.numberOfLines;copy.lineBreakMode=self.lineBreakMode;copy.textAlignment=self.textAlignment;copy.attributedText=text;copy.textColor=ink[index];copy.layer.shadowColor=(index==1?[UIColor colorWithWhite:1 alpha:.65]:shade[index]).CGColor;copy.layer.shadowOpacity=index==0&&shadows?.85:0;copy.layer.shadowRadius=index==1?1.2:2;copy.layer.shadowOffset=index==1?CGSizeZero:CGSizeMake(0,1);copy.layer.zPosition=index==1?2:1;copy.userInteractionEnabled=NO;}
  self.layer.shadowOpacity=0;[self setNeedsDisplay];[self setNeedsLayout];
 }
-- (void)layoutSubviews{[super layoutSubviews];_white.frame=self.bounds;_black.frame=self.bounds;}
+- (void)layoutSubviews{[super layoutSubviews];_white.frame=self.bounds;_black.frame=self.bounds;_trash.frame=CGRectMake(CGRectGetMaxX(self.bounds)-22,0,22,self.bounds.size.height);}
 - (void)whiteMask:(UIImage *)white blackMask:(UIImage *)black{
- if(!_adaptive||![self adaptiveEligible]){_white.layer.mask=nil;_black.layer.mask=nil;return;}
+ if(!_adaptive||![self adaptiveEligible]||self.own){_white.layer.mask=nil;_black.layer.mask=nil;return;}
  NSArray<CALayer *> *layers=@[_whiteMask,_blackMask];NSArray *images=@[white?(id)white.CGImage:NSNull.null,black?(id)black.CGImage:NSNull.null];
  for(NSUInteger index=0;index<2;++index){CALayer *layer=layers[index];id next=images[index]==NSNull.null?nil:images[index],previous=layer.contents;layer.contents=next;if(previous&&next&&previous!=next){CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"contents"];fade.fromValue=previous;fade.toValue=next;fade.duration=.16;fade.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];[layer addAnimation:fade forKey:@"contrast-fade"];}else [layer removeAnimationForKey:@"contrast-fade"];}
  _white.layer.mask=white?_whiteMask:nil;_black.layer.mask=black?_blackMask:nil;_black.hidden=!black;
@@ -50,10 +74,11 @@ static UIColor *DGCharcoalInk(CGFloat lineHeight){
 }
 - (instancetype)initWithFrame:(CGRect)frame{if((self=[super initWithFrame:frame]))[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshRateChanged) name:@"DGRefreshRateChanged" object:nil];return self;}
 - (void)refreshRateChanged{DGApplyDisplayLinkRate(_clock,self);}
-- (NSString *)textAtPoint:(CGPoint)point{
+- (DGDanmakuLabel *)labelAtPoint:(CGPoint)point {
  if(!CGRectContainsPoint(self.bounds,point))return nil;
- for(DGDanmakuLabel *label in self.subviews.reverseObjectEnumerator){CALayer *layer=label.layer.presentationLayer?:label.layer;if(CGRectContainsPoint(CGRectInset(layer.frame,-6,-5),point))return label.plain;}return nil;
+ for(DGDanmakuLabel *label in self.subviews.reverseObjectEnumerator){CALayer *layer=label.layer.presentationLayer?:label.layer;if(CGRectContainsPoint(CGRectInset(layer.frame,-6,-5),point))return label;}return nil;
 }
+- (NSString *)textAtPoint:(CGPoint)point{return [self labelAtPoint:point].plain;}
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event{if(self.hidden||self.alpha<.01||!self.userInteractionEnabled)return nil;return [self textAtPoint:point].length?self:nil;}
 - (void)adaptive:(BOOL)enabled playing:(BOOL)playing{
  BOOL changed=_adaptive!=enabled;_adaptive=enabled;_playing=playing;

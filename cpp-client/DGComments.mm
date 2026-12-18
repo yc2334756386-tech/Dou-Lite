@@ -4,6 +4,9 @@
 #import "DGImageMotion.h"
 #import "DGAnimation.h"
 #import "DGPreferences.h"
+#import "DGCommentUpload.h"
+#import <PhotosUI/PhotosUI.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 #include <unordered_map>
 #include "InteractionState.hpp"
@@ -150,6 +153,7 @@ static void DGLogCommentMotion(NSDictionary *result, BOOL replies) {
 @property(nonatomic,copy) void (^openImageAction)(NSString *,UIImageView *);
 @property(nonatomic,copy) void (^saveImageAction)(DGCommentImage *);
 @property(nonatomic,copy) void (^openMentionAction)(NSDictionary *);
+@property(nonatomic,copy) dispatch_block_t replyAction;
 - (void)displayText:(NSString *)plain emojis:(NSArray<NSDictionary *> *)emojis;
 - (void)displayText:(NSString *)plain emojis:(NSArray<NSDictionary *> *)emojis mentions:(NSArray<NSDictionary *> *)mentions;
 @end
@@ -171,12 +175,11 @@ static void DGLogCommentMotion(NSDictionary *result, BOOL replies) {
         if(range.length&&range.location<text.length&&range.length<=text.length-range.location)
             [text addAttributes:@{@"DGCommentMention":mention,NSForegroundColorAttributeName:UIColor.systemBlueColor} range:range];
     }
-    if(mentions.count&&!_mentionTap){
+    if(!_mentionTap){
         _mentionTap=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(openMention:)];
         _mentionTap.cancelsTouchesInView=NO;
         [self addGestureRecognizer:_mentionTap];
     }
-    _mentionTap.enabled=mentions.count>0;
     for(NSDictionary *emoji in emojis){NSString *name=emoji[@"name"],*url=emoji[@"url"];if(!name.length||!url.length)continue;NSUInteger start=0;
         while(start<text.length){NSRange range=[text.string rangeOfString:name options:0 range:NSMakeRange(start,text.length-start)];if(range.location==NSNotFound)break;
             NSTextAttachment *attachment=[NSTextAttachment new];
@@ -219,7 +222,8 @@ static void DGLogCommentMotion(NSDictionary *result, BOOL replies) {
     if(!CGRectContainsPoint(bounds,point))return;
     NSUInteger character=[_layout characterIndexForGlyphAtIndex:glyph];
     NSDictionary *mention=[_storage attribute:@"DGCommentMention" atIndex:character effectiveRange:NULL];
-    if(mention)self.openMentionAction(mention);
+    if(mention&&self.openMentionAction)self.openMentionAction(mention);
+    else if(self.replyAction)self.replyAction();
 }
 - (CGFloat)layoutHeightAtWidth:(CGFloat)width {
     const CGSize size=CGSizeMake(MAX(1,width),CGFLOAT_MAX);
@@ -268,6 +272,7 @@ static UIColor *DGReplyLinkColor(void) {
 @property(nonatomic,copy) void (^replyAction)(void);
 @property(nonatomic,copy) dispatch_block_t composeReply;
 @property(nonatomic,copy) dispatch_block_t likeAction;
+@property(nonatomic,copy) dispatch_block_t deleteAction;
 @property(nonatomic,copy) void (^profileAction)(UIView *source);
 @property(nonatomic,readonly) UIImageView *profileAvatar;
 @property(nonatomic,copy) NSString *profileSec;
@@ -285,9 +290,10 @@ static UIColor *DGReplyLinkColor(void) {
 - (void)threadExpanded:(BOOL)expanded loading:(BOOL)loading replies:(std::int64_t)replies nested:(BOOL)nested;
 - (void)sizeContentForWidth:(CGFloat)width;
 - (void)showLikes:(long long)likes liked:(BOOL)liked enabled:(BOOL)enabled;
+- (void)showDelete:(BOOL)own enabled:(BOOL)enabled;
 @end
 @implementation DGCommentCell {
-    UIButton *_commentLike,*_composeReplyButton;
+    UIButton *_commentLike,*_composeReplyButton,*_deleteButton;
     DGImage *_avatar;
     CAShapeLayer *_threadPath;
     BOOL _lineAbove,_lineBelow;
@@ -331,6 +337,7 @@ static UIColor *DGReplyLinkColor(void) {
         [_body setContentCompressionResistancePriority:999 forAxis:UILayoutConstraintAxisVertical];
         __weak DGCommentCell *weakSelf=self;_body.openImageAction=^(NSString *url,UIImageView *source){DGCommentCell *cell=weakSelf;if(cell.openImageAction)cell.openImageAction(url,source);};_body.saveImageAction=^(DGCommentImage *image){DGCommentCell *cell=weakSelf;if(cell.saveImageAction)cell.saveImageAction(image);};
         _body.openMentionAction=^(NSDictionary *mention){DGCommentCell *cell=weakSelf;if(cell.mentionAction)cell.mentionAction(mention);};
+        _body.replyAction=^{[weakSelf tapComposeReply];};
         UILongPressGestureRecognizer *copy=[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(copyText:)];copy.delegate=self;[_body addGestureRecognizer:copy];
         _meta=Label(11,UIFontWeightRegular); _meta.textColor=UIColor.secondaryLabelColor;
         [_meta setContentCompressionResistancePriority:999 forAxis:UILayoutConstraintAxisVertical];
@@ -344,7 +351,12 @@ static UIColor *DGReplyLinkColor(void) {
         _composeReplyButton.tintColor=UIColor.secondaryLabelColor;
         [_composeReplyButton addTarget:self action:@selector(tapComposeReply) forControlEvents:UIControlEventTouchUpInside];
         [_composeReplyButton setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-        UIStackView *metadata=[[UIStackView alloc]initWithArrangedSubviews:@[_meta,_commentLike,_composeReplyButton,[UIView new]]];
+        _deleteButton=Symbol(@"trash",self,@selector(tapDelete));
+        [_deleteButton setPreferredSymbolConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12] forImageInState:UIControlStateNormal];
+        _deleteButton.tintColor=UIColor.secondaryLabelColor;
+        _deleteButton.accessibilityLabel=@"删除评论";
+        _deleteButton.hidden=YES;
+        UIStackView *metadata=[[UIStackView alloc]initWithArrangedSubviews:@[_meta,_commentLike,_deleteButton,_composeReplyButton,[UIView new]]];
         metadata.spacing=8;
         metadata.alignment=UIStackViewAlignmentCenter;
         [_meta setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
@@ -450,6 +462,11 @@ static UIColor *DGReplyLinkColor(void) {
 }
 - (void)tapComposeReply { if(self.composeReply)self.composeReply(); }
 - (void)tapLike { if(self.likeAction)self.likeAction(); }
+- (void)tapDelete { if(self.deleteAction)self.deleteAction(); }
+- (void)showDelete:(BOOL)own enabled:(BOOL)enabled {
+    _deleteButton.hidden=!own;
+    _deleteButton.enabled=enabled;
+}
 - (void)showLikes:(long long)likes liked:(BOOL)liked enabled:(BOOL)enabled {
     UIButtonConfiguration *style=[UIButtonConfiguration plainButtonConfiguration];
     style.image=[UIImage systemImageNamed:liked?@"heart.fill":@"heart" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:10]];
@@ -685,8 +702,20 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
     return links.copy;
 }
 
-@interface DGComments () <UITableViewDataSource,UITableViewDelegate,UIGestureRecognizerDelegate>
+@interface DGComments () <UITableViewDataSource,UITableViewDelegate,UIGestureRecognizerDelegate,PHPickerViewControllerDelegate>
 @end
+static void LoadCommentPhotos(NSArray<PHPickerResult *> *picks,NSUInteger index,NSMutableArray<DGCommentPhoto *> *photos,
+                              void (^completion)(NSArray<DGCommentPhoto *> *)) {
+    if(index>=picks.count){completion(photos.copy);return;}
+    [picks[index].itemProvider loadFileRepresentationForTypeIdentifier:UTTypeImage.identifier
+        completionHandler:^(NSURL *url,NSError *error){
+            DGCommentPhoto *photo=error?nil:DGReadCommentPhoto(url);
+            dispatch_async(dispatch_get_main_queue(),^{
+                if(photo)[photos addObject:photo];
+                LoadCommentPhotos(picks,index+1,photos,completion);
+            });
+        }];
+}
 @implementation DGComments {
     DGBridge *_bridge;
     DGImage *_backdrop;
@@ -702,9 +731,15 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
     UITableView *_table;
     UIVisualEffectView *_composer;
     UITextField *_commentInput;
-    UIButton *_commentSend,*_cancelReply;
+    UIButton *_commentSend,*_cancelReply,*_commentPhoto;
     NSString *_composeParent,*_composeTarget;
-    BOOL _sendingComment;
+    NSString *_viewerUID,*_viewerSec;
+    NSMutableSet<NSString *> *_ownPublished,*_pendingDeletes;
+    NSMutableArray<DGCommentPhoto *> *_photoDrafts;
+    UIScrollView *_photoStrip;
+    UIStackView *_photoPreviews;
+    NSLayoutConstraint *_composerHeight;
+    BOOL _sendingComment,_loadingPhoto;
     NSMutableSet<NSString *> *_pendingLikes;
     NSMutableDictionary<NSString *,NSArray<NSNumber *> *> *_localLikes;
     UIVisualEffectView *_replyReturnGlass;
@@ -828,6 +863,16 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
                !comments->_previewOpen&&!comments->_previewReturning&&!DGHasInlineImagePreview(comments);
     },^{[weak close];});
     _table.backgroundView=_empty; [self loadMore];
+    if(DGSessionMayBeSignedIn()){
+        [_bridge request:@"profile" parameters:@{} completion:^(NSDictionary *profile,NSString *error){
+            DGComments *panel=weak;
+            if(!panel||error||![profile[@"loggedIn"] boolValue])return;
+            panel->_viewerUID=Text(String(profile[@"uid"]));
+            panel->_viewerSec=Text(String(profile[@"sec"]));
+            for(UITableViewCell *row in panel->_table.visibleCells)
+                if([row isKindOfClass:DGCommentCell.class])[panel updateDeleteForCell:(DGCommentCell *)row at:[panel->_table indexPathForCell:row]];
+        }];
+    }
 }
 - (void)installComposer {
     _composer=Glass(22);
@@ -843,27 +888,112 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
     _cancelReply=Symbol(@"xmark.circle.fill",self,@selector(cancelComposeReply));
     _cancelReply.accessibilityLabel=@"取消回复";
     _cancelReply.hidden=YES;
-    UIStackView *controls=[[UIStackView alloc]initWithArrangedSubviews:@[_commentInput,_cancelReply,_commentSend]];
+    _commentPhoto=Symbol(@"photo.on.rectangle",self,@selector(pickCommentPhoto));
+    _commentPhoto.accessibilityLabel=@"添加评论图片";
+    _photoDrafts=[NSMutableArray array];
+    _photoStrip=[UIScrollView new];
+    _photoStrip.hidden=YES;
+    _photoStrip.showsHorizontalScrollIndicator=NO;
+    _photoPreviews=[UIStackView new];
+    _photoPreviews.spacing=8;
+    _photoPreviews.translatesAutoresizingMaskIntoConstraints=NO;
+    [_photoStrip addSubview:_photoPreviews];
+    UIStackView *controls=[[UIStackView alloc]initWithArrangedSubviews:@[_commentInput,_cancelReply,_commentPhoto,_commentSend]];
     controls.alignment=UIStackViewAlignmentCenter;
     controls.spacing=4;
-    controls.translatesAutoresizingMaskIntoConstraints=NO;
-    [_composer.contentView addSubview:controls];
+    UIStackView *content=[[UIStackView alloc]initWithArrangedSubviews:@[_photoStrip,controls]];
+    content.axis=UILayoutConstraintAxisVertical;
+    content.translatesAutoresizingMaskIntoConstraints=NO;
+    [_composer.contentView addSubview:content];
     _table.translatesAutoresizingMaskIntoConstraints=NO;
+    _composerHeight=[_composer.heightAnchor constraintEqualToConstant:44];
+    NSLayoutConstraint *stripHeight=[_photoStrip.heightAnchor constraintEqualToConstant:56];
+    stripHeight.priority=UILayoutPriorityRequired-1;
     [NSLayoutConstraint activateConstraints:@[
         [_composer.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:12],
         [_composer.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-12],
         [_composer.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-4],
-        [_composer.heightAnchor constraintEqualToConstant:44],
+        _composerHeight,stripHeight,
         [_table.topAnchor constraintEqualToAnchor:self.view.topAnchor constant:_parent.length?77:111],
         [_table.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [_table.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [_table.bottomAnchor constraintEqualToAnchor:_composer.topAnchor],
-        [controls.leadingAnchor constraintEqualToAnchor:_composer.contentView.leadingAnchor constant:14],
-        [controls.trailingAnchor constraintEqualToAnchor:_composer.contentView.trailingAnchor constant:-6],
-        [controls.topAnchor constraintEqualToAnchor:_composer.contentView.topAnchor],
-        [controls.bottomAnchor constraintEqualToAnchor:_composer.contentView.bottomAnchor],
-        [_commentSend.widthAnchor constraintEqualToConstant:40]
+        [content.leadingAnchor constraintEqualToAnchor:_composer.contentView.leadingAnchor constant:14],
+        [content.trailingAnchor constraintEqualToAnchor:_composer.contentView.trailingAnchor constant:-6],
+        [content.topAnchor constraintEqualToAnchor:_composer.contentView.topAnchor],
+        [content.bottomAnchor constraintEqualToAnchor:_composer.contentView.bottomAnchor],
+        [_photoPreviews.leadingAnchor constraintEqualToAnchor:_photoStrip.contentLayoutGuide.leadingAnchor],
+        [_photoPreviews.trailingAnchor constraintEqualToAnchor:_photoStrip.contentLayoutGuide.trailingAnchor],
+        [_photoPreviews.topAnchor constraintEqualToAnchor:_photoStrip.contentLayoutGuide.topAnchor],
+        [_photoPreviews.bottomAnchor constraintEqualToAnchor:_photoStrip.contentLayoutGuide.bottomAnchor],
+        [_photoPreviews.heightAnchor constraintEqualToAnchor:_photoStrip.frameLayoutGuide.heightAnchor],
+        [_commentSend.widthAnchor constraintEqualToConstant:40],
+        [_commentPhoto.widthAnchor constraintEqualToConstant:36],
+        [_commentPhoto.heightAnchor constraintEqualToConstant:34]
     ]];
+}
+- (void)refreshCommentPhotos {
+    for(UIView *item in _photoPreviews.arrangedSubviews)[item removeFromSuperview];
+    __weak DGComments *weak=self;
+    for(DGCommentPhoto *photo in _photoDrafts){
+        UIView *tile=[UIView new];
+        UIImageView *preview=[[UIImageView alloc]initWithFrame:CGRectMake(0,6,46,46)];
+        preview.image=photo.preview;
+        preview.contentMode=UIViewContentModeScaleAspectFill;
+        preview.clipsToBounds=YES;
+        preview.layer.cornerRadius=7;
+        [tile addSubview:preview];
+        UIButton *remove=[UIButton buttonWithType:UIButtonTypeSystem];
+        remove.frame=CGRectMake(24,0,24,24);
+        remove.tintColor=UIColor.whiteColor;
+        remove.backgroundColor=[UIColor colorWithWhite:0 alpha:.7];
+        remove.layer.cornerRadius=12;
+        [remove setImage:[UIImage systemImageNamed:@"xmark" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:10 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
+        remove.accessibilityLabel=@"移除图片";
+        [remove addAction:[UIAction actionWithHandler:^(UIAction *action){
+            DGComments *panel=weak;
+            if(!panel||panel->_sendingComment)return;
+            [panel->_photoDrafts removeObjectIdenticalTo:photo];
+            [panel refreshCommentPhotos];
+        }] forControlEvents:UIControlEventTouchUpInside];
+        [tile addSubview:remove];
+        [tile.widthAnchor constraintEqualToConstant:48].active=YES;
+        [_photoPreviews addArrangedSubview:tile];
+    }
+    _photoStrip.hidden=!_photoDrafts.count;
+    _composerHeight.constant=_photoDrafts.count?100:44;
+    _commentPhoto.enabled=!_sendingComment&&!_loadingPhoto&&_photoDrafts.count<9;
+    _commentPhoto.accessibilityValue=[NSString stringWithFormat:@"%lu/9",(unsigned long)_photoDrafts.count];
+}
+- (void)pickCommentPhoto {
+    if(_sendingComment||_loadingPhoto||_photoDrafts.count>=9||self.presentedViewController)return;
+    [_commentInput resignFirstResponder];
+    PHPickerConfiguration *config=[PHPickerConfiguration new];
+    config.filter=PHPickerFilter.imagesFilter;
+    config.selectionLimit=9-_photoDrafts.count;
+    config.selection=PHPickerConfigurationSelectionOrdered;
+    config.preferredAssetRepresentationMode=PHPickerConfigurationAssetRepresentationModeCurrent;
+    PHPickerViewController *picker=[[PHPickerViewController alloc]initWithConfiguration:config];
+    picker.delegate=self;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+- (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
+    [picker dismissViewControllerAnimated:YES completion:nil];
+    if(!results.count)return;
+    _loadingPhoto=YES;
+    _commentPhoto.enabled=NO;
+    _commentSend.enabled=NO;
+    __weak DGComments *weak=self;
+    const NSUInteger count=MIN(results.count,9-_photoDrafts.count);
+    LoadCommentPhotos([results subarrayWithRange:NSMakeRange(0,count)],0,[NSMutableArray array],^(NSArray<DGCommentPhoto *> *photos){
+        DGComments *panel=weak;
+        if(!panel)return;
+        panel->_loadingPhoto=NO;
+        panel->_commentSend.enabled=YES;
+        [panel->_photoDrafts addObjectsFromArray:photos];
+        [panel refreshCommentPhotos];
+        if(photos.count<count)DGToast(panel,photos.count?@"部分图片无法读取":@"无法读取所选图片");
+    });
 }
 - (void)cancelComposeReply {
     if(_sendingComment)return;
@@ -880,30 +1010,61 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
 }
 - (void)sendComment {
     NSString *text=[_commentInput.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if(_sendingComment||!text.length)return;
+    if(_sendingComment||_loadingPhoto||(!text.length&&!_photoDrafts.count))return;
     if(text.length>500){DGToast(self,@"评论最多 500 字");return;}
     NSString *parent=_composeParent?:_parent?:@"";
     NSString *target=_composeTarget?:@"";
     _sendingComment=YES;
     _commentSend.enabled=NO;
+    _commentPhoto.enabled=NO;
     _commentInput.enabled=NO;
     __weak DGComments *weak=self;
-    [_bridge request:@"commentPublish" parameters:@{@"id":_workID,@"parent":parent,@"target":target,@"text":text} completion:^(NSDictionary *result,NSString *error){
+    if(_photoDrafts.count){
+        NSString *scope=DGCurrentFeedScope();
+        DGUploadCommentPhotos(_photoDrafts.copy,_bridge,^(NSDictionary *result,NSString *error){
+            DGComments *panel=weak;
+            if(!panel)return;
+            if(error||![scope isEqualToString:DGCurrentFeedScope()]){
+                [panel finishCommentSend];
+                DGToast(panel,error?:@"账号已切换，请重新发送");
+                return;
+            }
+            [panel publishComment:text parent:parent target:target images:Array(result[@"images"])];
+        });
+        return;
+    }
+    [self publishComment:text parent:parent target:target images:@[]];
+}
+- (void)finishCommentSend {
+    _sendingComment=NO;
+    _commentSend.enabled=YES;
+    _commentPhoto.enabled=_photoDrafts.count<9;
+    _commentInput.enabled=YES;
+}
+- (void)publishComment:(NSString *)text parent:(NSString *)parent target:(NSString *)target images:(NSArray *)images {
+    NSMutableDictionary *parameters=[@{@"id":_workID,@"parent":parent,@"target":target,@"text":text} mutableCopy];
+    if(images.count)parameters[@"images"]=images;
+    __weak DGComments *weak=self;
+    [_bridge request:@"commentPublish" parameters:parameters completion:^(NSDictionary *result,NSString *error){
         DGComments *panel=weak;
         if(!panel)return;
-        panel->_sendingComment=NO;
-        panel->_commentSend.enabled=YES;
-        panel->_commentInput.enabled=YES;
+        [panel finishCommentSend];
         auto rows=DGNativeComments(result);
         if(error||!rows||rows->empty()){DGToast(panel,error?:@"平台未返回评论，请刷新核对");return;}
+        NSString *identifier=Text(rows->front().id);
+        if(!panel->_ownPublished)panel->_ownPublished=[NSMutableSet set];
+        [panel->_ownPublished addObject:identifier];
         panel->_commentInput.text=@"";
         [panel->_commentInput resignFirstResponder];
         [panel cancelComposeReply];
+        [panel->_photoDrafts removeAllObjects];
+        [panel refreshCommentPhotos];
         if(parent.length&&!panel->_parent.length){
             const auto parentID=String(parent);
+            if(!panel->_comments.indexOf(parentID))return;
             auto &thread=panel->_replyStates[parentID];
             const auto previousCount=thread.items.appendCommentPage(std::span<const Comment>(*rows));
-            panel->_comments.addReplies(parentID,thread.items.size()-previousCount);
+            panel->_comments.adjustReplies(parentID,static_cast<std::int64_t>(thread.items.size()-previousCount));
             thread.expanded=true;
             thread.arrange(parentID);
             [panel reloadThread:parent];
@@ -912,10 +1073,86 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
             panel->_comments.appendCommentPage(std::span<const Comment>(*rows));
             panel->_empty.text=@"";
             [panel->_table reloadData];
-            NSIndexPath *path=[NSIndexPath indexPathForRow:0 inSection:panel->_comments.size()-1];
-            if(panel.view.window)[panel->_table scrollToRowAtIndexPath:path atScrollPosition:UITableViewScrollPositionBottom animated:YES];
         }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,330*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            [weak centerPublishedComment:identifier parent:parent];
+        });
         DGToast(panel,@"已发送");
+    }];
+}
+- (void)centerPublishedComment:(NSString *)identifier parent:(NSString *)parent {
+    if(!self.viewIfLoaded.window||_table.dragging||_table.decelerating)return;
+    NSInteger section=[self indexOfComment:identifier],row=0;
+    if(parent.length&&!_parent.length){
+        section=[self indexOfComment:parent];
+        const auto thread=_replyStates.find(String(parent));
+        if(thread==_replyStates.end()||!thread->second.expanded)return;
+        const auto index=thread->second.rowOf(String(identifier));
+        if(!index)return;
+        row=*index;
+    }
+    if(section==NSNotFound||row>=[_table numberOfRowsInSection:section])return;
+    [self.view layoutIfNeeded];
+    NSIndexPath *path=[NSIndexPath indexPathForRow:row inSection:section];
+    CGFloat midpoint=CGRectGetMidY([_table rectForRowAtIndexPath:path]);
+    CGFloat half=CGRectGetHeight(_table.bounds)/2;
+    _table.contentInset=UIEdgeInsetsMake(MAX(0,half-midpoint),0,MAX(8,midpoint+half-_table.contentSize.height),0);
+    [self locateComment:identifier atPath:path animated:!UIAccessibilityIsReduceMotionEnabled()];
+}
+- (void)updateDeleteForCell:(DGCommentCell *)cell at:(NSIndexPath *)path {
+    if(!path||path.section>=(NSInteger)_comments.size())return;
+    const Comment &parent=_comments[path.section];
+    const auto thread=_replyStates.find(parent.id);
+    if(path.row&&(thread==_replyStates.end()||path.row>(NSInteger)thread->second.rows.size()))return;
+    const Comment &comment=path.row?thread->second.atRow(path.row):parent;
+    NSString *identifier=Text(comment.id);
+    const BOOL own=[_ownPublished containsObject:identifier]||
+        douglass::matchesAuthor(comment.authorID,comment.authorUID,String(_viewerSec),String(_viewerUID));
+    [cell showDelete:own enabled:![_pendingDeletes containsObject:identifier]];
+    __weak DGComments *weak=self;
+    NSString *parentID=path.row?Text(parent.id):nil;
+    cell.deleteAction=nil;
+    if(own)cell.deleteAction=^{[weak confirmDeleteComment:identifier parent:parentID];};
+}
+- (void)confirmDeleteComment:(NSString *)identifier parent:(NSString *)parent {
+    if([_pendingDeletes containsObject:identifier]||self.presentedViewController)return;
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"删除这条评论？" message:nil preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    __weak DGComments *weak=self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"删除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action){
+        [weak deleteComment:identifier parent:parent];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+- (void)deleteComment:(NSString *)identifier parent:(NSString *)parent {
+    if([_pendingDeletes containsObject:identifier])return;
+    if(!_pendingDeletes)_pendingDeletes=[NSMutableSet set];
+    [_pendingDeletes addObject:identifier];
+    __weak DGComments *weak=self;
+    [_bridge request:@"commentDelete" parameters:@{@"cid":identifier} completion:^(NSDictionary *result,NSString *error){
+        DGComments *panel=weak;
+        if(!panel)return;
+        [panel->_pendingDeletes removeObject:identifier];
+        if(error||![result[@"ok"] boolValue]){DGToast(panel,error?:@"平台未确认删除");return;}
+        [panel->_rowHeights removeObjectForKey:identifier];
+        [panel->_localLikes removeObjectForKey:identifier];
+        [panel->_ownPublished removeObject:identifier];
+        if([panel->_composeTarget isEqualToString:identifier]||[panel->_composeParent isEqualToString:identifier])[panel cancelComposeReply];
+        if(parent.length){
+            const auto parentID=String(parent);
+            auto thread=panel->_replyStates.find(parentID);
+            if(thread!=panel->_replyStates.end()&&thread->second.items.remove(String(identifier))){
+                panel->_comments.adjustReplies(parentID,-1);
+                thread->second.arrange(parentID);
+                [panel reloadThread:parent];
+            }
+        }else if(panel->_comments.remove(String(identifier))){
+            panel->_replyStates.erase(String(identifier));
+            [panel finishReplyDrop];
+            [panel clearReplyReturn];
+            [panel->_table reloadData];
+            panel->_empty.text=panel->_comments.empty()?@"还没有评论":@"";
+        }
     }];
 }
 - (void)toggleLikeFor:(NSString *)identifier count:(long long)count liked:(BOOL)liked {
@@ -1429,7 +1666,8 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
 }
 - (void)applyReplyPage:(NSDictionary *)result error:(NSString *)error parent:(NSString *)identifier cursor:(NSString *)cursor{
     __weak DGComments *weak=self;if([self deferPreviewUpdate:[@"reply:" stringByAppendingString:identifier] action:^{[weak applyReplyPage:result error:error parent:identifier cursor:cursor];}])return;std::string key=String(identifier);
- DGReplyState &state=self->_replyStates[key]; state.loading=false;
+ auto thread=_replyStates.find(key);if(thread==_replyStates.end())return;
+ DGReplyState &state=thread->second; state.loading=false;
         DGLogCommentMotion(result,YES);
         if(error) {state.failed=true;[self reloadThread:identifier];DGToast(self,error);[self advanceFocus];return;}
         state.loaded=true;
@@ -1539,7 +1777,9 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
     };
     cell.replyAction=^{[weakSelf toggleReplies:parentID];};
     NSString *commentID=Text(comment.id);
-    cell.composeReply=^{[weakSelf composeReplyTo:name parent:parentID target:indexPath.row>0?commentID:nil];};
+    NSString *replyParent=_parent.length?_parent:parentID;
+    NSString *replyTarget=[replyParent isEqualToString:commentID]?nil:commentID;
+    cell.composeReply=^{[weakSelf composeReplyTo:name parent:replyParent target:replyTarget];};
     NSArray<NSNumber *> *reaction=_localLikes[commentID];
     const long long likes=reaction?reaction.firstObject.longLongValue:comment.likes;
     const BOOL liked=reaction?reaction.lastObject.boolValue:comment.liked;
@@ -1550,6 +1790,7 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
         NSArray<NSNumber *> *updated=panel->_localLikes[commentID];
         [panel toggleLikeFor:commentID count:updated?updated.firstObject.longLongValue:likes liked:updated?updated.lastObject.boolValue:liked];
     };
+    [self updateDeleteForCell:cell at:indexPath];
     cell.openImageAction=^(NSString *url,UIImageView *source){[weakSelf openPreview:url source:source];};
     cell.saveImageAction=^(DGCommentImage *image){
         DGComments *self=weakSelf;
@@ -1559,6 +1800,11 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
     };
     cell.copyAction=^(NSString *text){DGComments *self=weakSelf;if(self)DGConfirmTextCopy(self,text,@"复制这条评论？",@"评论已复制");};
     return cell;
+}
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:NO];
+    UITableViewCell *row=[tableView cellForRowAtIndexPath:indexPath];
+    if([row isKindOfClass:DGCommentCell.class])[(DGCommentCell *)row tapComposeReply];
 }
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
     [self animateReplyCell:cell atPath:indexPath];

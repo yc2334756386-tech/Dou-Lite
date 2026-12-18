@@ -4,6 +4,8 @@
 @property(nonatomic) CFTimeInterval born;
 @property(nonatomic,copy) NSString *plain;
 @property(nonatomic,strong) NSArray *emoticons;
+@property(nonatomic,copy) NSString *ownIdentifier;
+@property(nonatomic) BOOL own;
 - (void)adaptive:(BOOL)enabled;
 - (void)refreshAppearance;
 - (void)whiteMask:(UIImage *)white blackMask:(UIImage *)black;
@@ -12,6 +14,7 @@
 @interface DGDanmakuOverlay:UIView
 @property(nonatomic,copy) void (^samplingChanged)(BOOL enabled);
 - (NSString *)textAtPoint:(CGPoint)point;
+- (DGDanmakuLabel *)labelAtPoint:(CGPoint)point;
 - (void)adaptive:(BOOL)enabled playing:(BOOL)playing;
 - (void)whiteMask:(UIImage *)white blackMask:(UIImage *)black;
 @end

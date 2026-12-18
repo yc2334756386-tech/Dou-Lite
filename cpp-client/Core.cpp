@@ -89,14 +89,26 @@ std::optional<std::size_t> CommentList::indexOf(const std::string &identifier) c
     if (auto found=positions_.find(identifier); found!=positions_.end()) return found->second;
     return std::nullopt;
 }
-void CommentList::addReplies(const std::string &identifier,std::size_t count) {
-    if(const auto index=indexOf(identifier))items_[*index].replies+=count;
+void CommentList::adjustReplies(const std::string &identifier,std::int64_t change) {
+    if(const auto index=indexOf(identifier)){
+        auto &total=items_[*index].replies;
+        total=std::max<std::int64_t>(0,total+change);
+    }
+}
+bool CommentList::remove(const std::string &identifier) {
+    const auto index=indexOf(identifier);
+    if(!index)return false;
+    removed_.insert(identifier);
+    positions_.erase(identifier);
+    items_.erase(items_.begin()+*index);
+    for(std::size_t i=*index;i<items_.size();++i)positions_.at(items_[i].id)=i;
+    return true;
 }
 template <class Page>
 std::size_t CommentList::append(Page &&page, std::optional<bool> latest) {
     const auto first=items_.size();
     for (auto &comment : page) {
-        if (comment.id.empty() || !positions_.try_emplace(comment.id, items_.size()).second) continue;
+        if(comment.id.empty()||removed_.contains(comment.id)||!positions_.try_emplace(comment.id,items_.size()).second)continue;
         // The native bridge owns const rows. Copy only new comments accepted by the index.
         items_.push_back(std::move(comment));
     }

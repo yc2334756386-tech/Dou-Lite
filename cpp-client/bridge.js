@@ -414,17 +414,30 @@
         });
         return {items,cursor:String(data.max_time||0),more:!!data.has_more};
       }
-      if(operation==='noticeReply'){
+      if(operation==='noticeReply'||operation==='commentPublish'){
         const valid=value=>typeof value==='string'&&/^[1-9]\d{0,31}$/.test(value);
         const text=typeof params.text==='string'?params.text.trim():'';
-        if(!valid(params.id)||!valid(params.parent)||params.parent===params.id||!text||text.length>500||
-           (params.target&&(!valid(params.target)||[params.id,params.parent].includes(params.target))))
-          throw new Error('回复内容或评论标识无效');
+        const parent=params.parent||'',target=params.target||'';
+        if(!valid(params.id)||!text||text.length>500||
+           ((parent||operation==='noticeReply')&&(!valid(parent)||parent===params.id))||
+           (target&&(!parent||!valid(target)||[params.id,parent].includes(target))))
+          throw new Error('评论内容或标识无效');
         await writeReady();
-        const body=new URLSearchParams({aweme_id:params.id,text,text_extra:'[]',reply_id:params.parent,
-          reply_to_reply_id:params.target||'0',comment_send_celltime:'0',comment_video_celltime:'0'});
+        const body=new URLSearchParams({aweme_id:params.id,text,text_extra:'[]',
+          comment_send_celltime:'0',comment_video_celltime:'0'});
+        if(parent){body.set('reply_id',parent);body.set('reply_to_reply_id',target||'0');}
         const data=await post('/aweme/v1/web/comment/publish',{app_name:'aweme',enter_from:'video_detail',previous_page:'video_detail'},body.toString(),{strict:true});
-        return {ok:!!id(data.comment?.cid_str??data.comment?.cid)};
+        if(!id(data.comment?.cid_str??data.comment?.cid))throw new Error('平台未返回评论，请刷新核对');
+        if(operation==='noticeReply')return {ok:true};
+        return {ok:true,commentPayload:{comments:[{...data.comment,reply_to_reply_id:data.comment.reply_to_reply_id??target}]}};
+      }
+      if(operation==='commentDigg'){
+        if(!/^[1-9]\d{0,31}$/.test(params.id)||!/^[1-9]\d{0,31}$/.test(params.cid))
+          throw new Error('评论标识无效');
+        await writeReady();
+        const values={aweme_id:params.id,cid:params.cid,digg_type:params.add?'1':'0',channel_id:'0',app_name:'aweme',item_type:'0'};
+        await post('/aweme/v1/web/comment/digg',values,new URLSearchParams(values).toString(),{strict:true});
+        return {ok:true};
       }
       if(operation==='works'||operation==='likes'){
         const count=countFor(30);
@@ -493,6 +506,16 @@
         const data=await get('/aweme/v1/web/danmaku/get_v2/',{app_name:'aweme',format:'json',group_id:params.id,item_id:params.id,start_time:String(from),end_time:String(to),duration:String(duration)});
         if(!params.emojiCatalogKnown)await Promise.race([loadEmojis(),delay(500)]);
         return {danmakuRows:data.danmaku_list||[],...(!params.emojiCatalogKnown?{danmakuEmojis:emojiCatalog}:{})};
+      }
+      if(operation==='danmakuPublish'){
+        const text=typeof params.text==='string'?params.text.trim():'';
+        const offset=Number(params.offset);
+        if(!/^[1-9]\d{0,31}$/.test(params.id)||!text||text.length>100||!Number.isSafeInteger(offset)||offset<0)
+          throw new Error('弹幕内容或播放位置无效');
+        await writeReady();
+        await post('/aweme/v1/web/danmaku/post_v2/',{item_id:params.id,offset_time:String(offset),text,user_id:'',
+          enter_from:'video_detail',previous_page:'video_detail'},'',{strict:true});
+        return {ok:true};
       }
       if(operation==='digg'||operation==='favorite'){
         await writeReady();const value=params.add===true||params.add===1||params.add==='1'?'1':'0';

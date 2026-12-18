@@ -21,6 +21,31 @@ static std::string DGSearchFold(NSString *value){
     static NSLocale *locale;static dispatch_once_t once;dispatch_once(&once,^{locale=[[NSLocale alloc]initWithLocaleIdentifier:@"en_US_POSIX"];});
     return String([[value stringByFoldingWithOptions:NSCaseInsensitiveSearch|NSDiacriticInsensitiveSearch|NSWidthInsensitiveSearch locale:locale]precomposedStringWithCanonicalMapping]);
 }
+static double DGPersonSearchScore(NSDictionary *person,const std::string &query) {
+    if(query.empty()||!DGValue(person[@"sec"]).length)return 0;
+    const auto name=DGSearchFold(DGValue(person[@"nickname"]));
+    const auto handle=DGSearchFold(DGValue(person[@"handle"]));
+    if(handle==query)return 200;
+    const bool nameMatch=name.find(query)!=std::string::npos;
+    const bool handleMatch=handle.find(query)!=std::string::npos;
+    if(!nameMatch&&!handleMatch)return 0;
+    const double followers=MAX(0LL,Number(person[@"followers"]));
+    return (name==query?67.:nameMatch?53.:50.)+6.*std::log1p(followers);
+}
+static NSArray *DGRankPeople(NSArray *people,NSString *word) {
+    auto query=DGSearchFold(word);
+    if(query.starts_with('@'))query.erase(0,1);
+    NSMutableDictionary<NSString *,NSNumber *> *scores=[NSMutableDictionary dictionary];
+    for(NSDictionary *person in people){
+        NSString *identifier=DGValue(person[@"sec"]);
+        if(identifier.length)scores[identifier]=@(DGPersonSearchScore(person,query));
+    }
+    return [people sortedArrayWithOptions:NSSortStable usingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){
+        NSNumber *first=scores[DGValue(a[@"sec"])]?:@0;
+        NSNumber *second=scores[DGValue(b[@"sec"])]?:@0;
+        return [second compare:first];
+    }];
+}
 static NSString *DGPublished(NSDictionary *record) {
     NSString *date=DGPublicationDateText(Number(record[@"publishedAt"]));
     return date.length?[@"发布于 " stringByAppendingString:date]:@"发布日期未提供";
@@ -1547,18 +1572,15 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     if(_searchTab!=DGSearchAll||!_searchFlow.showingResults()||!_query.length||_creatorRequested)return;
     _creatorRequested=YES;
     const NSUInteger generation=_extrasGeneration;
-    const auto query=DGSearchFold(_query);
+    NSString *query=_query.copy;
     __weak DGExplore *weak=self;
     [_bridge request:@"searchUsers" parameters:@{@"kw":_query,@"cursor":@"0",@"_backgroundSearch":@YES} completion:^(NSDictionary *result,NSString *error){
         DGExplore *self=weak;
         if(!self||generation!=self->_extrasGeneration||error)return;
-        for(NSDictionary *person in Array(result[@"items"])){
-            NSString *handle=DGValue(person[@"handle"]);
-            if(DGSearchFold(DGValue(person[@"nickname"]))!=query&&DGSearchFold(handle)!=query)continue;
-            if(!DGValue(person[@"sec"]).length)continue;
-            self->_searchCreator=person;
-            break;
-        }
+        NSDictionary *candidate=DGRankPeople(Array(result[@"items"]),query).firstObject;
+        auto folded=DGSearchFold(query);
+        if(folded.starts_with('@'))folded.erase(0,1);
+        if(DGPersonSearchScore(candidate,folded)>0)self->_searchCreator=candidate;
         if(!self->_searchCreator)return;
         [self updateSearchCreator];
         NSString *sec=DGValue(self->_searchCreator[@"sec"]);
@@ -2220,6 +2242,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
         if(error){[self endLocate];self->_failed=YES;if(self->_mode==DGExploreMusic&&self->_records.count)self->_context.text=[NSString stringWithFormat:@"平台列表暂不可用 · 已识别 %lu 条",(unsigned long)self->_records.count];if(!self->_records.count)self->_empty.text=error;[self->_footer setTitle:@"加载失败，轻点重试" forState:UIControlStateNormal];self->_footer.enabled=YES;[self updateLibraryProgress];[self finishWorkPageRequest];return;}
         BOOL people=[self peopleRows],music=[self musicRows];NSUInteger firstAdded=self->_records.count;BOOL reordered=NO;
         NSArray *incoming=Array(result[@"items"]);
+        if(people&&self->_mode==DGExploreSearch&&!firstAdded)incoming=DGRankPeople(incoming,self->_query);
         if(self->_mode==DGExploreSearch){
          NSString *requestID=DGValue(result[@"searchId"]);
          if(requestID.length&&requestID.length<=256)self->_searchRequestID=requestID;

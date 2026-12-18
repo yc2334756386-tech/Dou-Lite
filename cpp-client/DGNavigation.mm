@@ -110,13 +110,16 @@
 - (UIPresentationController *)presentationControllerForPresentedViewController:(UIViewController *)presented presentingViewController:(UIViewController *)presenting sourceViewController:(UIViewController *)source{return [[DGPagePresentation alloc]initWithPresentedViewController:presented presentingViewController:presenting];}
 @end
 static const void *DGPageKey=&DGPageKey;
-BOOL DGCanSwipeToDismissNavigationRoot(UINavigationController *navigation) {
+static BOOL CanDismissNavigationRoot(UINavigationController *navigation,BOOL allowTransition) {
  UIViewController *root=navigation.topViewController;
  if(!root||navigation.viewControllers.count!=1||!navigation.presentingViewController||
-    navigation.presentedViewController||navigation.transitionCoordinator||
+    navigation.presentedViewController||(!allowTransition&&navigation.transitionCoordinator)||
     navigation.isBeingDismissed||navigation.modalInPresentation||root.modalInPresentation||
     !DGWorkAllowsReturnGesture(root)||DGHasInlineImagePreview(root))return NO;
  return ![root conformsToProtocol:@protocol(DGInPageBack)]||![(id<DGInPageBack>)root dgHasPreviousPage];
+}
+BOOL DGCanSwipeToDismissNavigationRoot(UINavigationController *navigation) {
+ return CanDismissNavigationRoot(navigation,NO);
 }
 void DGConfigurePageTransition(UIViewController *controller){DGPageTransition *transition=[DGPageTransition new];objc_setAssociatedObject(controller,DGPageKey,transition,OBJC_ASSOCIATION_RETAIN_NONATOMIC);controller.transitioningDelegate=transition;controller.modalPresentationStyle=UIModalPresentationCustom;controller.modalPresentationCapturesStatusBarAppearance=YES;}
 void DGConfigureSearchTransition(UIViewController *controller,UIView *source,UIView *destination){
@@ -127,14 +130,17 @@ void DGConfigureSearchTransition(UIViewController *controller,UIView *source,UIV
 }
 
 @interface DGRightEdgeBack:NSObject<UIGestureRecognizerDelegate>
+@property(nonatomic,weak) UIViewController *owner;
 @property(nonatomic,copy) BOOL (^canReturn)(void);
 @property(nonatomic,copy) dispatch_block_t returnAction;
 - (void)installInView:(UIView *)view;
+- (void)commitReturn;
 @end
 @implementation DGRightEdgeBack {
  CAShapeLayer *_surface;
  UIImageView *_arrow;
  CGFloat _startY,_furthest;
+ BOOL _returnQueued;
 }
 - (void)installInView:(UIView *)view {
  UIPanGestureRecognizer *gesture=[[UIPanGestureRecognizer alloc]initWithTarget:self action:@selector(pan:)];
@@ -154,7 +160,7 @@ void DGConfigureSearchTransition(UIViewController *controller,UIView *source,UIV
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIPanGestureRecognizer *)gesture {
  CGPoint velocity=[gesture velocityInView:gesture.view];
- return velocity.x<-fabs(velocity.y)*.50&&self.canReturn&&self.canReturn();
+ return !_returnQueued&&velocity.x<-fabs(velocity.y)*.50&&self.canReturn&&self.canReturn();
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
  if(![NSUserDefaults.standardUserDefaults boolForKey:@"douglass.navigation.rightBack"])return NO;
@@ -199,18 +205,40 @@ void DGConfigureSearchTransition(UIViewController *controller,UIView *source,UIV
  [_arrow removeFromSuperview];_arrow=nil;
  if(gesture.state==UIGestureRecognizerStateEnded&&distance>=threshold&&
     _furthest-distance<=14&&[gesture velocityInView:view].x<100&&self.canReturn&&self.canReturn())
-  self.returnAction();
+  [self commitReturn];
+}
+- (void)commitReturn {
+ UIViewController *owner=self.owner;
+ id<UIViewControllerTransitionCoordinator> transition=owner.transitionCoordinator;
+ if(transition.isInteractive)return;
+ if(transition){
+  UINavigationController *nav=[owner isKindOfClass:UINavigationController.class]?(UINavigationController *)owner:nil;
+  UIViewController *top=nav.topViewController;
+  _returnQueued=YES;
+  BOOL scheduled=[transition animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context){
+   dispatch_async(dispatch_get_main_queue(),^{
+    self->_returnQueued=NO;
+    if(!context.isCancelled&&self.owner.viewIfLoaded.window&&nav.topViewController==top&&self.canReturn())
+     self.returnAction();
+   });
+  }];
+  if(scheduled)return;
+  _returnQueued=NO;
+ }
+ if(owner.viewIfLoaded.window&&self.canReturn())self.returnAction();
 }
 @end
-void DGInstallRightEdgeBack(UIView *view,BOOL (^canReturn)(void),dispatch_block_t returnAction) {
+void DGInstallRightEdgeBack(UIViewController *owner,UIView *view,BOOL (^canReturn)(void),dispatch_block_t returnAction) {
  static char key;
  DGRightEdgeBack *edge=[DGRightEdgeBack new];
+ edge.owner=owner;
  edge.canReturn=canReturn;
  edge.returnAction=returnAction;
  [edge installInView:view];
  objc_setAssociatedObject(view,&key,edge,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 @interface DGNavigationController()<UIGestureRecognizerDelegate>
+- (BOOL)canPopFromEdgeAllowingTransition:(BOOL)allowTransition;
 @end
 @implementation DGNavigationController{
  UIScreenEdgePanGestureRecognizer *_rootBack;
@@ -228,11 +256,11 @@ void DGInstallRightEdgeBack(UIView *view,BOOL (^canReturn)(void),dispatch_block_
  [super viewDidLoad];DGStyleSurface(self.view,NO,1);self.navigationBar.tintColor=UIColor.labelColor;self.interactivePopGestureRecognizer.enabled=YES;self.interactivePopGestureRecognizer.delegate=self;
  _rootBack=[[UIScreenEdgePanGestureRecognizer alloc]initWithTarget:self action:@selector(rootBack:)];_rootBack.edges=UIRectEdgeLeft;_rootBack.delegate=self;[self.view addGestureRecognizer:_rootBack];
  __weak DGNavigationController *weak=self;
- DGInstallRightEdgeBack(self.view,^BOOL{
+ DGInstallRightEdgeBack(self,self.view,^BOOL{
   DGNavigationController *nav=weak;
   if(!nav)return NO;
-  if(nav.viewControllers.count==1)return DGCanSwipeToDismissNavigationRoot(nav);
-  return [nav gestureRecognizerShouldBegin:nav.interactivePopGestureRecognizer];
+  if(nav.viewControllers.count==1)return CanDismissNavigationRoot(nav,YES);
+  return [nav canPopFromEdgeAllowingTransition:YES];
  },^{[weak returnFromRightEdge];});
 }
 - (UIViewController *)childViewControllerForStatusBarStyle{return self.topViewController;}
@@ -244,16 +272,19 @@ void DGInstallRightEdgeBack(UIView *view,BOOL (^canReturn)(void),dispatch_block_
       DGCanSwipeToDismissNavigationRoot(self);
  }
  if(gesture!=self.interactivePopGestureRecognizer)return YES;
+ return [self canPopFromEdgeAllowingTransition:NO];
+}
+- (BOOL)canPopFromEdgeAllowingTransition:(BOOL)allowTransition {
  UIViewController *top=self.topViewController;
  if(!DGWorkAllowsReturnGesture(top)||DGHasInlineImagePreview(top))return NO;
  if(self.presentedViewController)return NO;
- if(self.transitionCoordinator&&!top.preferredTransition)return NO;
+ if(self.isBeingDismissed||(!allowTransition&&self.transitionCoordinator&&!top.preferredTransition))return NO;
  if(self.modalInPresentation||top.modalInPresentation)return NO;
  if([top conformsToProtocol:@protocol(DGInPageBack)]&&[(id<DGInPageBack>)top dgHasPreviousPage])return NO;
  return self.viewControllers.count>1;
 }
 - (void)returnFromRightEdge {
- if(self.viewControllers.count>1){[self popViewControllerAnimated:YES];return;}
+ if([self canPopFromEdgeAllowingTransition:YES]){[self popViewControllerAnimated:YES];return;}
  if(DGCanSwipeToDismissNavigationRoot(self)){
   UIViewController *page=self.topViewController;
   [self dismissViewControllerAnimated:YES completion:^{

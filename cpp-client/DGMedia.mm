@@ -138,7 +138,7 @@ static NSHashTable<DGFeedCell *> *MediaCells() {
 - (BOOL)keepsDisplayAwake;
 @end
 static void DGUpdateGalleryWake(){
- BOOL awake=NO;for(DGFeedCell *cell in MediaCells().allObjects)if(cell.window&&[cell keepsDisplayAwake]){awake=YES;break;}
+ BOOL awake=NO;for(DGFeedCell *cell in MediaCells())if(cell.window&&[cell keepsDisplayAwake]){awake=YES;break;}
  if(UIApplication.sharedApplication.idleTimerDisabled!=awake)UIApplication.sharedApplication.idleTimerDisabled=awake;
 }
 static douglass::PlaybackResourcePool ResourcePolicy;
@@ -182,29 +182,34 @@ static NSString *PlayerURL(const Work &work){
  NSURL *file=DGListCacheLocalVideo(identifier,Text(work.play))?:DGCacheLocalVideo(identifier)?:DGPlaybackResumeLocalVideo(identifier);
  return file.absoluteString?:Text(work.play);
 }
-static NSString *PoolKey(const Work &work){return [NSString stringWithFormat:@"%@|%@",Text(work.id),PlayerURL(work)];}
+static NSString *PoolKey(const Work &work,NSString *url){return [NSString stringWithFormat:@"%@|%@",Text(work.id),url];}
 static BOOL MatchesPreparation(DGPrepared *prepared){
  return prepared&&!prepared.retired&&prepared.player.status!=AVPlayerItemStatusFailed;
 }
-static DGPrepared *PreparedForWork(const Work &work){
- DGPrepared *prepared=PlayerResources()[@(ResourcePolicy.find(String(PoolKey(work))))];
+static DGPrepared *PreparedForWork(const Work &work,NSString *url,NSString *key){
+ DGPrepared *prepared=PlayerResources()[@(ResourcePolicy.find(String(key)))];
  if(MatchesPreparation(prepared))return prepared;
+ NSString *stream=Text(work.play);
+ if([url isEqualToString:stream])return nil;
  // A disk download may finish after this URL was already prepared. Retain the
  // decoded stream instead of discarding its preroll to open the new local file.
- NSString *streamKey=[NSString stringWithFormat:@"%@|%@",Text(work.id),Text(work.play)];
+ NSString *streamKey=PoolKey(work,stream);
  prepared=PlayerResources()[@(ResourcePolicy.find(String(streamKey)))];
- const BOOL listFile=DGListCacheLocalVideo(Text(work.id),Text(work.play))!=nil&&!work.originalQualityRequested;
- return MatchesPreparation(prepared)&&(prepared.warmed||(!listFile&&(prepared.warming||prepared.player.status==AVPlayerItemStatusReadyToPlay)))?prepared:nil;
+ if(!MatchesPreparation(prepared))return nil;
+ if(prepared.warmed)return prepared;
+ if(!prepared.warming&&prepared.player.status!=AVPlayerItemStatusReadyToPlay)return nil;
+ return DGListCacheLocalVideo(Text(work.id),stream)?nil:prepared;
 }
 static DGPrepared *Obtain(const Work &work,bool exclusive=false){
  if(work.play.empty())return nil;
- NSString *key=PoolKey(work);
- DGPrepared *prepared=PreparedForWork(work);
+ NSString *url=PlayerURL(work);
+ NSString *key=PoolKey(work,url);
+ DGPrepared *prepared=PreparedForWork(work,url,key);
  BOOL occupied=exclusive&&prepared.leases>0;
  if(occupied)prepared=nil;
  BOOL reused=prepared!=nil;
  if(!prepared){
-  prepared=[[DGPrepared alloc]initWithURL:PlayerURL(work)];
+  prepared=[[DGPrepared alloc]initWithURL:url];
   prepared.live=work.isLive;
   TrackResource(prepared,key,work);
   if(occupied)DGDiagnostic(@"playback.pool.isolated",@"reason=existing_reader_lease");
@@ -983,7 +988,8 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
 }
 - (void)stagePreparedVideo {
  if(_core.state().active||_player||_work.photo()||_work.play.empty()||_core.state().backgroundMode)return;
- DGPrepared *prepared=PreparedForWork(_work);
+ NSString *url=PlayerURL(_work);
+ DGPrepared *prepared=PreparedForWork(_work,url,PoolKey(_work,url));
  if(!prepared||prepared.leases||prepared.retired||prepared.needsBeginning||!prepared.warmed)return;
  // Attach only a prepared source during the transition.
  [self attach:prepared position:0];
@@ -1014,7 +1020,7 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
  [self attach:replacement position:pos];
  // A failed pooled item must never be offered to the next cell or prewarmed again.
  if(old){ReleaseResources(ResourcePolicy.remove(old.resourceID));[old retire];}
- TrackResource(replacement,PoolKey(_work),_work);
+ TrackResource(replacement,PoolKey(_work,PlayerURL(_work)),_work);
 }
 - (void)stopWatchdog {++_watchdogToken;_watchdogScheduled=NO;}
 - (void)queueWatchdogAfter:(NSTimeInterval)delay {
@@ -1091,6 +1097,7 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
 - (void)restorePlaybackPosition:(double)seconds paused:(BOOL)paused {
      _core.continuity.reset();
     _core.remember(_prepared.needsBeginning?0:std::max(0.,seconds));_core.pause(paused,CACurrentMediaTime());_pause.hidden=!paused;
+    [_galleryMotion setPlaybackPaused:paused];
     if(_work.duration>0)_slider.value=_core.state().lastPlaybackTime/_work.duration;
     if(_player){
      if(paused){
@@ -1666,7 +1673,19 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
  if(!_generator&&_player.asset){_generator=[[AVAssetImageGenerator alloc]initWithAsset:_player.asset];_generator.appliesPreferredTrackTransform=YES;_generator.maximumSize=CGSizeMake(360,480);_generator.requestedTimeToleranceBefore=CMTimeMakeWithSeconds(.12,600);_generator.requestedTimeToleranceAfter=CMTimeMakeWithSeconds(.12,600);}
 }
 - (void)seekChange {
- if(!_core.state().dragging||_compact||!((DGTimeline *)_slider).scrubbing)return;_previewGlass.hidden=NO;double duration=CMTimeGetSeconds(_player.duration);if(!std::isfinite(duration)||duration<=0)duration=_work.duration;if(duration<=0)return;_core.preview.target(_slider.value*duration);_previewTime.text=[NSString stringWithFormat:@"%@ / %@",TimeLabel(_core.preview.target()),TimeLabel(duration)];NSNumber *key=@(llround(_core.preview.target()*2));UIImage *cached=[_frameCache objectForKey:key];if(cached){_previewImage.image=cached;_previewTime.text=[NSString stringWithFormat:@"%@ / %@",TimeLabel(_core.preview.target()),TimeLabel(duration)];}else if([self closestFrame:_core.preview.target()])_previewImage.image=[self closestFrame:_core.preview.target()];else if(!_previewImage.image)_previewTime.text=[NSString stringWithFormat:@"%@ · 正在取帧",TimeLabel(_core.preview.target())];[self setNeedsLayout];[self requestPreview];
+ if(!_core.state().dragging||_compact||!((DGTimeline *)_slider).scrubbing)return;
+ _previewGlass.hidden=NO;
+ double duration=CMTimeGetSeconds(_player.duration);
+ if(!std::isfinite(duration)||duration<=0)duration=_work.duration;
+ if(!std::isfinite(duration)||duration<=0)return;
+ _core.preview.target(_slider.value*duration);
+ const double seconds=_core.preview.target();
+ UIImage *frame=[_frameCache objectForKey:@(llround(seconds*2))]?:[self closestFrame:seconds];
+ if(frame&&_previewImage.image!=frame)_previewImage.image=frame;
+ NSString *elapsed=TimeLabel(seconds);
+ _previewTime.text=_previewImage.image?[NSString stringWithFormat:@"%@ / %@",elapsed,TimeLabel(duration)]:
+     [NSString stringWithFormat:@"%@ · 正在取帧",elapsed];
+ [self setNeedsLayout];[self requestPreview];
 }
 - (void)requestPreview {
  if(!_core.state().dragging||_core.preview.busy()||!_player)return;
@@ -1721,7 +1740,8 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
  const double position=CMTimeGetSeconds(player.currentTime);
  const double duration=CMTimeGetSeconds(player.duration);
  const CFTimeInterval now=CACurrentMediaTime();
- _core.completedSeek(position,now);
+ const BOOL resumePaused=finished&&_core.state().paused;
+ _core.completedScrub(position,finished,now);
  _slider.userInteractionEnabled=YES;
  [self cancelLoadingIndicator];
  _pause.hidden=!_core.state().paused;
@@ -1733,7 +1753,8 @@ static NSString *TimeLabel(double value){if(!std::isfinite(value)||value<0)value
  if(!finished&&_core.state().active&&!_core.state().appInactive&&!_core.state().backgroundMode&&
     !_core.state().pagingMotion&&self.window)DGToast(self.presenter,@"进度跳转失败，可再次拖动");
  [self applyPendingPlaybackQuality];
- [self playCurrentVideo];
+ if(resumePaused&&_core.state().active)[self active:YES];
+ else [self playCurrentVideo];
 }
 - (void)seekCancel{
  if(!_core.state().dragging)return;

@@ -7,7 +7,7 @@ extern NSNotificationName const DGAppNewsWillPresent;
 void DGStartAppNews(UIWindow *window);
 void DGStopAppNews(void);
 BOOL DGAppNewsIsPresented(void);
-BOOL DGHasPendingAnnouncement(void);
+BOOL DGHasPendingAppNews(void);
 BOOL DGHasAppUpdate(void);
 UIViewController *DGAppNewsPresentationHost(void);
 BOOL DGPresentAppNewsIfNeeded(UIViewController *host);

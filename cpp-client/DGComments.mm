@@ -780,7 +780,7 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
     [_footer addSubview:_loadSpinner];
     _empty=Label(14,UIFontWeightRegular); _empty.textColor=UIColor.secondaryLabelColor; _empty.textAlignment=NSTextAlignmentCenter; _empty.numberOfLines=0;
     __weak DGComments *weak=self;
-    DGInstallRightEdgeBack(self.view,^BOOL{
+    DGInstallRightEdgeBack(self,self.view,^BOOL{
         DGComments *comments=weak;
         return comments&&comments.viewIfLoaded.window&&comments.closeAction&&!comments.presentedViewController&&
                !comments->_previewOpen&&!comments->_previewReturning&&!DGHasInlineImagePreview(comments);

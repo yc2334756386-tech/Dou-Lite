@@ -90,6 +90,7 @@ public:
     bool beginScrub(bool hasPlayer,bool rewind) noexcept;
     bool finishScrub(double seconds,bool hasPlayer,double now) noexcept;
     void completedSeek(double seconds,double now) noexcept;
+    void completedScrub(double seconds,bool finished,double now) noexcept;
     void firstFrame() noexcept{if(state_.active)state_.receivedFirstFrame=true;}
     bool viewed(double seconds,bool ready,bool photo) noexcept;
     bool watchedForRecommendation(double seconds,double duration,double rate,bool playing,double now) noexcept;

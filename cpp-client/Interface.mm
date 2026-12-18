@@ -13,6 +13,7 @@
 #import "DGPreferences.h"
 #import "DGAppNews.h"
 #include "ChannelState.hpp"
+#include <unordered_map>
 static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &sec,const std::string &uid,long long status){
  if(!douglass::matchesAuthor(String(record[@"authorID"]),String(record[@"authorUID"]),sec,uid))return record;
  NSMutableDictionary *updated=[record mutableCopy];updated[@"authorFollowStatus"]=@(status);updated[@"authorFollowStatusKnown"]=@YES;return updated;
@@ -72,7 +73,9 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     BOOL _pagingMotion,_pagingPlaybackQueued,_cachedBootstrap,_manualRecommendationRefresh;
     NSInteger _pagingOrigin;
     NSString *_failedPagingOrigin;
-    __weak DGFeedCell *_pagingPlaybackCell;
+    __weak DGFeedCell *_pagingPlaybackCell,*_pagingOriginCell;
+    std::optional<double> _pagingOriginPausedPosition;
+    std::unordered_map<std::string,double> _swipedPausePositions;
     uint64_t _pagingPriority;
     NSHashTable<DGFeedCell *> *_departingCells;
     NSUInteger _pagingCleanupTicket;
@@ -431,7 +434,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  _cleanKnobButton.accessibilityHint=update?@"有新版本":@"轻点清屏或恢复，拖动可调整位置";
 }
 - (void)presentAppNews {
- if(!_ownsBridge||_inactive||!_foreground||DGAppNewsIsPresented()||!DGHasPendingAnnouncement())return;
+ if(!_ownsBridge||_inactive||!_foreground||DGAppNewsIsPresented()||!DGHasPendingAppNews())return;
  UIViewController *visible=DGAppNewsPresentationHost();
  DGFeed *feed=[visible isKindOfClass:DGFeed.class]?(DGFeed *)visible:nil;
  BOOL busy=feed&&(!feed->_visible||feed->_pagingMotion||feed->_comments||feed->_commentTransition);
@@ -545,6 +548,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 }
 - (void)switchToChannel:(NSString *)operation{
  if([_operation isEqualToString:operation]){[self activate];return;}[self finishPaging];[self saveChannel];
+ _swipedPausePositions.clear();
  [self cancelRecommendationFeedback];[self closeComments];DGCacheSetIdle(NO);DGSuspendPrerolls();
  for(DGFeedCell *cell in _collection.visibleCells)[cell active:NO];
  ++_generation;++_warmGeneration;++_feedRequest;_deferredFeedUpdate=nil;_loading=NO;_failed=NO;_cachedBootstrap=NO;[_pull endRefreshing];
@@ -578,7 +582,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 }
 - (void)recommend{[self hideMessages];_navigationTabs.selectedSegmentIndex=1;[self switchToChannel:@"feed"];}
 - (void)followFeed{[self hideMessages];_navigationTabs.selectedSegmentIndex=0;[self switchToChannel:@"followFeed"];}
-- (void)resetChannel{[_channelStates removeAllObjects];_channelSessions.clear();_channelSessions.setScope(String(DGCurrentFeedScope()));_restoredWork=nil;_checkpointWork=nil;DGPlaybackResumeClearCheckpoint();[self cancelRecommendationFeedback];[self finishPaging];DGCacheSetIdle(NO);_cachedBootstrap=NO;[_detailRequested removeAllObjects];[_resolvedDetails removeAllObjects];_retainedComments=nil;_retainedCommentWorkID=nil;++_generation;_loading=NO;[self closeComments];for(DGFeedCell *cell in _collection.visibleCells)[cell active:NO];_feed.clear();[_records removeAllObjects];[_collection reloadData];_current=0;_pagination.reset();_recommendationRefill.reset();_tailRecoveryRequest=0;if([_operation isEqualToString:@"feed"])[self startWithCachedRecommendation];[self loadFeed:YES];[self.view setNeedsLayout];}
+- (void)resetChannel{[_channelStates removeAllObjects];_channelSessions.clear();_channelSessions.setScope(String(DGCurrentFeedScope()));_restoredWork=nil;_checkpointWork=nil;DGPlaybackResumeClearCheckpoint();[self cancelRecommendationFeedback];[self finishPaging];_swipedPausePositions.clear();DGCacheSetIdle(NO);_cachedBootstrap=NO;[_detailRequested removeAllObjects];[_resolvedDetails removeAllObjects];_retainedComments=nil;_retainedCommentWorkID=nil;++_generation;_loading=NO;[self closeComments];for(DGFeedCell *cell in _collection.visibleCells)[cell active:NO];_feed.clear();[_records removeAllObjects];[_collection reloadData];_current=0;_pagination.reset();_recommendationRefill.reset();_tailRecoveryRequest=0;if([_operation isEqualToString:@"feed"])[self startWithCachedRecommendation];[self loadFeed:YES];[self.view setNeedsLayout];}
 - (void)refreshFeed {
  if(_staticFeed||!_foreground||_inactive){[_pull endRefreshing];[self cancelRecommendationFeedback];return;}
  ++_feedRequest;_deferredFeedUpdate=nil;_loading=NO;
@@ -712,7 +716,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   NSUInteger before=self->_feed.works.size();
   std::size_t added=self->_feed.append(std::move(works),[result[@"more"] boolValue],reset);
   if(recommendation)self->_recommendationRefill.complete(added);
-  if(reset){[self->_records removeAllObjects];self->_current=0;}
+  if(reset){[self->_records removeAllObjects];self->_swipedPausePositions.clear();self->_current=0;}
   [self->_records addObjectsFromArray:fresh];
   if([self->_operation isEqualToString:@"feed"]){
    DGCacheIngest(fresh);
@@ -968,6 +972,16 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
    });
   }
  }
+ if(selected&&_current<(NSInteger)_feed.works.size()){
+  const Work &work=_feed.works[_current];
+  if(work.materialized){
+   const auto paused=_swipedPausePositions.find(work.id);
+   if(paused!=_swipedPausePositions.end()){
+    [selected restorePlaybackPosition:paused->second paused:NO];
+    _swipedPausePositions.erase(paused);
+   }
+  }
+ }
  [selected active:YES];
  if(selected){
   [self resolveBriefWorkAtIndex:_current];
@@ -982,6 +996,9 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  _pagingPriority=DGBeginAnimationPriority(30);
  _pagingMotion=YES;_pagingOrigin=_current;
  _pagingPlaybackCell=(DGFeedCell *)[_collection cellForItemAtIndexPath:[NSIndexPath indexPathForItem:_current inSection:0]];
+ _pagingOriginCell=_pagingPlaybackCell;
+ _pagingOriginPausedPosition.reset();
+ if([_pagingOriginCell isPlaybackPaused])_pagingOriginPausedPosition=[_pagingOriginCell currentPlaybackPosition];
  _failedPagingOrigin=[_pagingPlaybackCell hasFailedPlayback]?[_pagingPlaybackCell workIdentifier]:nil;
  ++_warmGeneration;DGDeferPrerolls();
  if(DGDiagnosticEnabled()){
@@ -1004,6 +1021,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  NSInteger target=llround(page);
  const double activationDistance=_collection.dragging?.30:.45;
  if(target<0||target>=(NSInteger)_feed.works.size()||fabs(page-target)>activationDistance)return;
+ if(_swipedPausePositions.contains(_feed.works[target].id))return;
  DGFeedCell *cell=(DGFeedCell *)[_collection cellForItemAtIndexPath:[NSIndexPath indexPathForItem:target inSection:0]];
  if(!cell||cell==_pagingPlaybackCell||![cell hasRenderedMedia])return;
  DGFeedCell *previous=_pagingPlaybackCell;
@@ -1051,21 +1069,28 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 }
 - (void)finishPaging {
  DGEndAnimationPriority(_pagingPriority);_pagingPriority=0;
+ const CGFloat height=_collection.bounds.size.height;
+ const NSInteger last=MAX(0,(NSInteger)_feed.works.size()-1);
+ const NSInteger target=height>0?std::clamp((NSInteger)llround(_collection.contentOffset.y/height),(NSInteger)0,last):_current;
  if(_pagingMotion&&_pagingStarted>0){
-  CFTimeInterval end=CACurrentMediaTime();CGFloat height=_collection.bounds.size.height;
-  NSInteger target=height>0?MAX(0,(NSInteger)llround(_collection.contentOffset.y/height)):_current;
+  CFTimeInterval end=CACurrentMediaTime();
   DGDiagnostic(@"swipe.settled",[NSString stringWithFormat:@"from=%ld to=%ld total_ms=%.0f coast_ms=%.0f frames=%lu long_gaps=%lu max_gap_ms=%.1f",(long)_pagingStartIndex,(long)target,(end-_pagingStarted)*1000,_pagingRelease>0?(end-_pagingRelease)*1000:0,(unsigned long)_pagingSamples,(unsigned long)_pagingLongFrames,_pagingMaxGap*1000]);
  }
- if(_pagingMotion&&_foreground&&[NSUserDefaults.standardUserDefaults boolForKey:@"douglass.autoScroll"]&&_pagingOrigin>=0&&_pagingOrigin<(NSInteger)_feed.works.size()){
-  CGFloat height=_collection.bounds.size.height;
-  NSInteger target=height>0?MAX(0,(NSInteger)llround(_collection.contentOffset.y/height)):_current;
+ if(_pagingMotion&&target!=_pagingOrigin&&_pagingOrigin>=0&&_pagingOrigin<(NSInteger)_feed.works.size()){
   const Work &previous=_feed.works[_pagingOrigin];
-  if(target!=_pagingOrigin&&!previous.photo()&&!previous.isLive)DGResetWorkPlayback(Text(previous.id));
+  NSString *identifier=Text(previous.id);
+  DGFeedCell *origin=_pagingOriginCell;
+  if([[origin workIdentifier] isEqualToString:identifier]){
+   if([origin isPlaybackPaused])_pagingOriginPausedPosition=[origin currentPlaybackPosition];
+   else _pagingOriginPausedPosition.reset();
+  }
+  if(_pagingOriginPausedPosition)_swipedPausePositions[previous.id]=previous.isLive?0:*_pagingOriginPausedPosition;
+  else if(_foreground&&!previous.photo()&&!previous.isLive&&[NSUserDefaults.standardUserDefaults boolForKey:@"douglass.autoScroll"])
+   DGResetWorkPlayback(Text(previous.id));
+  if(_failedPagingOrigin.length&&height>0)[self recordSkippedFailedWork:_failedPagingOrigin];
  }
- if(_pagingMotion&&_failedPagingOrigin.length&&_collection.bounds.size.height>0){
-  NSInteger target=MAX(0,(NSInteger)llround(_collection.contentOffset.y/_collection.bounds.size.height));
-  if(target!=_pagingOrigin&&target<(NSInteger)_feed.works.size())[self recordSkippedFailedWork:_failedPagingOrigin];
- }
+ _pagingOriginCell=nil;
+ _pagingOriginPausedPosition.reset();
  _failedPagingOrigin=nil;
  _pagingStarted=0;[_pagingClock invalidate];_pagingClock=nil;_pagingMotion=NO;_pagingPlaybackCell=nil;
  NSArray *visible=_collection.visibleCells;
@@ -1555,7 +1580,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  DGConfigurePageTransition(nav);
  [self presentViewController:nav animated:YES completion:nil];
 }
-- (void)sessionChanged:(BOOL)reload{[_musicCoverRequests removeAllObjects];[_channelStates removeAllObjects];_channelSessions.clear();++_accountGeneration;_profileLoading=NO;_profileFailures=0;_profileCheckedAt=0;DGClearNavigationResume();[_detailRequested removeAllObjects];[_resolvedDetails removeAllObjects];_restoredWork=nil;_checkpointWork=nil;DGPlaybackResumeClearCheckpoint();_beforeProfileViews.clear();[self cancelRecommendationFeedback];[self finishPaging];_cachedBootstrap=NO;DGCacheSetIdle(NO);_retainedComments=nil;_retainedCommentWorkID=nil;++_generation;[_locationRequested removeAllObjects];_loading=NO;_failed=NO;_profile=nil;[self closeComments];DGClearPlayers();DGMusicStop();DGResetInteractions();DGResetMusicPages();[self hideMessages];DGSetEmbeddedMessagesActive(_messageChannel,self.view,NO);_messageChannel=nil;_messageScope=nil;[self updateMessageBadge];_feed.clear();[_records removeAllObjects];[_collection reloadData];_pagination.reset();_recommendationRefill.reset();_tailRecoveryRequest=0;_current=0;if(reload)[_bridge reload];if(!reload)DGSeenScope(@"");[self loadFeed:YES];[self loadProfile];}
+- (void)sessionChanged:(BOOL)reload{[_musicCoverRequests removeAllObjects];[_channelStates removeAllObjects];_channelSessions.clear();++_accountGeneration;_profileLoading=NO;_profileFailures=0;_profileCheckedAt=0;DGClearNavigationResume();[_detailRequested removeAllObjects];[_resolvedDetails removeAllObjects];_restoredWork=nil;_checkpointWork=nil;DGPlaybackResumeClearCheckpoint();_beforeProfileViews.clear();[self cancelRecommendationFeedback];[self finishPaging];_swipedPausePositions.clear();_cachedBootstrap=NO;DGCacheSetIdle(NO);_retainedComments=nil;_retainedCommentWorkID=nil;++_generation;[_locationRequested removeAllObjects];_loading=NO;_failed=NO;_profile=nil;[self closeComments];DGClearPlayers();DGMusicStop();DGResetInteractions();DGResetMusicPages();[self hideMessages];DGSetEmbeddedMessagesActive(_messageChannel,self.view,NO);_messageChannel=nil;_messageScope=nil;[self updateMessageBadge];_feed.clear();[_records removeAllObjects];[_collection reloadData];_pagination.reset();_recommendationRefill.reset();_tailRecoveryRequest=0;_current=0;if(reload)[_bridge reload];if(!reload)DGSeenScope(@"");[self loadFeed:YES];[self loadProfile];}
 @end
 UIViewController *DGMakeFeedController(void){return [DGFeed new];}
 UIViewController *DGMakeWorkPlayer(NSArray<NSDictionary *> *works,NSInteger selected,DGBridge *bridge){return [[DGFeed alloc] initWithRecords:works selected:selected bridge:bridge];}

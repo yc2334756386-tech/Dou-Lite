@@ -44,6 +44,10 @@ void PlayerCore::observeProgress(double seconds,double now) noexcept{if(std::isf
 bool PlayerCore::beginScrub(bool player,bool rewind) noexcept{if(!player||state_.seeking||rewind)return false;continuity.reset();state_.dragging=true;interestSampleAt_=0;return true;}
 bool PlayerCore::finishScrub(double seconds,bool player,double now) noexcept{state_.dragging=false;state_.progressAt=now;state_.seeking=player&&std::isfinite(seconds);return state_.seeking;}
 void PlayerCore::completedSeek(double seconds,double now) noexcept{state_.seeking=false;remember(seconds);progress(seconds,now);}
+void PlayerCore::completedScrub(double seconds,bool finished,double now) noexcept{
+    if(finished)pause(false,now);
+    completedSeek(seconds,now);
+}
 bool PlayerCore::viewed(double seconds,bool ready,bool photo) noexcept{
     if(state_.reportedView||!state_.active||state_.paused||state_.seeking||state_.backgroundMode||state_.pagingMotion)return false;
     if(!ready||(!photo&&(!std::isfinite(seconds)||seconds<0)))return false;

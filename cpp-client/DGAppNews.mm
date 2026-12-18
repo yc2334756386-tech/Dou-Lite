@@ -20,6 +20,10 @@ NSString *const ReleasesPage=@"https://github.com/yc2334756386-tech/DouGlass/rel
 NSString *const CacheKey=@"douglass.news.content";
 NSString *const SeenAnnouncement=@"douglass.news.seenAnnouncement";
 NSString *const ProjectURL=@"https://github.com/yc2334756386-tech/DouGlass";
+NSString *const ProjectPromptURL=@"https://raw.githubusercontent.com/yc2334756386-tech/DouGlass/dou-lite-star/star-prompt.json";
+NSString *const ProjectPromptAPI=@"https://api.github.com/repos/yc2334756386-tech/DouGlass/contents/star-prompt.json?ref=dou-lite-star";
+NSString *const ProjectPromptDisabled=@"douglass.news.projectPromptDisabled";
+NSString *const SeenProjectPrompt=@"douglass.news.seenProjectPrompt";
 BOOL ProjectPromptPending=NO;
 
 NSString *StringValue(id value) {
@@ -241,6 +245,7 @@ static NSString *NewsHTML(NSString *body, NSString *message, BOOL compact, BOOL 
 @property(nonatomic,copy) dispatch_block_t didDismiss;
 @property(nonatomic,strong) NSURL *baseURL;
 @property(nonatomic) BOOL updatePrompt,announcement,projectPrompt;
+@property(nonatomic) BOOL previewProjectPrompt,firstInstallProjectPrompt;
 @end
 
 @implementation DGNewsPage {
@@ -259,6 +264,7 @@ static NSString *NewsHTML(NSString *body, NSString *message, BOOL compact, BOOL 
     [super viewDidLoad];
     self.view.backgroundColor=self.updatePrompt?[UIColor colorWithWhite:0 alpha:.22]:DGPageBackground();
     self.view.accessibilityViewIsModal=YES;
+    if(self.projectPrompt){[self layoutUpdatePrompt];return;}
     WKWebViewConfiguration *configuration=[WKWebViewConfiguration new];
     configuration.websiteDataStore=WKWebsiteDataStore.nonPersistentDataStore;
     configuration.defaultWebpagePreferences.allowsContentJavaScript=YES;
@@ -295,7 +301,8 @@ static NSString *NewsHTML(NSString *body, NSString *message, BOOL compact, BOOL 
     title.minimumScaleFactor=.7;
     title.accessibilityTraits|=UIAccessibilityTraitHeader;
     UILabel *message=Label(14,UIFontWeightRegular);
-    message.text=self.message;
+    message.text=self.projectPrompt?self.body:self.message;
+    message.numberOfLines=self.projectPrompt?0:1;
     message.textAlignment=NSTextAlignmentCenter;
     message.textColor=UIColor.secondaryLabelColor;
     message.adjustsFontForContentSizeCategory=YES;
@@ -324,18 +331,26 @@ static NSString *NewsHTML(NSString *body, NSString *message, BOOL compact, BOOL 
     actions.distribution=UIStackViewDistributionFillEqually;
     actions.spacing=10;
 
-    UIStackView *content=[[UIStackView alloc]initWithArrangedSubviews:@[title,message,_webView,actions]];
+    UIStackView *content=[[UIStackView alloc]initWithArrangedSubviews:self.projectPrompt?@[title,message,actions]:@[title,message,_webView,actions]];
     if(self.projectPrompt){
         UIImageView *star=[[UIImageView alloc]initWithImage:[UIImage systemImageNamed:@"star.fill"]];
         star.tintColor=UIColor.systemYellowColor;
         star.contentMode=UIViewContentModeScaleAspectFit;
         [star.heightAnchor constraintEqualToConstant:42].active=YES;
         [content insertArrangedSubview:star atIndex:0];
+        UIButton *never=[UIButton buttonWithType:UIButtonTypeSystem];
+        [never setTitle:@"不再提醒" forState:UIControlStateNormal];
+        never.titleLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+        never.titleLabel.adjustsFontForContentSizeCategory=YES;
+        never.tintColor=UIColor.secondaryLabelColor;
+        [never addTarget:self action:@selector(stopProjectPrompts) forControlEvents:UIControlEventTouchUpInside];
+        [never.heightAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;
+        [content addArrangedSubview:never];
         if(!UIAccessibilityIsReduceMotionEnabled()){
-            CAKeyframeAnimation *jump=[CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
-            jump.values=@[@1,@1.24,@.94,@1.08,@1,@1];
-            jump.keyTimes=@[@0,@.18,@.36,@.52,@.65,@1];
-            jump.duration=1.8;
+            CAKeyframeAnimation *jump=[CAKeyframeAnimation animationWithKeyPath:@"transform.translation.y"];
+            jump.values=@[@0,@-10,@0,@-4,@0,@0];
+            jump.keyTimes=@[@0,@.16,@.34,@.46,@.58,@1];
+            jump.duration=1.9;
             jump.repeatCount=HUGE_VALF;
             [star.layer addAnimation:jump forKey:@"project.star"];
         }
@@ -343,7 +358,7 @@ static NSString *NewsHTML(NSString *body, NSString *message, BOOL compact, BOOL 
     content.axis=UILayoutConstraintAxisVertical;
     content.spacing=8;
     [content setCustomSpacing:14 afterView:message];
-    [content setCustomSpacing:14 afterView:_webView];
+    if(_webView)[content setCustomSpacing:14 afterView:_webView];
     [title setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
     [message setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
     content.translatesAutoresizingMaskIntoConstraints=NO;
@@ -362,13 +377,14 @@ static NSString *NewsHTML(NSString *body, NSString *message, BOOL compact, BOOL 
         [panel.trailingAnchor constraintLessThanOrEqualToAnchor:safe.trailingAnchor constant:-22],
         [panel.topAnchor constraintGreaterThanOrEqualToAnchor:safe.topAnchor constant:12],
         [panel.bottomAnchor constraintLessThanOrEqualToAnchor:safe.bottomAnchor constant:-12],
-        preferredWidth,preferredHeight,
+        preferredWidth,
         [content.topAnchor constraintEqualToAnchor:panel.contentView.topAnchor constant:18],
         [content.bottomAnchor constraintEqualToAnchor:panel.contentView.bottomAnchor constant:-16],
         [content.leadingAnchor constraintEqualToAnchor:panel.contentView.leadingAnchor constant:18],
         [content.trailingAnchor constraintEqualToAnchor:panel.contentView.trailingAnchor constant:-18],
         [actions.heightAnchor constraintGreaterThanOrEqualToConstant:44]
     ]];
+    preferredHeight.active=!self.projectPrompt;
 }
 - (void)layoutFullPage {
     [self.view addSubview:_webView];
@@ -417,6 +433,10 @@ static NSString *NewsHTML(NSString *body, NSString *message, BOOL compact, BOOL 
 - (void)openDownload {
     NSURL *url=[NSURL URLWithString:self.download];
     if(WebURL(url))[UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+}
+- (void)stopProjectPrompts {
+    if(!self.previewProjectPrompt)[NSUserDefaults.standardUserDefaults setBool:YES forKey:ProjectPromptDisabled];
+    [self close];
 }
 - (BOOL)allowLink:(WKNavigationAction *)action {
     NSURL *url=action.request.URL;
@@ -472,12 +492,16 @@ typedef void (^DGReleaseCheck)(BOOL);
 @property(nonatomic,weak) UIWindow *window;
 @property(nonatomic) BOOL refreshingRelease,refreshingAnnouncement,started;
 @property(nonatomic) NSTimeInterval releaseCheckedAt,announcementCheckedAt;
+@property(nonatomic) NSTimeInterval projectPromptCheckedAt;
+@property(nonatomic) NSInteger projectPromptID;
+@property(nonatomic) BOOL refreshingProjectPrompt;
 @property(nonatomic,strong) NSURLSession *session;
 @property(nonatomic,strong) NSTimer *timer;
 @property(nonatomic,strong) NSMutableArray *releaseChecks;
 - (void)fetch:(NSURL *)url accept:(NSString *)type reply:(DGNewsReply)reply;
 - (void)refreshRelease:(DGReleaseCheck)completion;
 - (void)refreshAnnouncement;
+- (void)refreshProjectPrompt;
 @end
 
 @implementation DGNewsStore
@@ -518,6 +542,27 @@ typedef void (^DGReleaseCheck)(BOOL);
     [updated addEntriesFromDictionary:values];
     self.content=updated;
     [NSUserDefaults.standardUserDefaults setObject:self.content forKey:CacheKey];
+}
+- (void)refreshProjectPrompt {
+    if(self.refreshingProjectPrompt||[NSUserDefaults.standardUserDefaults boolForKey:ProjectPromptDisabled])return;
+    self.refreshingProjectPrompt=YES;
+    self.projectPromptCheckedAt=NSProcessInfo.processInfo.systemUptime;
+    DGNewsReply finish=^(NSData *data,NSInteger status){
+        self.refreshingProjectPrompt=NO;
+        id value=status==200&&data.length<=1024?JSONObject(data)[@"id"]:nil;
+        NSInteger identifier=[value isKindOfClass:NSNumber.class]?[value integerValue]:0;
+        if(identifier<=self.projectPromptID)return;
+        self.projectPromptID=identifier;
+        if(self.page.firstInstallProjectPrompt){
+            self.page.firstInstallProjectPrompt=NO;
+            [NSUserDefaults.standardUserDefaults setInteger:identifier forKey:SeenProjectPrompt];
+        }
+        [NSNotificationCenter.defaultCenter postNotificationName:DGAppNewsChanged object:nil];
+    };
+    [self fetch:[NSURL URLWithString:ProjectPromptURL] accept:@"application/json" reply:^(NSData *data,NSInteger status){
+        if(status==200||status==404){finish(data,status);return;}
+        [self fetch:[NSURL URLWithString:ProjectPromptAPI] accept:@"application/vnd.github.raw+json" reply:finish];
+    }];
 }
 - (void)refreshAnnouncement {
     if(self.refreshingAnnouncement)return;
@@ -613,11 +658,17 @@ static BOOL CanPresent(UIViewController *host) {
 BOOL DGAppNewsIsPresented(void) {
     return News().page!=nil;
 }
-BOOL DGHasPendingAnnouncement(void) {
+static BOOL HasPendingProjectPrompt(DGNewsStore *store) {
+    NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
+    return ![prefs boolForKey:ProjectPromptDisabled]&&
+        (ProjectPromptPending||store.projectPromptID>[prefs integerForKey:SeenProjectPrompt]);
+}
+BOOL DGHasPendingAppNews(void) {
     DGNewsStore *store=News();
+    if(HasPendingProjectPrompt(store))return YES;
     NSString *fingerprint=Fingerprint(StringValue(store.content[@"announcement"]));
     NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
-    return ProjectPromptPending||(fingerprint.length&&![fingerprint isEqualToString:[prefs stringForKey:SeenAnnouncement]]);
+    return fingerprint.length&&![fingerprint isEqualToString:[prefs stringForKey:SeenAnnouncement]];
 }
 BOOL DGHasAppUpdate(void) {
     return IsUpdate(StringValue(News().content[@"tag"]));
@@ -640,17 +691,19 @@ void DGPrepareProjectPrompt(BOOL firstInstall) {
 void DGOpenProjectPage(void) {
     [UIApplication.sharedApplication openURL:[NSURL URLWithString:ProjectURL] options:@{} completionHandler:nil];
 }
-static BOOL PresentProjectPrompt(UIViewController *host) {
+static BOOL PresentProjectPrompt(UIViewController *host,BOOL preview) {
     DGNewsPage *page=[DGNewsPage new];
     page.updatePrompt=YES;
     page.projectPrompt=YES;
+    page.previewProjectPrompt=preview;
+    page.firstInstallProjectPrompt=!preview&&ProjectPromptPending&&News().projectPromptID==0;
     page.title=@"给 Dou Lite 点个 Star 吧";
     page.body=@"如果你喜欢 Dou Lite，可以在 GitHub 项目主页点亮一颗星。";
     page.download=ProjectURL;
     return PresentPage(host,page);
 }
 void DGPreviewProjectPrompt(UIViewController *host) {
-    PresentProjectPrompt(host);
+    PresentProjectPrompt(host,YES);
 }
 void DGPreviewAnnouncement(UIViewController *host) {
     DGNewsPage *page=[DGNewsPage new];
@@ -694,13 +747,16 @@ void DGStartAppNews(UIWindow *window) {
     store.timer=[NSTimer timerWithTimeInterval:30 repeats:YES block:^(NSTimer *timer){
         if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
         [store refreshAnnouncement];
-        if(NSProcessInfo.processInfo.systemUptime-store.releaseCheckedAt>=300)[store refreshRelease:nil];
+        const NSTimeInterval now=NSProcessInfo.processInfo.systemUptime;
+        if(now-store.projectPromptCheckedAt>=60)[store refreshProjectPrompt];
+        if(now-store.releaseCheckedAt>=300)[store refreshRelease:nil];
     }];
     [NSRunLoop.mainRunLoop addTimer:store.timer forMode:NSRunLoopCommonModes];
     const BOOL first=!store.started;
     store.started=YES;
     NSTimeInterval now=NSProcessInfo.processInfo.systemUptime;
     if(first||now-store.announcementCheckedAt>=30)[store refreshAnnouncement];
+    if(first||now-store.projectPromptCheckedAt>=60)[store refreshProjectPrompt];
     if(first||now-store.releaseCheckedAt>=300)[store refreshRelease:nil];
     [NSNotificationCenter.defaultCenter postNotificationName:DGAppNewsChanged object:nil];
 }
@@ -710,9 +766,12 @@ void DGStopAppNews(void) {
     store.timer=nil;
 }
 BOOL DGPresentAppNewsIfNeeded(UIViewController *host) {
-    if(News().page||!CanPresent(host))return NO;
-    if(ProjectPromptPending&&PresentProjectPrompt(host)){
+    DGNewsStore *store=News();
+    if(store.page||!CanPresent(host))return NO;
+    if(HasPendingProjectPrompt(store)&&PresentProjectPrompt(host,NO)){
         ProjectPromptPending=NO;
+        if(store.projectPromptID>0)
+            [NSUserDefaults.standardUserDefaults setInteger:store.projectPromptID forKey:SeenProjectPrompt];
         return YES;
     }
     return PresentAnnouncement(host);

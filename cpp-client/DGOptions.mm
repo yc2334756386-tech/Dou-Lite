@@ -156,7 +156,7 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
   @{@"title":@"信息",@"rows":@[Range(@"消息同步间隔",@"douglass.inbox.minutes",1,60,10,1,@"使用应用时自动同步，旧消息保留在本机"),Switch(@"显示新消息红点",@"douglass.inbox.badges",@"在信息入口和未读消息旁提醒",YES)]},
   @{@"title":@"评论文字",@"rows":@[Action(@"字体替换",@"commentFont",@"选择系统字体或导入字体文件"),Action(@"自定义 RGB 颜色",@"commentColor",@"填写 R、G、B，范围 0～255"),Range(@"评论字号",@"douglass.comments.fontSize",11,24,15,1,@"调整评论和回复的正文"),Action(@"恢复默认评论文字",@"resetCommentText",@"")]},
   @{@"title":@"返回手势",@"rows":@[Switch(@"从右侧滑动返回",@"douglass.navigation.rightBack",@"从右边缘向左滑动，松手后返回",NO)]},
-  @{@"title":@"预览测试",@"rows":@[Action(@"测试 Star 提示",@"previewStars",@""),Action(@"测试公告动画",@"previewAnnouncement",@""),Action(@"测试更新",@"testUpdateSigning",@"选择当前版本 IPA，签名后可手动安装")]},
+  @{@"title":@"预览测试",@"rows":@[Action(@"测试 Star 提示",@"previewStars",@""),Action(@"测试公告动画",@"previewAnnouncement",@""),Action(@"测试更新",@"testUpdateSigning",@"选择当前版本 IPA，签名后覆盖安装")]},
   @{@"title":@"诊断日志",@"rows":@[Switch(@"启用日志",@"douglass.diagnostics",@"记录应用运行、内存和长按变速诊断",NO),Action(@"查看日志",@"logsView",@"在应用内查看最近记录"),Action(@"导出日志",@"logsExport",@"通过系统分享面板保存到文件"),Action(@"清空日志目录",@"logsClear",@"")]}
  ];
  NSDictionary *account=[self hasAccount]?Action(@"退出当前账号",@"logout",@""):Action(@"登录账号",@"login",@"");

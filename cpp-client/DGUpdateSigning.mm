@@ -11,27 +11,27 @@ namespace {
 NSString *const SigningChanged=@"DGUpdateSigningChanged";
 NSString *const OriginalBundleID=@"io.github.yc2334756386.douglass";
 constexpr NSUInteger MaxPackageBytes=128*1024*1024;
-NSString *const SignedUpdateName=@"Dou Lite 已签名.ipa";
-NSString *const SignedTestName=@"Dou Lite 测试更新已签名.ipa";
+NSString *const SignedUpdateName=@"Dou Lite.ipa";
+NSString *const InstallBase=@"https://yuyunapi.online/dou-lite-install";
 
-NSDictionary *CredentialsQuery() {
+NSDictionary *CredentialsQuery(NSString *account=@"identity") {
  return @{(__bridge id)kSecClass:(__bridge id)kSecClassGenericPassword,
           (__bridge id)kSecAttrService:@"douglass.update.signing",
-          (__bridge id)kSecAttrAccount:@"identity"};
+          (__bridge id)kSecAttrAccount:account};
 }
-NSDictionary *LoadCredentials() {
- NSMutableDictionary *query=[CredentialsQuery() mutableCopy];
+NSDictionary *LoadCredentials(NSString *account=@"identity") {
+ NSMutableDictionary *query=[CredentialsQuery(account) mutableCopy];
  query[(__bridge id)kSecReturnData]=@YES;
  CFTypeRef result=nullptr;
  if(SecItemCopyMatching((__bridge CFDictionaryRef)query,&result)!=errSecSuccess)return nil;
  NSData *data=CFBridgingRelease(result);
  return [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:nullptr error:nil];
 }
-BOOL SaveCredentials(NSDictionary *value) {
+BOOL SaveCredentials(NSDictionary *value,NSString *account=@"identity") {
  NSData *data=[NSPropertyListSerialization dataWithPropertyList:value format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
  if(!data)return NO;
  NSDictionary *attributes=@{(__bridge id)kSecValueData:data};
- NSDictionary *query=CredentialsQuery();
+ NSDictionary *query=CredentialsQuery(account);
  OSStatus status=SecItemUpdate((__bridge CFDictionaryRef)query,(__bridge CFDictionaryRef)attributes);
  if(status==errSecItemNotFound){
   NSMutableDictionary *item=[query mutableCopy];
@@ -48,6 +48,34 @@ NSURL *SigningFolder() {
                        attributes:@{NSFileProtectionKey:NSFileProtectionCompleteUntilFirstUserAuthentication} error:nil])return nil;
  [folder setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
  return folder;
+}
+NSURL *SignedArtifactFolder(BOOL testing) {
+ return [SigningFolder() URLByAppendingPathComponent:testing?@"signed-test":@"signed-update" isDirectory:YES];
+}
+BOOL ValidBuild(NSString *value) {
+ return [value isKindOfClass:NSString.class]&&
+        [value rangeOfString:@"^[0-9]{1,4}([.][0-9]{1,2}){0,2}$" options:NSRegularExpressionSearch].location!=NSNotFound;
+}
+NSDictionary *SignedMetadata(BOOL testing) {
+ NSURL *folder=SignedArtifactFolder(testing);
+ NSDictionary *metadata=[NSDictionary dictionaryWithContentsOfURL:[folder URLByAppendingPathComponent:@"install.plist"]];
+ if(![metadata[@"bundle"] isEqual:NSBundle.mainBundle.bundleIdentifier]||!ValidBuild(metadata[@"build"]))return nil;
+ if(testing){
+  NSString *installed=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"];
+  if(![metadata[@"version"] isEqual:[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]]||
+     !ValidBuild(installed)||[metadata[@"build"] compare:installed options:NSNumericSearch]!=NSOrderedDescending)return nil;
+ }
+ NSURL *file=[folder URLByAppendingPathComponent:SignedUpdateName];
+ return [NSFileManager.defaultManager fileExistsAtPath:file.path]?metadata:nil;
+}
+NSURL *InstallURL(NSURL *manifest) {
+ if(![manifest.scheme isEqualToString:@"https"]||![manifest.host isEqualToString:@"yuyunapi.online"]||
+    manifest.port||manifest.user||manifest.password||manifest.query||manifest.fragment)return nil;
+ NSString *pattern=@"^/dou-lite-install/[a-f0-9]{32}/manifest[.]plist$";
+ if([manifest.path rangeOfString:pattern options:NSRegularExpressionSearch].location==NSNotFound)return nil;
+ NSCharacterSet *allowed=[NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"];
+ NSString *encoded=[manifest.absoluteString stringByAddingPercentEncodingWithAllowedCharacters:allowed];
+ return [NSURL URLWithString:[@"itms-services://?action=download-manifest&url=" stringByAppendingString:encoded]];
 }
 NSDictionary *ProfileContents(NSData *profile) {
  if(!profile.length)return nil;
@@ -144,27 +172,19 @@ NSString *ValidateProfile(NSDictionary *profile,NSData *certificate,NSString *bu
 
 @interface DGSigningJob:NSObject
 @property(nonatomic,copy) NSString *status;
-@property(nonatomic,strong) NSURL *signedIPA;
-@property(nonatomic,strong) NSURL *signedTestIPA;
 @property(nonatomic,strong) NSURL *package;
 @property(nonatomic,copy) NSString *tag;
 @property(nonatomic) BOOL active;
 - (void)start;
-- (void)startWithTestPackage:(NSURL *)testPackage bundle:(NSString *)bundle;
+- (void)startWithTestPackage:(NSURL *)testPackage;
+- (void)install:(BOOL)testing code:(NSString *)code;
 @end
 
 namespace {
 DGSigningJob *SigningJob() {
  static DGSigningJob *job;
  static dispatch_once_t once;
- dispatch_once(&once,^{
-  job=[DGSigningJob new];
-  NSURL *folder=SigningFolder();
-  NSURL *file=[folder URLByAppendingPathComponent:SignedUpdateName];
-  if([NSFileManager.defaultManager fileExistsAtPath:file.path])job.signedIPA=file;
-  file=[folder URLByAppendingPathComponent:SignedTestName];
-  if([NSFileManager.defaultManager fileExistsAtPath:file.path])job.signedTestIPA=file;
- });
+ dispatch_once(&once,^{job=[DGSigningJob new];});
  return job;
 }
 void SigningProgress(void *context,double fraction,const char *stage) {
@@ -172,12 +192,13 @@ void SigningProgress(void *context,double fraction,const char *stage) {
  DGSigningJob *job=(__bridge DGSigningJob *)context;
  dispatch_async(dispatch_get_main_queue(),^{job.status=@"正在打包已签名 IPA…";});
 }
-NSString *SignPackage(NSURL *input,NSURL *output,NSURL *directory,NSString *version,NSString *bundle,NSDictionary *credentials,DGSigningJob *job) {
+NSString *SignPackage(NSURL *input,NSURL *output,NSURL *directory,NSString *version,NSString *bundle,BOOL testing,NSDictionary *credentials,DGSigningJob *job) {
  NSURL *extracted=[directory URLByAppendingPathComponent:@"extracted" isDirectory:YES];
  if(sayo_unzip(input.fileSystemRepresentation,extracted.fileSystemRepresentation,nullptr,nullptr)!=0)return @"更新包解压失败";
  NSURL *app=[extracted URLByAppendingPathComponent:@"Payload/DouGlass.app" isDirectory:YES];
  NSDictionary *info=[NSDictionary dictionaryWithContentsOfURL:[app URLByAppendingPathComponent:@"Info.plist"]];
- if(![info[@"CFBundleIdentifier"] isEqual:OriginalBundleID]||![info[@"CFBundleShortVersionString"] isEqual:version])
+ NSString *sourceID=info[@"CFBundleIdentifier"];
+ if((![sourceID isEqual:OriginalBundleID]&&!(testing&&[sourceID isEqual:bundle]))||![info[@"CFBundleShortVersionString"] isEqual:version])
   return @"更新包的应用标识或版本不匹配";
  NSData *certificate=nil;
  SecKeyRef key=nullptr;
@@ -196,15 +217,37 @@ NSString *SignPackage(NSURL *input,NSURL *output,NSURL *directory,NSString *vers
  sayo_identity identity{der,certificate.length,chain,chainLengths,count,SignMessage,static_cast<void *>(key)};
  sayo_sign_options options{};
  options.bundle_id=bundle.UTF8String;
- if(![bundle isEqualToString:NSBundle.mainBundle.bundleIdentifier])options.display_name="Dou Lite 测试";
+ NSString *build=info[@"CFBundleVersion"];
+ if(!ValidBuild(build)){CFRelease(key);return @"IPA 构建号无效";}
+ if(testing){
+  NSString *installed=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"];
+  if(!ValidBuild(installed)){CFRelease(key);return @"当前应用构建号无效";}
+  if([build compare:installed options:NSNumericSearch]!=NSOrderedDescending){
+   NSArray *parts=[installed componentsSeparatedByString:@"."];
+   NSInteger major=installed.integerValue;
+   NSInteger minor=parts.count>1?[parts[1] integerValue]:0;
+   NSInteger patch=parts.count>2?[parts[2] integerValue]:0;
+   if(patch<99)build=[NSString stringWithFormat:@"%ld.%ld.%ld",(long)major,(long)minor,(long)patch+1];
+   else if(minor<99)build=[NSString stringWithFormat:@"%ld.%ld",(long)major,(long)minor+1];
+   else if(major<9999)build=[NSString stringWithFormat:@"%ld",(long)major+1];
+   else{CFRelease(key);return @"当前构建号已达到上限";}
+  }
+  options.version=build.UTF8String;
+  options.display_name="Dou Lite";
+ }
  options.compression_level=1;
  const int signStatus=sayo_sign_app(app.fileSystemRepresentation,static_cast<const uint8_t *>(profile.bytes),profile.length,&identity,&options,SigningProgress,(__bridge void *)job);
  CFRelease(key);
  if(signStatus!=0)return @"IPA 签名失败，请检查证书和描述文件";
  NSDictionary *signedInfo=[NSDictionary dictionaryWithContentsOfURL:[app URLByAppendingPathComponent:@"Info.plist"]];
- if(![signedInfo[@"CFBundleIdentifier"] isEqual:bundle]||![signedInfo[@"CFBundleShortVersionString"] isEqual:version])
+ if(![signedInfo[@"CFBundleIdentifier"] isEqual:bundle]||![signedInfo[@"CFBundleShortVersionString"] isEqual:version]||
+    ![signedInfo[@"CFBundleVersion"] isEqual:build])
   return @"已签名应用的标识或版本不匹配";
- return sayo_zip_dir(extracted.fileSystemRepresentation,output.fileSystemRepresentation,options.compression_level,nullptr,nullptr)==0?nil:@"签名完成，但 IPA 打包失败";
+ NSURL *ipa=[output URLByAppendingPathComponent:SignedUpdateName];
+ if(sayo_zip_dir(extracted.fileSystemRepresentation,ipa.fileSystemRepresentation,options.compression_level,nullptr,nullptr)!=0)
+  return @"签名完成，但 IPA 打包失败";
+ NSURL *metadata=[output URLByAppendingPathComponent:@"install.plist"];
+ return [@{@"bundle":bundle,@"build":build,@"version":version} writeToURL:metadata error:nil]?nil:@"无法存储安装信息";
 }
 NSString *ExpectedHash(NSData *data) {
  NSString *line=[[NSString alloc]initWithData:data encoding:NSUTF8StringEncoding];
@@ -233,10 +276,51 @@ BOOL PackageMatches(NSURL *file,NSString *expected) {
  self.active=NO;
  self.status=message;
 }
-- (void)start {
- [self startWithTestPackage:nil bundle:NSBundle.mainBundle.bundleIdentifier];
+- (void)install:(BOOL)testing code:(NSString *)code {
+ if(self.active)return;
+ NSDictionary *metadata=SignedMetadata(testing);
+ if(!metadata||!code.length)return;
+ NSURL *file=[SignedArtifactFolder(testing) URLByAppendingPathComponent:SignedUpdateName];
+ NSNumber *size=nil;
+ [file getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
+ if(!size.unsignedLongLongValue||size.unsignedLongLongValue>64ULL*1024*1024){
+  self.status=@"已签名的 IPA 超出安装服务的大小限制";
+  return;
+ }
+ self.active=YES;
+ self.status=@"正在上传已签名 IPA，准备系统安装…";
+ NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:[InstallBase stringByAppendingString:@"/upload"]]
+     cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:90];
+ request.HTTPMethod=@"POST";
+ [request setValue:[@"Bearer " stringByAppendingString:code] forHTTPHeaderField:@"Authorization"];
+ [request setValue:@"application/octet-stream" forHTTPHeaderField:@"Content-Type"];
+ [request setValue:size.stringValue forHTTPHeaderField:@"Content-Length"];
+ [request setValue:metadata[@"bundle"] forHTTPHeaderField:@"X-App-Bundle"];
+ [request setValue:metadata[@"build"] forHTTPHeaderField:@"X-App-Build"];
+ [[NSURLSession.sharedSession uploadTaskWithRequest:request fromFile:file completionHandler:^(NSData *data,NSURLResponse *reply,NSError *error){
+  NSInteger status=[reply isKindOfClass:NSHTTPURLResponse.class]?((NSHTTPURLResponse *)reply).statusCode:0;
+  id value=status==201&&data.length<=4096?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
+  NSString *manifest=[value isKindOfClass:NSDictionary.class]?value[@"manifest"]:nil;
+  NSURL *url=[manifest isKindOfClass:NSString.class]?InstallURL([NSURL URLWithString:manifest]):nil;
+  dispatch_async(dispatch_get_main_queue(),^{
+   if(status==401){
+    SecItemDelete((__bridge CFDictionaryRef)CredentialsQuery(@"install-code"));
+    [self finish:@"安装码不正确，请重新输入"];
+    return;
+   }
+   if(error||!url){[self finish:@"安装服务暂时不可用，请点安装重试"];return;}
+   SaveCredentials(@{@"code":code},@"install-code");
+   [UIApplication.sharedApplication openURL:url options:@{} completionHandler:^(BOOL opened){
+    [self finish:opened?@"请在 iOS 安装提示中确认覆盖":@"iOS 未能打开安装链接"];
+   }];
+  });
+ }]resume];
 }
-- (void)startWithTestPackage:(NSURL *)testPackage bundle:(NSString *)bundle {
+- (void)start {
+ [self startWithTestPackage:nil];
+}
+- (void)startWithTestPackage:(NSURL *)testPackage {
+ NSString *bundle=NSBundle.mainBundle.bundleIdentifier;
  BOOL testing=testPackage!=nil;
  NSURL *package=testing?testPackage:self.package;
  NSString *tag=testing?[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]:self.tag;
@@ -294,22 +378,23 @@ BOOL PackageMatches(NSURL *file,NSString *expected) {
    }
    self.status=testing?@"正在校验版本并签名…":@"正在校验并在后台签名…";
    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
-    NSURL *output=[folder URLByAppendingPathComponent:@"signed.ipa"];
-    NSString *message=testing||PackageMatches(input,expected)
-     ?SignPackage(input,output,folder,version,bundle,credentials,self):@"IPA 的 SHA-256 校验失败";
+    NSURL *output=[folder URLByAppendingPathComponent:@"signed" isDirectory:YES];
+    NSString *message=@"无法创建签名目录";
+    if([files createDirectoryAtURL:output withIntermediateDirectories:NO attributes:nil error:nil]){
+     message=testing||PackageMatches(input,expected)
+      ?SignPackage(input,output,folder,version,bundle,testing,credentials,self):@"IPA 的 SHA-256 校验失败";
+    }
     dispatch_async(dispatch_get_main_queue(),^{
      NSString *result=message;
      if(!result&&!expired){
-      NSURL *dest=[root URLByAppendingPathComponent:testing?SignedTestName:SignedUpdateName];
+      NSURL *dest=[root URLByAppendingPathComponent:testing?@"signed-test":@"signed-update" isDirectory:YES];
       BOOL exists=[files fileExistsAtPath:dest.path];
       BOOL saved=exists?[files replaceItemAtURL:dest withItemAtURL:output backupItemName:nil options:0 resultingItemURL:nullptr error:nil]:
                         [files moveItemAtURL:output toURL:dest error:nil];
       if(!saved)result=@"无法保存已签名的 IPA";
-      else if(testing)self.signedTestIPA=dest;
-      else self.signedIPA=dest;
      }
      dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{[files removeItemAtURL:folder error:nil];});
-     finish(result?:@"IPA 已签名，可以导出后手动安装");
+     finish(result?:@"已签名，可以覆盖安装");
     });
    });
   });
@@ -343,7 +428,6 @@ BOOL PackageMatches(NSURL *file,NSString *expected) {
 @property(nonatomic,strong) NSURL *package;
 @property(nonatomic,copy) NSString *tag;
 @property(nonatomic) BOOL testing;
-@property(nonatomic,copy) NSString *testBundle;
 @end
 
 @implementation DGUpdateSigningPage
@@ -367,7 +451,7 @@ BOOL PackageMatches(NSURL *file,NSString *expected) {
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
  DGSigningJob *job=SigningJob();
  NSDictionary *credentials=LoadCredentials();
- NSURL *signedFile=self.testing?job.signedTestIPA:job.signedIPA;
+ BOOL ready=SignedMetadata(self.testing)!=nil;
  UITableViewCell *cell=[[UITableViewCell alloc]initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
  cell.detailTextLabel.numberOfLines=0;
  switch(path.row){
@@ -379,11 +463,11 @@ BOOL PackageMatches(NSURL *file,NSString *expected) {
    cell.detailTextLabel.text=pattern?[NSString stringWithFormat:@"描述文件允许 %@\n当前应用 %@",pattern,bundle]:@"选择匹配的 .mobileprovision 文件";
    break;
   }
-  case 2:cell.textLabel.text=self.testing?@"选择当前版本 IPA":@"立刻更新";cell.detailTextLabel.text=job.status?:(self.testing?@"从「文件」选择已安装版本对应的 Dou Lite IPA":@"发现新版后可下载并签名");break;
-  case 3:cell.textLabel.text=@"导出 IPA 手动安装";cell.detailTextLabel.text=signedFile?@"将已签名的 IPA 交给安装工具":@"签名完成后可用";break;
+  case 2:cell.textLabel.text=self.testing?@"选择当前版本 IPA":@"立刻更新";cell.detailTextLabel.text=job.status?:(self.testing?@"选择相同版本的 IPA 签名，再覆盖安装":@"发现新版后可下载并签名");break;
+  case 3:cell.textLabel.text=@"安装更新";cell.detailTextLabel.text=ready?@"上传已签名的 IPA，再由 iOS 确认覆盖":@"签名完成后可用";break;
   case 4:cell.textLabel.text=@"移除签名资料";cell.textLabel.textColor=UIColor.systemRedColor;break;
  }
- BOOL enabled=path.row==3?signedFile!=nil:!job.active&&(path.row!=2||self.testing||job.package!=nil);
+ BOOL enabled=!job.active&&(path.row==3?ready:(path.row!=2||self.testing||job.package!=nil));
  cell.userInteractionEnabled=enabled;
  cell.textLabel.enabled=enabled;
  return cell;
@@ -410,29 +494,15 @@ BOOL PackageMatches(NSURL *file,NSString *expected) {
    }
    NSString *installed=NSBundle.mainBundle.bundleIdentifier;
    NSString *pattern=ProfileBundlePattern(ProfileContents(credentials[@"profile"]));
-   NSString *target=Text(douglass::testSigningBundle(String(pattern),String(installed)));
-   if(!target.length){SigningJob().status=@"描述文件缺少可用的应用标识，请重新导入";break;}
-   if([target isEqualToString:installed]){[self pickTestIPA:target];break;}
-   if([target caseInsensitiveCompare:installed]==NSOrderedSame){
-    SigningJob().status=@"描述文件中的应用标识大小写与当前应用不一致，请换用匹配的描述文件";
+   if(!douglass::profileAllowsBundle(String(pattern),String(installed))){
+    SigningJob().status=pattern.length?[NSString stringWithFormat:@"覆盖测试需要授权 %@ 的描述文件。当前授权 %@。",installed,pattern]:@"描述文件缺少应用标识";
     break;
    }
-   NSString *message=[NSString stringWithFormat:@"描述文件允许 %@。将使用 %@ 生成可独立安装的测试包，现有 Dou Lite 的数据不会继承。",pattern,target];
-   UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"签成独立测试包？" message:message preferredStyle:UIAlertControllerStyleAlert];
-   [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-   [alert addAction:[UIAlertAction actionWithTitle:@"选择 IPA" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
-    [self pickTestIPA:target];
-   }]];
-   [self presentViewController:alert animated:YES completion:nil];
+   [self pickTestIPA];
    break;
   }
   case 3:{
-   NSURL *file=self.testing?SigningJob().signedTestIPA:SigningJob().signedIPA;
-   if(!file)return;
-   UIActivityViewController *share=[[UIActivityViewController alloc]initWithActivityItems:@[file] applicationActivities:nil];
-   share.popoverPresentationController.sourceView=tableView;
-   share.popoverPresentationController.sourceRect=[tableView rectForRowAtIndexPath:path];
-   [self presentViewController:share animated:YES completion:nil];
+   [self installSignedPackage];
    break;
   }
   case 4:{
@@ -442,12 +512,32 @@ BOOL PackageMatches(NSURL *file,NSString *expected) {
   }
  }
 }
-- (void)pickTestIPA:(NSString *)bundle {
- self.testBundle=bundle;
+- (void)pickTestIPA {
  UTType *type=[UTType typeWithFilenameExtension:@"ipa"]?:UTTypeData;
  UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc]initForOpeningContentTypes:@[type] asCopy:YES];
  picker.delegate=self;
  [self presentViewController:picker animated:YES completion:nil];
+}
+- (void)installSignedPackage {
+ NSString *code=LoadCredentials(@"install-code")[@"code"];
+ if(code.length){[SigningJob() install:self.testing code:code];return;}
+ UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"输入安装码" message:@"首次使用需要授权上传已签名的 IPA。" preferredStyle:UIAlertControllerStyleAlert];
+ [alert addTextFieldWithConfigurationHandler:^(UITextField *field){
+  field.secureTextEntry=YES;
+  field.autocapitalizationType=UITextAutocapitalizationTypeNone;
+  field.autocorrectionType=UITextAutocorrectionTypeNo;
+ }];
+ __weak UIAlertController *weakAlert=alert;
+ [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+ [alert addAction:[UIAlertAction actionWithTitle:@"安装" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+  NSString *value=[weakAlert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  if(!value.length||value.length>128||[value rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location!=NSNotFound){
+   SigningJob().status=@"请输入有效的安装码";
+   return;
+  }
+  [SigningJob() install:self.testing code:value];
+ }]];
+ [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)saveValue:(NSData *)data key:(NSString *)key password:(NSString *)password {
  NSMutableDictionary *credentials=[LoadCredentials() mutableCopy]?:[NSMutableDictionary dictionary];
@@ -461,8 +551,7 @@ BOOL PackageMatches(NSURL *file,NSString *expected) {
  NSURL *url=urls.firstObject;
  if(!url)return;
  if(self.testing&&[url.pathExtension.lowercaseString isEqualToString:@"ipa"]){
-  [SigningJob() startWithTestPackage:url bundle:self.testBundle];
-  self.testBundle=nil;
+  [SigningJob() startWithTestPackage:url];
   return;
  }
  BOOL scoped=[url startAccessingSecurityScopedResource];

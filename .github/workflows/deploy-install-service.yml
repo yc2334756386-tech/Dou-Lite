@@ -1,0 +1,81 @@
+name: Deploy Dou Lite installation service
+
+on:
+  push:
+    branches: [codex/dou-lite-0.22.7]
+    paths:
+      - cloudflare/install/**
+      - .github/workflows/deploy-install-service.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: dou-lite-install-service
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INSTALL_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
+      UPLOAD_CODE: ${{ secrets.DOULITE_INSTALL_UPLOAD_CODE }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare private installation storage
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$UPLOAD_CODE"
+          bucket=dou-lite-install-private
+          url="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/r2/buckets/$bucket"
+          auth=(--header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" --header "Content-Type: application/json")
+          result=$(mktemp)
+          if ! curl --silent --show-error --fail-with-body --max-time 20 "${auth[@]}" "$url" -o "$result"; then
+            if ! jq -e '.errors | any(.code == 10006)' "$result" >/dev/null; then
+              jq -c '{errors: [.errors[]? | {code, message}]}' "$result"
+              exit 1
+            fi
+            base=${url%/*}
+            if ! curl --silent --show-error --fail-with-body --max-time 20 "${auth[@]}" "$base" \
+              --data '{"name":"dou-lite-install-private"}' -o "$result"; then
+              jq -c '{errors: [.errors[]? | {code, message}]}' "$result"
+              exit 1
+            fi
+          fi
+          jq -n '{rules:[{id:"remove-temporary-installs",enabled:true,conditions:{prefix:""},deleteObjectsTransition:{condition:{type:"Age",maxAge:86400}}}]}' > "$RUNNER_TEMP/install-lifecycle.json"
+          curl --silent --show-error --fail-with-body --max-time 20 "${auth[@]}" --request PUT \
+            --data-binary @"$RUNNER_TEMP/install-lifecycle.json" "$url/lifecycle" | jq -e '.success'
+      - name: Deploy HTTPS installation service
+        working-directory: cloudflare/install
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          file=$(mktemp)
+          trap 'rm -f "$file"' EXIT
+          jq -n '{UPLOAD_CODE:env.UPLOAD_CODE}' > "$file"
+          npx --yes wrangler@4.54.0 deploy --secrets-file "$file"
+      - name: Verify installation endpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=https://yuyunapi.online/dou-lite-install
+          curl --silent --show-error --fail --retry 4 --retry-all-errors --max-time 15 "$base/health"
+          printf 'PK\003\004Dou Lite deployment check' > "$RUNNER_TEMP/install-probe.ipa"
+          auth=(--header "Authorization: Bearer $UPLOAD_CODE")
+          response=$(curl --silent --show-error --fail --max-time 20 "${auth[@]}" \
+            --header 'X-App-Bundle: io.github.yc2334756386.douglass' \
+            --header 'X-App-Build: 1' --header 'Content-Type: application/octet-stream' \
+            --data-binary @"$RUNNER_TEMP/install-probe.ipa" "$base/upload")
+          manifest=$(jq -er '.manifest' <<< "$response")
+          [[ "$manifest" =~ ^https://yuyunapi\.online/dou-lite-install/[a-f0-9]{32}/manifest\.plist$ ]]
+          trap 'curl --silent --show-error --max-time 15 "${auth[@]}" --request DELETE "$manifest" >/dev/null' EXIT
+          curl --silent --show-error --fail --max-time 15 "$manifest" | grep -q 'io.github.yc2334756386.douglass'
+          code=$(curl --silent --show-error --fail --max-time 15 --range 0-3 --output "$RUNNER_TEMP/install-range" \
+            --write-out '%{http_code}' "${manifest%/*}/app.ipa")
+          test "$code" = 206
+          cmp -n 4 "$RUNNER_TEMP/install-probe.ipa" "$RUNNER_TEMP/install-range"

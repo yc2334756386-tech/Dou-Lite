@@ -636,7 +636,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  _tailRecoveryRequest=0;
  _loading=YES;_failed=NO;[self updateEmpty:nil];
  NSUInteger generation=_generation,request=++_feedRequest;BOOL preserve=replace&&_cachedBootstrap;__weak DGFeed *weakSelf=self;
- [_bridge request:_operation parameters:@{@"refresh":@(_pagination.nextRefresh()),@"cursor":Text(_pagination.cursor()),@"manual":@(fromRefresh),@"count":@(recommendation?20:10)} completion:^(NSDictionary *result,NSString *error){
+ [_bridge request:_operation parameters:@{@"refresh":@(_pagination.nextRefresh()),@"cursor":Text(_pagination.cursor()),@"manual":@(fromRefresh),@"count":@(recommendation?25:10)} completion:^(NSDictionary *result,NSString *error){
   DGFeed *self=weakSelf;if(!self||generation!=self->_generation||request!=self->_feedRequest)return;
   void (^apply)(void)=^{DGFeed *self=weakSelf;if(!self||generation!=self->_generation||request!=self->_feedRequest)return;
   self->_loading=NO;
@@ -726,7 +726,9 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   if(recommendation)[self replenishRecommendation];
   else if(self->_feed.works.empty()&&self->_feed.more)[self loadFeed:NO];
   };
-  if(self->_pagingMotion||!self->_foreground||self->_inactive||DGAppNewsIsPresented())self->_deferredFeedUpdate=apply;else apply();
+  // Appending below the current item can refill an exhausted feed while a swipe is settling.
+  const BOOL holdingAtTail=recommendation&&!error&&(!replace||preserve)&&[self remainingRecommendations]<=1;
+  if((self->_pagingMotion&&!holdingAtTail)||!self->_foreground||self->_inactive||DGAppNewsIsPresented())self->_deferredFeedUpdate=apply;else apply();
  }];
 }
 - (BOOL)canReplenishRecommendation {

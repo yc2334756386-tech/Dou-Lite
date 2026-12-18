@@ -6,7 +6,7 @@ static NSString *const DGDarkLevel=@"douglass.appearance.dark";
 static NSString *const DGGlassLevel=@"douglass.appearance.glass";
 static NSString *const DGSelectionLevel=@"douglass.appearance.selection";
 static NSString *const DGAppearanceMode=@"douglass.appearance";
-static constexpr CGFloat DGLightDefault=.50,DGDarkDefault=0,DGGlassDefault=.38,DGSelectionDefault=.50;
+static constexpr CGFloat DGLightDefault=1,DGDarkDefault=0,DGGlassDefault=.38,DGSelectionDefault=.50;
 static char DGSurfaceKey,DGGlassKey;
 CGFloat DGAppearanceLevel(NSString *key,CGFloat fallback){
  id value=[NSUserDefaults.standardUserDefaults objectForKey:key];
@@ -24,8 +24,7 @@ UIColor *DGSurfaceColor(BOOL card,CGFloat alpha){
  const CGFloat light=DGAppearanceLevel(DGLightLevel,DGLightDefault),dark=DGAppearanceLevel(DGDarkLevel,DGDarkDefault);
  return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits){
   if(traits.userInterfaceStyle==UIUserInterfaceStyleDark)return [UIColor colorWithWhite:dark*.25+(card?.12:0) alpha:alpha];
-  const CGFloat base=.60+light*.35+(card?.047:0);
-  return [UIColor colorWithRed:base-.006 green:base blue:MIN(1,base+.013) alpha:alpha];
+  return [UIColor colorWithWhite:(card?.66:.68)+light*(card?.29:.32) alpha:alpha];
  }];
 }
 UIColor *DGPageBackground(void){return DGSurfaceColor(NO,1);}
@@ -100,15 +99,22 @@ void DGApplyAppearance(void) {
  });
 }
 
-@interface DGAppearanceSettings:UIViewController
+@interface DGAppearanceSettings:UIViewController<UIScrollViewDelegate>
 @property(nonatomic,copy) NSDictionary *profile;
+@property(nonatomic,strong) DGBridge *bridge;
 @end
 @implementation DGAppearanceSettings {
  UIScrollView *_scroll,*_previewScroll;
  UIView *_preview;
  DGImage *_avatar;
  UILabel *_name,*_bio;
- NSArray<UIView *> *_tiles;
+ NSArray<DGImage *> *_tiles;
+ NSMutableDictionary<NSString *,NSArray *> *_previewWorks;
+ NSArray<UILabel *> *_letters;
+ UIImageView *_easterImage;
+ UISelectionFeedbackGenerator *_letterFeedback;
+ CGFloat _gridEnd;
+ NSInteger _revealedLetters;
  UIVisualEffectView *_tabsGlass;
  UISegmentedControl *_tabs,*_modes;
  NSArray<UISlider *> *_sliders;
@@ -132,6 +138,7 @@ void DGApplyAppearance(void) {
  _previewScroll.alwaysBounceVertical=YES;
  _previewScroll.showsVerticalScrollIndicator=YES;
  _previewScroll.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
+ _previewScroll.delegate=self;
  [_preview addSubview:_previewScroll];
  [_scroll.panGestureRecognizer requireGestureRecognizerToFail:_previewScroll.panGestureRecognizer];
  _avatar=[DGImage new];
@@ -140,7 +147,7 @@ void DGApplyAppearance(void) {
  _avatar.layer.cornerRadius=25;
  _avatar.tintColor=UIColor.secondaryLabelColor;
  _avatar.placeholderImage=[UIImage systemImageNamed:@"person.crop.circle.fill"];
- [_avatar remote:Text(String(self.profile[@"avatar"]))];
+ [_avatar remote:@""];
  [_previewScroll addSubview:_avatar];
  _name=Label(21,UIFontWeightBold);
  NSString *nickname=Text(String(self.profile[@"nickname"]));
@@ -152,22 +159,36 @@ void DGApplyAppearance(void) {
  _bio.text=signature.length?signature:@"作品、喜欢和收藏";
  [_previewScroll addSubview:_bio];
  NSMutableArray *tiles=[NSMutableArray array];
- for(NSString *symbol in @[@"play.rectangle",@"photo.on.rectangle",@"music.note",
-                           @"photo.on.rectangle",@"play.rectangle",@"music.note",
-                           @"music.note",@"photo.on.rectangle",@"play.rectangle"]){
-  UIImageView *tile=[[UIImageView alloc]initWithImage:[UIImage systemImageNamed:symbol]];
-  tile.tintColor=UIColor.secondaryLabelColor;
-  tile.contentMode=UIViewContentModeCenter;
+ for(NSUInteger index=0;index<9;++index){
+  DGImage *tile=[DGImage new];
+  tile.maximumPixelSize=360;
+  tile.contentMode=UIViewContentModeScaleAspectFill;
+  tile.clipsToBounds=YES;
   tile.layer.cornerRadius=8;
-  DGStyleSurface(tile,NO,1);
+  tile.backgroundColor=UIColor.tertiarySystemFillColor;
   [_previewScroll addSubview:tile];
   [tiles addObject:tile];
  }
  _tiles=tiles.copy;
+ _previewWorks=[NSMutableDictionary dictionary];
+ _letterFeedback=[UISelectionFeedbackGenerator new];
+ NSMutableArray *letters=[NSMutableArray array];
+ for(NSString *character in @[@"D",@"o",@"u",@"!"]){
+  UILabel *letter=Label(35,UIFontWeightHeavy);
+  letter.text=character;letter.textAlignment=NSTextAlignmentCenter;letter.alpha=0;
+  [letters addObject:letter];[_previewScroll addSubview:letter];
+ }
+ _letters=letters.copy;
+ NSString *art=[NSBundle.mainBundle pathForResource:@"DouLitePreview" ofType:@"png"];
+ _easterImage=[[UIImageView alloc]initWithImage:art?[UIImage imageWithContentsOfFile:art]:nil];
+ _easterImage.contentMode=UIViewContentModeScaleAspectFit;
+ _easterImage.clipsToBounds=YES;_easterImage.layer.cornerRadius=16;_easterImage.alpha=0;
+ [_previewScroll addSubview:_easterImage];
  _tabsGlass=Glass(19);
  [_preview addSubview:_tabsGlass];
  _tabs=[[UISegmentedControl alloc]initWithItems:@[@"作品",@"喜欢",@"收藏"]];
  _tabs.selectedSegmentIndex=0;
+ [_tabs addTarget:self action:@selector(previewTabChanged) forControlEvents:UIControlEventValueChanged];
  [_tabsGlass.contentView addSubview:_tabs];
  _modes=[[UISegmentedControl alloc]initWithItems:@[@"深色",@"浅色",@"自动"]];
  _modes.selectedSegmentIndex=std::clamp([NSUserDefaults.standardUserDefaults integerForKey:DGAppearanceMode],(NSInteger)0,(NSInteger)2);
@@ -207,6 +228,66 @@ void DGApplyAppearance(void) {
  _reset.layer.cornerRadius=18;
  [_scroll addSubview:_reset];
  [self updateBrightnessControls];
+ [self applyPreviewProfile];
+ if(self.bridge&&![self.profile[@"loggedIn"] boolValue]){
+  __weak DGAppearanceSettings *weak=self;
+  [self.bridge request:@"profile" parameters:@{} completion:^(NSDictionary *profile,NSString *error){
+   DGAppearanceSettings *page=weak;
+   if(page&&!error&&[profile[@"loggedIn"] boolValue]){page.profile=profile;[page applyPreviewProfile];}
+  }];
+ }
+}
+- (void)applyPreviewProfile {
+ if([self.profile[@"loggedIn"] boolValue]){
+  [_avatar remote:Text(String(self.profile[@"avatar"]))];
+  _name.text=Text(String(self.profile[@"nickname"]));
+  _bio.text=Text(String(self.profile[@"signature"]));
+ }
+ [self previewTabChanged];
+}
+- (void)showPreviewWorks:(NSArray *)records {
+ for(NSUInteger index=0;index<_tiles.count;++index){
+  NSDictionary *record=index<records.count?records[index]:nil;
+  [_tiles[index] remote:Text(String(record[@"cover"]))];
+ }
+}
+- (void)previewTabChanged {
+ [_previewScroll setContentOffset:CGPointZero animated:NO];
+ NSString *key=@[@"works",@"likes",@"collections"][MAX(0,_tabs.selectedSegmentIndex)];
+ NSArray *saved=_previewWorks[key];
+ [self showPreviewWorks:saved];
+ if(saved||![self.profile[@"loggedIn"] boolValue]||!self.bridge)return;
+ _previewWorks[key]=@[];
+ __weak DGAppearanceSettings *weak=self;
+ NSString *sec=Text(String(self.profile[@"sec"]));
+ [self.bridge request:key parameters:@{@"sec":sec,@"count":@9,@"_backgroundSearch":@YES} completion:^(NSDictionary *result,NSString *error){
+  DGAppearanceSettings *page=weak;
+  if(!page)return;
+  if(error){[page->_previewWorks removeObjectForKey:key];return;}
+  NSArray *records=Array(result[@"items"]);
+  page->_previewWorks[key]=[records subarrayWithRange:NSMakeRange(0,MIN((NSUInteger)9,records.count))];
+  if([key isEqualToString:@[@"works",@"likes",@"collections"][MAX(0,page->_tabs.selectedSegmentIndex)]])
+   [page showPreviewWorks:page->_previewWorks[key]];
+ }];
+}
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+ if(scrollView!=_previewScroll||_gridEnd<=0)return;
+ const CGFloat reveal=MAX(0,CGRectGetMaxY(scrollView.bounds)-_gridEnd-54);
+ NSInteger shown=0;
+ for(NSUInteger index=0;index<_letters.count;++index){
+  CGFloat progress=std::clamp((reveal-index*19)/19.,0.,1.);
+  UILabel *letter=_letters[index];
+  letter.alpha=progress;
+  letter.transform=UIAccessibilityIsReduceMotionEnabled()?CGAffineTransformIdentity:
+   CGAffineTransformMakeTranslation(0,12*(1-progress));
+  if(progress>=.65)++shown;
+ }
+ if(shown>_revealedLetters&&(scrollView.dragging||scrollView.decelerating)){
+  for(NSInteger index=_revealedLetters;index<shown;++index)[_letterFeedback selectionChanged];
+  [_letterFeedback prepare];
+ }
+ _revealedLetters=shown;
+ _easterImage.alpha=std::clamp((reveal-76.)/95.,0.,1.);
 }
 - (void)viewDidLayoutSubviews {
  [super viewDidLayoutSubviews];
@@ -221,7 +302,13 @@ void DGApplyAppearance(void) {
  const CGFloat tileWidth=(width-44)/3;
  for(NSUInteger index=0;index<_tiles.count;++index)
   _tiles[index].frame=CGRectMake(16+(index%3)*(tileWidth+6),87+(index/3)*141,tileWidth,135);
- _previewScroll.contentSize=CGSizeMake(width,87+((_tiles.count+2)/3)*141+53);
+ _gridEnd=87+((_tiles.count+2)/3)*141;
+ for(NSUInteger index=0;index<_letters.count;++index)
+  _letters[index].frame=CGRectMake(width*.5-72+index*36,_gridEnd+9,36,48);
+ const CGFloat imageSize=MIN(width-32,230);
+ _easterImage.frame=CGRectMake((width-imageSize)*.5,_gridEnd+73,imageSize,imageSize);
+ _previewScroll.contentSize=CGSizeMake(width,CGRectGetMaxY(_easterImage.frame)+65);
+ [self scrollViewDidScroll:_previewScroll];
  _tabsGlass.frame=CGRectMake(16,181,width-32,42);
  _tabs.frame=CGRectInset(_tabsGlass.bounds,5,5);
  _modes.frame=CGRectMake(left,278,width,34);
@@ -267,6 +354,6 @@ void DGApplyAppearance(void) {
 }
 - (void)close{[self dismissViewControllerAnimated:YES completion:nil];}
 @end
-UIViewController *DGMakeAppearanceSettings(NSDictionary *profile){
- DGAppearanceSettings *settings=[DGAppearanceSettings new];settings.profile=profile;return settings;
+UIViewController *DGMakeAppearanceSettings(NSDictionary *profile,DGBridge *bridge){
+ DGAppearanceSettings *settings=[DGAppearanceSettings new];settings.profile=profile;settings.bridge=bridge;return settings;
 }

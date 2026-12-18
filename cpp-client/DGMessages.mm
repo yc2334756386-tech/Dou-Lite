@@ -375,7 +375,8 @@
      [self hideThread];
      self->_service.threadHost=self->_threadView;
     }
-    if(++self->_openFailures>=2){[self pausePolling:error];return;}
+    if(++self->_openFailures==1){[self->_service reload];[self updateSyncStatus];return;}
+    if(self->_openFailures>=3){[self pausePolling:error];return;}
    }
    if(!self->_rows.count)self->_empty.text=error;
    if(!self.conversation&&self->_listRetry<3){
@@ -404,11 +405,14 @@
    self->_snapshotAt=CACurrentMediaTime();
    if(![result[@"verified"] boolValue])return;
   }
-  NSArray *previous=self->_rows,*incoming=Array(result[@"items"]);
+  NSArray *previous=self.conversation?self->_rows:Array(DGReadInboxCache(@"conversations")[@"items"]);
+  NSArray *incoming=Array(result[@"items"]);
+  if(!self.conversation)incoming=DGInboxPreserveConversationUnread(previous,incoming);
   NSArray *rows=DGMergeInboxRows(previous,incoming,!self.conversation,self.conversation?200:100);
   self->_empty.text=rows.count?@"":self.conversation?@"还没有可显示的消息":[result[@"ready"]boolValue]?@"暂时没有会话":@"正在同步会话；若长时间无内容，请返回完成登录后刷新";
-  if([previous isEqual:rows])return;
-  self->_rows=rows;DGWriteInboxCache([self cacheKey],@{@"items":rows});DGReloadInboxRows(self->_table,previous,rows);
+  if([self->_rows isEqual:rows])return;
+  NSArray *displayed=self->_rows;
+  self->_rows=rows;DGWriteInboxCache([self cacheKey],@{@"items":rows});DGReloadInboxRows(self->_table,displayed,rows);
   if(!self.conversation)[NSNotificationCenter.defaultCenter postNotificationName:@"DGInboxUnreadChanged" object:nil];
  }];
 }

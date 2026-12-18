@@ -148,7 +148,10 @@
   }
   const oldList=messageList(),oldInput=inputRow(),oldTitle=conversationTitle()?.textContent?.trim();
   const oldMessage=oldList?.querySelector('[data-e2e="message-item"]');
-  const alreadyOpen=window.__dgLastOpenID===params.id&&currentConversation(params,true)&&!!(oldList||oldInput);
+  const selectedID=activeID();
+  const alreadyOpen=!!(oldList||oldInput)&&(selectedID!=null
+   ?String(selectedID)===params.id
+   :window.__dgLastOpenID===params.id&&currentConversation(params,true));
   if(!alreadyOpen&&!await selectConversation(params,request))
    return {error:'找不到该会话，请刷新会话列表',reason:'row_missing'};
   for(let attempt=0;attempt<32;attempt++){
@@ -186,11 +189,13 @@
     return {error:'私信页面需要重新登录',requiresLogin:true};
    if(action==='list'){
     const rows=conversations();const items=rows.map(element=>{const c=fiberValue(element,'conversation')||{};const name=conversationName(element);
-     const badge=element.querySelector('[class*="UnReadCount"],[class*="UnreadCount"],[class*="unreadCount"],[class*="badge-count"],[class*="unreadDot"],[class*="UnReadDot"]'),text=badge?.textContent?.trim()||'';
-     const raw=c.unreadCount??c.unread_count??c.unReadCount??c.unreadMessageCount,unreadCount=raw!=null&&Number.isFinite(Number(raw))?Math.max(0,Number(raw)):parseInt(text,10)||0;
-     const rect=badge?.getBoundingClientRect(),visible=!!(badge&&rect.width>0&&rect.height>0&&getComputedStyle(badge).display!=='none'&&getComputedStyle(badge).visibility!=='hidden');
-     const unread=unreadCount>0||visible&&text!=='0'||c.hasUnread===true||c.has_unread===true;
-     return {id:conversationID(element),name,avatar:element.querySelector('img')?.src||'',preview:element.querySelector('[class*="HinttextBox"],[class*="ConversationItemDescleft"]')?.textContent?.trim()||'',badge:unread?(unreadCount>99?'99+':unreadCount>0?String(unreadCount):''):'',unreadCount,unread,time:element.querySelector('[class*="timeStr"],[class*="TimeStr"]')?.textContent?.trim()||''};}).filter(row=>row.id&&row.name);return {items,ready:rows.length>0||!!document.querySelector('[class*="ConversationListwrapper"]')};
+     const badges=[...element.querySelectorAll('[class*="unread" i],[class*="badge-count" i],.semi-badge-dot')];
+     const badge=badges.find(node=>{const rect=node.getBoundingClientRect(),style=getComputedStyle(node);return rect.width>0&&rect.height>0&&style.display!=='none'&&style.visibility!=='hidden'&&node.textContent.trim()!=='0';});
+     const count=[c.unreadCount,c.unread_count,c.unReadCount,c.unreadMessageCount,c.unread_message_count,badge?.textContent].map(Number).filter(Number.isFinite);
+     const unreadCount=Math.max(0,...count),unread=unreadCount>0||!!badge||c.hasUnread===true||c.has_unread===true;
+     const last=c.lastMessage??c.last_message??c.lastMessageInfo;
+     const revision=String(last?.serverId??last?.server_id??last?.id??c.lastMessageIndex??c.last_message_index??c.lastMessageTime??'');
+     return {id:conversationID(element),name,avatar:element.querySelector('img')?.src||'',preview:element.querySelector('[class*="HinttextBox"],[class*="ConversationItemDescleft"]')?.textContent?.trim()||'',badge:unreadCount?String(unreadCount):'',unreadCount,unread,revision,time:element.querySelector('[class*="timeStr"],[class*="TimeStr"]')?.textContent?.trim()||''};}).filter(row=>row.id&&row.name);return {items,ready:rows.length>0||!!document.querySelector('[class*="ConversationListwrapper"]')};
    }
    if(action==='open')return await openThread(params);
    if(action==='messages'){

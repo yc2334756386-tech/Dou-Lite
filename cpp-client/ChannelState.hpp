@@ -27,12 +27,13 @@ private:
 };
 class RecommendationRefill {
 public:
-    void reset() noexcept { consecutiveMisses_=0; blocked_=false; }
+    void reset() noexcept { consecutiveMisses_=0; blocked_=false; filling_=false; }
     void complete(std::size_t added, bool blocked=false) noexcept;
-    std::optional<unsigned> delayMilliseconds(std::size_t ahead, bool more) const noexcept;
+    std::optional<unsigned> delayMilliseconds(std::size_t ahead, bool more) noexcept;
 private:
     unsigned consecutiveMisses_=0;
     bool blocked_=false;
+    bool filling_=false;
 };
 class ChannelSessions {
 public:

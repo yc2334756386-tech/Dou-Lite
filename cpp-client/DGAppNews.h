@@ -13,3 +13,7 @@ UIViewController *DGAppNewsPresentationHost(void);
 BOOL DGPresentAppNewsIfNeeded(UIViewController *host);
 void DGPresentSettingsUpdate(UIViewController *host);
 void DGShowCurrentChangelog(UIViewController *host);
+void DGPrepareProjectPrompt(BOOL firstInstall);
+void DGOpenProjectPage(void);
+void DGPreviewProjectPrompt(UIViewController *host);
+void DGPreviewAnnouncement(UIViewController *host);

@@ -35,6 +35,7 @@ UIViewController *DGMakeFeedController(void);
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     [UISegmentedControl appearance].selectedSegmentTintColor=DGSelectedControlBackground();
     NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
+    DGPrepareProjectPrompt(![prefs boolForKey:@"douglass.migration.v07refit"]);
     if(![prefs boolForKey:@"douglass.migration.v07refit"]){
         NSArray *oldPoints=[prefs arrayForKey:@"douglass.animation.points"];
         if(!oldPoints||[oldPoints isEqualToArray:@[@.25,@.1,@.25,@1]])[prefs setObject:@[@.16,@1,@.3,@1] forKey:@"douglass.animation.points"];

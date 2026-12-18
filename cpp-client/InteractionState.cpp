@@ -47,7 +47,8 @@ ProfileAvatarLayout profileAvatarLayout(double width,double artworkHeight,double
     const double compactAt=headerTravel*.63;
     const double travel=headerTravel+100.;
     const double shrink=ease(scroll/compactAt);
-    const double merge=ease((scroll-compactAt)/(travel-compactAt));
+    const double t=std::clamp((scroll-compactAt)/(travel-compactAt),0.,1.);
+    const double merge=t*t*t*(10.+t*(-15.+6.*t));
     const double diameter=std::clamp(headerTravel*.26,42.,82.);
     const double size=std::lerp(diameter,10.,merge);
     const double w=std::lerp(width,size,shrink);

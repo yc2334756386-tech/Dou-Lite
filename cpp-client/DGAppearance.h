@@ -11,5 +11,6 @@ void DGUnstyleSurface(UIView *view);
 void DGStyleGlass(UIVisualEffectView *view, BOOL card);
 void DGUnstyleGlass(UIVisualEffectView *view);
 CGFloat DGAppearanceLevel(NSString *key, CGFloat fallback);
-UIViewController *DGMakeAppearanceSettings(NSDictionary *profile);
+@class DGBridge;
+UIViewController *DGMakeAppearanceSettings(NSDictionary *profile, DGBridge *bridge);
 void DGApplyAppearance(void);

@@ -280,7 +280,6 @@ static UIColor *DGReplyLinkColor(void) {
 - (void)setReplyTarget:(NSString *)name;
 - (void)displayMentions:(NSArray<NSDictionary *> *)mentions;
 - (void)setWorkAuthor:(BOOL)workAuthor;
-- (void)setAuthorReplied:(BOOL)authorReplied;
 - (void)threadExpanded:(BOOL)expanded loading:(BOOL)loading replies:(std::int64_t)replies nested:(BOOL)nested;
 - (void)sizeContentForWidth:(CGFloat)width;
 @end
@@ -290,7 +289,7 @@ static UIColor *DGReplyLinkColor(void) {
     BOOL _lineAbove,_lineBelow;
     NSUInteger _replyDepth;
     NSLayoutConstraint *_avatarTop,*_stackTop,*_stackBottom;
-    UILabel *_name,*_authorBadge,*_authorReplyBadge,*_meta;DGCommentText *_body;
+    UILabel *_name,*_authorBadge,*_meta;DGCommentText *_body;
     NSArray<NSDictionary *> *_bodyEmojis;
     UIButton *_reply;
     UIButton *_replyTarget;
@@ -321,12 +320,7 @@ static UIColor *DGReplyLinkColor(void) {
         NSLayoutConstraint *badgeWidth=[_authorBadge.widthAnchor constraintEqualToConstant:30];
         badgeWidth.priority=UILayoutPriorityRequired-1;
         badgeWidth.active=YES;
-        _authorReplyBadge=Label(10,UIFontWeightSemibold);
-        _authorReplyBadge.text=@"作者回复过";
-        _authorReplyBadge.textColor=UIColor.systemRedColor;
-        _authorReplyBadge.hidden=YES;
-        [_authorReplyBadge setContentCompressionResistancePriority:UILayoutPriorityDefaultHigh+1 forAxis:UILayoutConstraintAxisHorizontal];
-        UIStackView *nameRow=[[UIStackView alloc]initWithArrangedSubviews:@[_name,_authorBadge,_authorReplyBadge,[UIView new]]];
+        UIStackView *nameRow=[[UIStackView alloc]initWithArrangedSubviews:@[_name,_authorBadge,[UIView new]]];
         nameRow.alignment=UIStackViewAlignmentCenter;
         nameRow.spacing=5;
         _body=[DGCommentText new];_body.font=[UIFont systemFontOfSize:15];_body.textColor=UIColor.labelColor; _body.numberOfLines=0; _body.userInteractionEnabled=YES;
@@ -450,7 +444,13 @@ static UIColor *DGReplyLinkColor(void) {
     _stackBottom.constant=childReply?-5:-13;
     _stack.spacing=childReply?5:7;
     _name.font=[UIFont systemFontOfSize:childReply?11:12 weight:UIFontWeightSemibold];
-    _body.font=[UIFont systemFontOfSize:childReply?13:15];
+    NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
+    NSNumber *preferredSize=[prefs objectForKey:@"douglass.comments.fontSize"];
+    const CGFloat size=std::clamp(preferredSize?preferredSize.doubleValue:15.,11.,24.)-(childReply?2:0);
+    NSString *fontName=[prefs stringForKey:@"douglass.comments.fontName"];
+    _body.font=(fontName.length?[UIFont fontWithName:fontName size:size]:nil)?:[UIFont systemFontOfSize:size];
+    NSArray *rgb=[prefs arrayForKey:@"douglass.comments.color"];
+    _body.textColor=rgb.count==3?[UIColor colorWithRed:[rgb[0]doubleValue] green:[rgb[1]doubleValue] blue:[rgb[2]doubleValue] alpha:1]:UIColor.labelColor;
     _meta.font=[UIFont systemFontOfSize:childReply?10:11];
     [self setNeedsLayout];
 }
@@ -463,9 +463,6 @@ static UIColor *DGReplyLinkColor(void) {
 - (void)jumpToReplyTarget {if(self.replyTargetAction)self.replyTargetAction();}
 - (void)setWorkAuthor:(BOOL)workAuthor {
     _authorBadge.hidden=!workAuthor;
-}
-- (void)setAuthorReplied:(BOOL)authorReplied {
-    _authorReplyBadge.hidden=!authorReplied;
 }
 - (void)threadExpanded:(BOOL)expanded loading:(BOOL)loading replies:(std::int64_t)replies nested:(BOOL)nested {
     _replyRow.hidden=nested||replies<=0;
@@ -541,7 +538,6 @@ static UIColor *DGReplyLinkColor(void) {
     [self.contentView.layer removeAnimationForKey:@"comment-focus"];
     DGClearReplyDrop(self);
     [_replySpinner stopAnimating];
-    _authorReplyBadge.hidden=YES;
     self.replyTargetAction=nil;
     self.mediaLayoutAction=nil;self.copyAction=nil;self.replyAction=nil; self.profileAction=nil;self.mentionAction=nil; self.openImageAction=nil; self.saveImageAction=nil;[_body displayText:@"" emojis:@[]]; [self clearMedia];
 }
@@ -601,7 +597,6 @@ struct DGReplyState {
     douglass::CommentList items;
     std::vector<DGReplyRow> rows;
     bool regrouped=false;
-    std::unordered_set<std::string> authorReplyTargets;
     douglass::CursorPage page;
     bool expanded=false,loading=false,loaded=false,failed=false;
 
@@ -697,27 +692,12 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
 - (instancetype)initWithBridge:(DGBridge *)bridge work:(NSString *)work parent:(NSString *)parent {
     if((self=[super init])) { _bridge=bridge; _workID=work.copy; _parent=parent.copy; } return self;
 }
-- (BOOL)authorRepliedTo:(const Comment &)comment thread:(const DGReplyState *)thread {
-    if(thread&&thread->authorReplyTargets.contains(comment.id))return YES;
-    for(const auto &preview:comment.replyPreviewAuthors)
-        if(douglass::matchesAuthor(preview.first,preview.second,_workAuthorID,_workAuthorUID))return YES;
-    return NO;
-}
-- (void)indexAuthorReply:(const Comment &)reply parent:(const std::string &)parent thread:(DGReplyState &)thread {
-    if(!douglass::matchesAuthor(reply.authorID,reply.authorUID,_workAuthorID,_workAuthorUID))return;
-    thread.authorReplyTargets.insert(parent);
-    if(!reply.replyToID.empty())thread.authorReplyTargets.insert(reply.replyToID);
-}
 - (void)setWorkAuthorID:(NSString *)sec uid:(NSString *)uid {
     auto authorID=String(sec),authorUID=String(uid);
     if(authorUID=="0")authorUID.clear();
     if(_workAuthorID==authorID&&_workAuthorUID==authorUID)return;
     _workAuthorID=std::move(authorID);
     _workAuthorUID=std::move(authorUID);
-    for(auto &[parent,thread]:_replyStates){
-        thread.authorReplyTargets.clear();
-        for(const auto &reply:thread.items)[self indexAuthorReply:reply parent:parent thread:thread];
-    }
     if(!self.isViewLoaded)return;
     for(NSIndexPath *path in _table.indexPathsForVisibleRows){
         if(path.section<0||(std::size_t)path.section>=_comments.size())continue;
@@ -730,7 +710,6 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
         UITableViewCell *cell=[_table cellForRowAtIndexPath:path];
         if([cell isKindOfClass:DGCommentCell.class]){
             [(DGCommentCell *)cell setWorkAuthor:douglass::matchesAuthor(comment->authorID,comment->authorUID,_workAuthorID,_workAuthorUID)];
-            [(DGCommentCell *)cell setAuthorReplied:[self authorRepliedTo:*comment thread:replies==_replyStates.end()?nullptr:&replies->second]];
         }
     }
 }
@@ -747,6 +726,7 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
     _backdropShade.userInteractionEnabled=NO;
     [self.view addSubview:_backdropShade];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateAppearance) name:@"DGAppearanceChanged" object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(commentTextChanged) name:@"DGCommentTextChanged" object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateAppearance) name:@"DouGlassSettingsChanged" object:nil];
     self.view.clipsToBounds=YES;
     [self updateAppearance];
@@ -821,6 +801,7 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
     _coverURL=coverURL.copy;
     if(self.isViewLoaded)[self updateAppearance];
 }
+- (void)commentTextChanged {[_rowHeights removeAllObjects];[_table reloadData];}
 - (void)updateAppearance {
     const NSInteger setting=[NSUserDefaults.standardUserDefaults integerForKey:DGCommentMaterialKey];
     // Treat the former glass selection as the remaining translucent material.
@@ -1199,7 +1180,6 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
     DGReplyState *state=found==_replyStates.end()?nullptr:&found->second;
     DGCommentCell *parentCell=(DGCommentCell *)[_table cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:section]];
     [parentCell threadExpanded:state&&state->expanded loading:state&&state->loading&&!state->loaded replies:parent.replies nested:NO];
-    [parentCell setAuthorReplied:[self authorRepliedTo:parent thread:state]];
     if(state&&std::exchange(state->regrouped,false)&&state->expanded){
         [self finishReplyDrop];
         [UIView performWithoutAnimation:^{
@@ -1272,13 +1252,6 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
         DGReplyFooterCell *footer=(DGReplyFooterCell *)[_table cellForRowAtIndexPath:[NSIndexPath indexPathForRow:after-1 inSection:section]];
         if([footer isKindOfClass:DGReplyFooterCell.class])[footer loading:state->loading more:state->page.hasMore() error:state->failed count:state->items.size()];
     }
-    if(state&&state->expanded){
-        for(NSIndexPath *path in _table.indexPathsForVisibleRows){
-            if(path.section!=section||path.row<1||(std::size_t)path.row>state->rows.size())continue;
-            DGCommentCell *cell=(DGCommentCell *)[_table cellForRowAtIndexPath:path];
-            [cell setAuthorReplied:[self authorRepliedTo:state->atRow(path.row) thread:state]];
-        }
-    }
 }
 - (void)toggleReplies:(NSString *)identifier {
     DGReplyState &state=_replyStates[String(identifier)]; state.expanded=!state.expanded;
@@ -1301,11 +1274,7 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
         DGLogCommentMotion(result,YES);
         if(error) {state.failed=true;[self reloadThread:identifier];DGToast(self,error);[self advanceFocus];return;}
         state.loaded=true;
-         const auto first=DGAppendCommentPage(state.items,result);
-         for(std::size_t index=first;index<state.items.size();++index){
-             const Comment &reply=state.items[index];
-             [self indexAuthorReply:reply parent:key thread:state];
-         }
+        const auto first=DGAppendCommentPage(state.items,result);
         NSIndexPath *anchor=_table.indexPathsForVisibleRows.firstObject;
         NSString *anchorKey=anchor?[self heightKey:anchor]:nil;
         state.arrange(key);
@@ -1400,7 +1369,6 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
     __weak UIView *mentionSource=cell.contentView;
     cell.mentionAction=^(NSDictionary *mention){[weakSelf openMention:mention source:mentionSource];};
     [cell sizeContentForWidth:tableView.bounds.size.width];
-    [cell setAuthorReplied:[self authorRepliedTo:comment thread:state]];
     __weak DGCommentCell *weakCell=cell;
     cell.mediaLayoutAction=^{[weakSelf mediaLayoutChangedForCell:weakCell];};
     cell.contentView.backgroundColor=UIColor.clearColor;

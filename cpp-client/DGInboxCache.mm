@@ -67,6 +67,26 @@ BOOL DGInboxConversationUnread(NSDictionary *row){
  NSString *badge=Text(String(row[@"badge"]));
  return [row[@"unread"]boolValue]||Number(row[@"unreadCount"])>0||(badge.length&&![badge isEqualToString:@"0"]);
 }
+static NSArray *DGConversationRevision(NSDictionary *row) {
+ return @[Text(String(row[@"revision"])),Text(String(row[@"preview"])),Text(String(row[@"time"]))];
+}
+NSArray *DGInboxPreserveConversationUnread(NSArray *previous, NSArray *incoming) {
+ NSMutableDictionary *byID=[NSMutableDictionary dictionaryWithCapacity:previous.count];
+ for(NSDictionary *row in previous){NSString *key=Text(String(row[@"id"]));if(key.length)byID[key]=row;}
+ NSMutableArray *rows=[NSMutableArray arrayWithCapacity:incoming.count];
+ for(NSDictionary *row in incoming){
+  NSDictionary *old=byID[Text(String(row[@"id"]))];
+  NSMutableDictionary *next=[row mutableCopy];
+  if([old[@"localReadRevision"] isEqual:DGConversationRevision(row)]){
+   next[@"localReadRevision"]=old[@"localReadRevision"];
+   next[@"unread"]=@NO;next[@"unreadCount"]=@0;next[@"badge"]=@"";
+  }else if(DGInboxConversationUnread(old)){
+   next[@"unread"]=@YES;
+  }
+  [rows addObject:next];
+ }
+ return rows;
+}
 BOOL DGInboxHasUnread(void){
  if(DGInboxCategoryUnread(YES)||DGInboxCategoryUnread(NO))return YES;
  for(NSDictionary *row in Array(DGReadInboxCache(@"conversations")[@"items"]))
@@ -84,6 +104,6 @@ NSTimeInterval DGInboxSyncInterval(void){
 }
 void DGInboxMarkConversationRead(NSString *identifier){
  if(!identifier.length)return;NSMutableArray *rows=[Array(DGReadInboxCache(@"conversations")[@"items"])mutableCopy];
- for(NSUInteger i=0;i<rows.count;i++)if([Text(String(rows[i][@"id"]))isEqualToString:identifier]){NSMutableDictionary *row=[rows[i]mutableCopy];row[@"unread"]=@NO;row[@"unreadCount"]=@0;row[@"badge"]=@"";rows[i]=row;break;}
+ for(NSUInteger i=0;i<rows.count;i++)if([Text(String(rows[i][@"id"]))isEqualToString:identifier]){NSMutableDictionary *row=[rows[i]mutableCopy];row[@"localReadRevision"]=DGConversationRevision(row);row[@"unread"]=@NO;row[@"unreadCount"]=@0;row[@"badge"]=@"";rows[i]=row;break;}
  DGWriteInboxCache(@"conversations",@{@"items":rows});[NSNotificationCenter.defaultCenter postNotificationName:@"DGInboxUnreadChanged" object:nil];
 }

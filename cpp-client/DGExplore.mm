@@ -744,7 +744,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     CAGradientLayer *_islandBridge;
     CAShapeLayer *_islandBridgeMask,*_avatarMorphMask;
     UIColor *_avatarTopColor;
-    UIImageView *_blurredName,*_blurredStats;
+    UIImageView *_blurredStats;
     NSString *_profileBlurKey;
     UIImpactFeedbackGenerator *_avatarFeedback;
     UIImageView *_blurredAvatar;
@@ -1036,24 +1036,20 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     });
 }
 - (void)prepareProfileTextBlur {
- NSString *key=[NSString stringWithFormat:@"%@|%@|%.0f|%.0f|%ld",_name.text,_stats.text,
-                _name.bounds.size.width,_stats.bounds.size.width,(long)self.traitCollection.userInterfaceStyle];
+ NSString *key=[NSString stringWithFormat:@"%@|%.0f|%ld",_stats.text,
+                _stats.bounds.size.width,(long)self.traitCollection.userInterfaceStyle];
  if([_profileBlurKey isEqualToString:key])return;
  _profileBlurKey=key;
- NSArray<UILabel *> *labels=@[_name,_stats];
- NSArray<UIImageView *> *views=@[_blurredName,_blurredStats];
  static CIContext *context;static dispatch_once_t once;
  dispatch_once(&once,^{context=[CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO}];});
- for(NSUInteger i=0;i<labels.count;++i){
-  UILabel *source=labels[i];
-  if(source.bounds.size.width<1||source.bounds.size.height<1)continue;
+ UILabel *source=_stats;
+ if(source.bounds.size.width<1||source.bounds.size.height<1)return;
   UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc]initWithSize:source.bounds.size];
   UIImage *image=[renderer imageWithActions:^(UIGraphicsImageRendererContext *drawing){[source drawTextInRect:source.bounds];}];
   CIImage *input=[CIImage imageWithCGImage:image.CGImage];
   CIImage *blur=[input imageByApplyingGaussianBlurWithSigma:3.6];
   CGImageRef output=[context createCGImage:blur fromRect:input.extent];
-  if(output){views[i].image=[UIImage imageWithCGImage:output scale:image.scale orientation:UIImageOrientationUp];CGImageRelease(output);}
- }
+ if(output){_blurredStats.image=[UIImage imageWithCGImage:output scale:image.scale orientation:UIImageOrientationUp];CGImageRelease(output);}
 }
 - (void)updateProfileAvatar {
     if(!_profileShade||_artworkHeight<=0)return;
@@ -1161,16 +1157,13 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     _stats.transform=_followingButton.transform=CGAffineTransformMakeScale(detailScale,detailScale);
     const CGFloat textBlur=UIAccessibilityIsReduceTransparencyEnabled()?0:ease(.28,.91,motion.merge)*.85;
     if(identity>=.95)[self prepareProfileTextBlur];
-    for(NSUInteger i=0;i<2;++i){
-        UIImageView *soft=i?_blurredStats:_blurredName;
-        UILabel *sharp=i?_stats:_name;
-        const CGFloat visibility=i?1-ease(.80,1.,motion.merge):1-titleBlend;
-        soft.bounds=sharp.bounds;
-        soft.center=sharp.center;
-        soft.transform=sharp.transform;
-        soft.alpha=soft.image?visibility*textBlur:0;
-        sharp.alpha=visibility-soft.alpha;
-    }
+    const CGFloat detailsVisible=1-ease(.80,1.,motion.merge);
+    _blurredStats.bounds=_stats.bounds;
+    _blurredStats.center=_stats.center;
+    _blurredStats.transform=_stats.transform;
+    _blurredStats.alpha=_blurredStats.image?detailsVisible*textBlur:0;
+    _stats.alpha=detailsVisible-_blurredStats.alpha;
+    _name.alpha=1-titleBlend;
     _followingButton.alpha=1-ease(.80,1.,motion.merge);
     if(![_profileNavigationTitle.text isEqualToString:self.title])_profileNavigationTitle.text=self.title;
     _profileNavigationTitle.alpha=titleBlend;
@@ -1709,8 +1702,8 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
             _avatarMorphMask=[CAShapeLayer layer];
             _islandBridge.mask=_islandBridgeMask;
             [_header.layer insertSublayer:_islandBridge below:_avatar.layer];
-            _blurredName=[UIImageView new];_blurredStats=[UIImageView new];
-            for(UIImageView *blur in @[_blurredName,_blurredStats]){
+            _blurredStats=[UIImageView new];
+            for(UIImageView *blur in @[_blurredStats]){
                 blur.alpha=0;blur.userInteractionEnabled=NO;blur.accessibilityElementsHidden=YES;
                 [_header addSubview:blur];
             }
@@ -1874,7 +1867,8 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
  _stats.text=[NSString stringWithFormat:@"%@ 获赞 · %@ 粉丝",DGCount(result[@"likes"]),DGCount(result[@"followers"])];
  BOOL worksKnown=result[@"worksKnown"]?[result[@"worksKnown"]boolValue]:result[@"works"]!=nil;[_tabs setTitle:worksKnown?[NSString stringWithFormat:@"作品 %lld",Number(result[@"works"])]:@"作品" forSegmentAtIndex:0];
  [_followingButton setTitle:[NSString stringWithFormat:@"%@ 关注 ›",DGCount(result[@"following"])] forState:UIControlStateNormal];[self updateRelationship];[self publishRelationship];
- NSString *location=DGValue(result[@"location"]);_context.text=location;
+ NSString *location=DGValue(result[@"location"]);
+ _context.attributedText=[[NSAttributedString alloc]initWithString:location attributes:@{NSForegroundColorAttributeName:UIColor.systemBlueColor}];
  [self layoutHeader];
 }
 - (void)loadProfile {
@@ -2760,9 +2754,12 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
         return;
     }
     const double distance=fabs(_avatarSnapTarget-_avatarSnapStart);
-    const double duration=std::clamp(.14+distance*.00035,.16,.24);
+    const double duration=std::clamp(.21+distance*.0004,.23,.34);
     const double progress=std::clamp((clock.targetTimestamp-_avatarSnapStartedAt)/duration,0.,1.);
-    const double eased=progress*progress*(3.-2.*progress);
+    const double remaining=1.-progress;
+    const double eased=_avatarSnapTarget>0&&_avatarSnapTarget<_artworkHeight-self.view.safeAreaInsets.top
+        ?1.-remaining*remaining*((1.+.75)*remaining-.75)
+        :progress*progress*progress*(10.+progress*(-15.+6.*progress));
     const CGFloat offset=std::lerp(_avatarSnapStart,_avatarSnapTarget,eased);
     [_table setContentOffset:CGPointMake(_table.contentOffset.x,offset) animated:NO];
     if(progress>=1.){

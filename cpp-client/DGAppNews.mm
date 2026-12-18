@@ -19,6 +19,8 @@ NSString *const ReleasesAPI=@"https://api.github.com/repos/yc2334756386-tech/Dou
 NSString *const ReleasesPage=@"https://github.com/yc2334756386-tech/DouGlass/releases";
 NSString *const CacheKey=@"douglass.news.content";
 NSString *const SeenAnnouncement=@"douglass.news.seenAnnouncement";
+NSString *const ProjectURL=@"https://github.com/yc2334756386-tech/DouGlass";
+NSString *const ProjectPromptPending=@"douglass.news.projectPromptPending";
 
 NSString *StringValue(id value) {
     return [value isKindOfClass:NSString.class]?value:@"";
@@ -228,12 +230,20 @@ static NSString *NewsHTML(NSString *body, NSString *message, BOOL compact, BOOL 
 @property(nonatomic,copy) NSString *body,*message,*download,*acknowledgement;
 @property(nonatomic,copy) dispatch_block_t didDismiss;
 @property(nonatomic,strong) NSURL *baseURL;
-@property(nonatomic) BOOL updatePrompt,announcement;
+@property(nonatomic) BOOL updatePrompt,announcement,projectPrompt;
 @end
 
 @implementation DGNewsPage {
     WKWebView *_webView;
     BOOL _initialLoad,_closing;
+}
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    if(!self.announcement||!animated||UIAccessibilityIsReduceMotionEnabled())return;
+    self.view.alpha=0;
+    self.view.transform=CGAffineTransformMakeTranslation(0,16);
+    [UIView animateWithDuration:.34 delay:0 options:UIViewAnimationOptionCurveEaseOut|UIViewAnimationOptionBeginFromCurrentState
+        animations:^{self.view.alpha=1;self.view.transform=CGAffineTransformIdentity;} completion:nil];
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -295,7 +305,7 @@ static NSString *NewsHTML(NSString *body, NSString *message, BOOL compact, BOOL 
     UIButton *close=[UIButton buttonWithConfiguration:closeStyle primaryAction:nil];
     [close addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
     UIButtonConfiguration *downloadStyle=[UIButtonConfiguration filledButtonConfiguration];
-    downloadStyle.title=@"前往下载";
+    downloadStyle.title=self.projectPrompt?@"前往项目主页":@"前往下载";
     downloadStyle.titleTextAttributesTransformer=actionText;
     downloadStyle.cornerStyle=UIButtonConfigurationCornerStyleCapsule;
     UIButton *download=[UIButton buttonWithConfiguration:downloadStyle primaryAction:nil];
@@ -305,6 +315,21 @@ static NSString *NewsHTML(NSString *body, NSString *message, BOOL compact, BOOL 
     actions.spacing=10;
 
     UIStackView *content=[[UIStackView alloc]initWithArrangedSubviews:@[title,message,_webView,actions]];
+    if(self.projectPrompt){
+        UIImageView *star=[[UIImageView alloc]initWithImage:[UIImage systemImageNamed:@"star.fill"]];
+        star.tintColor=UIColor.systemYellowColor;
+        star.contentMode=UIViewContentModeScaleAspectFit;
+        [star.heightAnchor constraintEqualToConstant:42].active=YES;
+        [content insertArrangedSubview:star atIndex:0];
+        if(!UIAccessibilityIsReduceMotionEnabled()){
+            CAKeyframeAnimation *jump=[CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+            jump.values=@[@1,@1.24,@.94,@1.08,@1,@1];
+            jump.keyTimes=@[@0,@.18,@.36,@.52,@.65,@1];
+            jump.duration=1.8;
+            jump.repeatCount=HUGE_VALF;
+            [star.layer addAnimation:jump forKey:@"project.star"];
+        }
+    }
     content.axis=UILayoutConstraintAxisVertical;
     content.spacing=8;
     [content setCustomSpacing:14 afterView:message];
@@ -575,7 +600,8 @@ BOOL DGAppNewsIsPresented(void) {
 BOOL DGHasPendingAnnouncement(void) {
     DGNewsStore *store=News();
     NSString *fingerprint=Fingerprint(StringValue(store.content[@"announcement"]));
-    return fingerprint.length&&![fingerprint isEqualToString:[NSUserDefaults.standardUserDefaults stringForKey:SeenAnnouncement]];
+    NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
+    return [prefs boolForKey:ProjectPromptPending]||(fingerprint.length&&![fingerprint isEqualToString:[prefs stringForKey:SeenAnnouncement]]);
 }
 BOOL DGHasAppUpdate(void) {
     return IsUpdate(StringValue(News().content[@"tag"]));
@@ -586,11 +612,38 @@ static BOOL PresentPage(UIViewController *host,DGNewsPage *page) {
     store.page=page;
     __weak DGNewsStore *weakStore=store;
     page.didDismiss=^{weakStore.page=nil;};
-    page.modalPresentationStyle=page.updatePrompt?UIModalPresentationOverFullScreen:UIModalPresentationFullScreen;
+    page.modalPresentationStyle=(page.updatePrompt||page.announcement)?UIModalPresentationOverFullScreen:UIModalPresentationFullScreen;
     page.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
     [NSNotificationCenter.defaultCenter postNotificationName:DGAppNewsWillPresent object:nil];
     [host presentViewController:page animated:YES completion:nil];
     return YES;
+}
+void DGPrepareProjectPrompt(BOOL firstInstall) {
+    NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
+    if(![prefs objectForKey:ProjectPromptPending])[prefs setBool:firstInstall forKey:ProjectPromptPending];
+}
+void DGOpenProjectPage(void) {
+    [UIApplication.sharedApplication openURL:[NSURL URLWithString:ProjectURL] options:@{} completionHandler:nil];
+}
+static BOOL PresentProjectPrompt(UIViewController *host) {
+    DGNewsPage *page=[DGNewsPage new];
+    page.updatePrompt=YES;
+    page.projectPrompt=YES;
+    page.title=@"给 Dou Lite 点个 Star 吧";
+    page.body=@"如果你喜欢 Dou Lite，可以在 GitHub 项目主页点亮一颗星。";
+    page.download=ProjectURL;
+    return PresentPage(host,page);
+}
+void DGPreviewProjectPrompt(UIViewController *host) {
+    PresentProjectPrompt(host);
+}
+void DGPreviewAnnouncement(UIViewController *host) {
+    DGNewsPage *page=[DGNewsPage new];
+    page.announcement=YES;
+    page.body=StringValue(News().content[@"announcement"]);
+    if(!page.body.length)page.body=@"这是一条测试公告。";
+    page.baseURL=[NSURL URLWithString:StringValue(News().content[@"announcementBase"])];
+    PresentPage(host,page);
 }
 static BOOL PresentAnnouncement(UIViewController *host) {
     NSString *body=StringValue(News().content[@"announcement"]);
@@ -643,7 +696,17 @@ void DGStopAppNews(void) {
 }
 BOOL DGPresentAppNewsIfNeeded(UIViewController *host) {
     if(News().page||!CanPresent(host))return NO;
+    NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
+    if([prefs boolForKey:ProjectPromptPending]&&PresentProjectPrompt(host)){
+        [prefs setBool:NO forKey:ProjectPromptPending];
+        return YES;
+    }
     return PresentAnnouncement(host);
+}
+static NSString *CurrentVersionNotes(NSString *notes) {
+    NSRange footer=[notes rangeOfString:@"(?m)^#{1,6}[ \\t]+安装[^\\r\\n]*$" options:NSRegularExpressionSearch];
+    return footer.location==NSNotFound?notes:
+        [[notes substringToIndex:footer.location] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
 }
 void DGShowCurrentChangelog(UIViewController *host) {
     if(!CanPresent(host))return;
@@ -662,7 +725,7 @@ void DGShowCurrentChangelog(UIViewController *host) {
         DGNewsPage *page=[DGNewsPage new];
         page.title=[@"更新日志 " stringByAppendingString:version];
         page.message=notes.length?nil:@"暂时没有当前版本的更新日志";
-        page.body=notes;
+        page.body=CurrentVersionNotes(notes);
         page.baseURL=baseURL;
         PresentPage(visible,page);
     };

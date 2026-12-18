@@ -3,6 +3,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #import "DGDiagnostics.h"
+#include <algorithm>
 @interface DGTransitionClock:NSObject
 @property(nonatomic,strong) CADisplayLink *link;
 @property(nonatomic) CFTimeInterval last,maxGap;
@@ -127,7 +128,10 @@ void DGConfigureSearchTransition(UIViewController *controller,UIView *source,UIV
 @interface DGNavigationController()<UIGestureRecognizerDelegate>
 @end
 @implementation DGNavigationController{
- UIScreenEdgePanGestureRecognizer *_rootBack;
+ UIScreenEdgePanGestureRecognizer *_rootBack,*_rightBack;
+ CAShapeLayer *_rightBackSurface;
+ UIImageView *_rightBackArrow;
+ CGFloat _rightBackPeak;
 }
 - (void)trackTransition:(uint64_t)priority started:(CFTimeInterval)started operation:(NSString *)operation{
  id<UIViewControllerTransitionCoordinator> transition=self.transitionCoordinator;if(!transition){DGEndAnimationPriority(priority);return;}
@@ -141,11 +145,24 @@ void DGConfigureSearchTransition(UIViewController *controller,UIView *source,UIV
 - (void)viewDidLoad{
  [super viewDidLoad];DGStyleSurface(self.view,NO,1);self.navigationBar.tintColor=UIColor.labelColor;self.interactivePopGestureRecognizer.enabled=YES;self.interactivePopGestureRecognizer.delegate=self;
  _rootBack=[[UIScreenEdgePanGestureRecognizer alloc]initWithTarget:self action:@selector(rootBack:)];_rootBack.edges=UIRectEdgeLeft;_rootBack.delegate=self;[self.view addGestureRecognizer:_rootBack];
+ _rightBack=[[UIScreenEdgePanGestureRecognizer alloc]initWithTarget:self action:@selector(rightBack:)];_rightBack.edges=UIRectEdgeRight;_rightBack.delegate=self;[self.view addGestureRecognizer:_rightBack];
+ _rightBackSurface=[CAShapeLayer layer];
+ _rightBackArrow=[[UIImageView alloc]initWithImage:[UIImage systemImageNamed:@"chevron.left"]];
+ _rightBackArrow.tintColor=UIColor.whiteColor;
+ _rightBackArrow.contentMode=UIViewContentModeCenter;
+ _rightBackArrow.userInteractionEnabled=NO;
 }
 - (UIViewController *)childViewControllerForStatusBarStyle{return self.topViewController;}
 - (UIViewController *)childViewControllerForStatusBarHidden{return self.topViewController;}
 - (void)traitCollectionDidChange:(UITraitCollection *)previous{[super traitCollectionDidChange:previous];if([previous hasDifferentColorAppearanceComparedToTraitCollection:self.traitCollection])[self setNeedsStatusBarAppearanceUpdate];}
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture{
+ if(gesture==_rightBack){
+  if(![NSUserDefaults.standardUserDefaults boolForKey:@"douglass.navigation.rightBack"])return NO;
+  CGPoint velocity=[_rightBack velocityInView:self.view];
+  if(velocity.x>=-fabs(velocity.y))return NO;
+  if(self.viewControllers.count==1)return DGCanSwipeToDismissNavigationRoot(self);
+  return [self gestureRecognizerShouldBegin:self.interactivePopGestureRecognizer];
+ }
  if(gesture==_rootBack){
   return [objc_getAssociatedObject(self,DGPageKey)isKindOfClass:DGPageTransition.class]&&
       DGCanSwipeToDismissNavigationRoot(self);
@@ -158,6 +175,46 @@ void DGConfigureSearchTransition(UIViewController *controller,UIView *source,UIV
  if(self.modalInPresentation||top.modalInPresentation)return NO;
  if([top conformsToProtocol:@protocol(DGInPageBack)]&&[(id<DGInPageBack>)top dgHasPreviousPage])return NO;
  return self.viewControllers.count>1;
+}
+- (void)rightBack:(UIScreenEdgePanGestureRecognizer *)gesture{
+ const CGFloat distance=MAX(0,-[gesture translationInView:self.view].x);
+ const CGFloat threshold=MIN(96,self.view.bounds.size.width*.25);
+ if(gesture.state==UIGestureRecognizerStateBegan){
+  _rightBackPeak=0;
+  [self.view.layer addSublayer:_rightBackSurface];
+  [self.view addSubview:_rightBackArrow];
+ }
+ if(gesture.state==UIGestureRecognizerStateBegan||gesture.state==UIGestureRecognizerStateChanged){
+  if(_rightBackPeak<threshold&&distance>=threshold)DGHaptic();
+  _rightBackPeak=MAX(_rightBackPeak,distance);
+  const CGFloat reveal=MIN(1,distance/MAX(1,threshold));
+  const CGFloat width=48*reveal,right=CGRectGetMaxX(self.view.bounds);
+  const CGFloat center=std::clamp([gesture locationInView:self.view].y,44.,MAX(44.,CGRectGetMaxY(self.view.bounds)-44.));
+  UIBezierPath *shape=[UIBezierPath bezierPath];
+  [shape moveToPoint:CGPointMake(right,center-43)];
+  [shape addQuadCurveToPoint:CGPointMake(right-width,center) controlPoint:CGPointMake(right-width,center-32)];
+  [shape addQuadCurveToPoint:CGPointMake(right,center+43) controlPoint:CGPointMake(right-width,center+32)];
+  [shape closePath];
+  [CATransaction begin];[CATransaction setDisableActions:YES];
+  _rightBackSurface.path=shape.CGPath;
+  _rightBackSurface.fillColor=[UIColor colorWithWhite:.1 alpha:.82].CGColor;
+  [CATransaction commit];
+  _rightBackArrow.center=CGPointMake(right-width*.50,center);
+  _rightBackArrow.bounds=CGRectMake(0,0,26,32);
+  _rightBackArrow.alpha=reveal;
+  return;
+ }
+ [_rightBackSurface removeFromSuperlayer];[_rightBackArrow removeFromSuperview];
+ if(gesture.state!=UIGestureRecognizerStateEnded||distance<threshold||
+    _rightBackPeak-distance>14||[gesture velocityInView:self.view].x>100)return;
+ if(self.viewControllers.count>1){[self popViewControllerAnimated:YES];return;}
+ if(DGCanSwipeToDismissNavigationRoot(self)){
+  UIViewController *page=self.topViewController;
+  [self dismissViewControllerAnimated:YES completion:^{
+   if(!self.presentingViewController&&[page respondsToSelector:@selector(dgDidReturnToPreviousPage)])
+    [(id<DGInPageBack>)page dgDidReturnToPreviousPage];
+  }];
+ }
 }
 - (void)viewDidLayoutSubviews {
  [super viewDidLayoutSubviews];

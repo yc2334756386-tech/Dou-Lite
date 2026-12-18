@@ -1,5 +1,6 @@
 #pragma once
 #import <UIKit/UIKit.h>
+NSArray *DGInboxPreserveConversationUnread(NSArray *previous, NSArray *incoming);
 NSDictionary *DGReadInboxCache(NSString *key);
 void DGWriteInboxCache(NSString *key,NSDictionary *payload);
 void DGClearInboxCache(void);

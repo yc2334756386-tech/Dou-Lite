@@ -34,9 +34,10 @@ void RecommendationRefill::complete(std::size_t added, bool blocked) noexcept {
     consecutiveMisses_ = added ? 0 : std::min(5u, consecutiveMisses_ + 1);
     blocked_ = blocked;
 }
-std::optional<unsigned> RecommendationRefill::delayMilliseconds(std::size_t ahead, bool more) const noexcept {
-    const std::size_t refillThreshold = consecutiveMisses_ >= 3 ? 3 : 16;
-    if (blocked_ || ahead > refillThreshold) return std::nullopt;
+std::optional<unsigned> RecommendationRefill::delayMilliseconds(std::size_t ahead, bool more) noexcept {
+    if (ahead >= 50) filling_=false;
+    else if (ahead <= 25) filling_=true;
+    if (blocked_ || !filling_) return std::nullopt;
     if (more && consecutiveMisses_ == 0) return 0;
     return 500u << (consecutiveMisses_ ? consecutiveMisses_ - 1 : 0);
 }

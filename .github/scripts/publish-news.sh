@@ -4,6 +4,12 @@ set -euo pipefail
 site="$RUNNER_TEMP/douglass-pages"
 origin="https://$NEWS_DOMAIN"
 mkdir -p "$site/releases" "$site/downloads"
+if [[ -f docs/announcement.md ]]; then
+  jq -n --rawfile body docs/announcement.md '{body:$body}' > "$site/announcement.json"
+else
+  printf '{"body":""}\n' > "$site/announcement.json"
+fi
+
 releases=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100")
 latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')
 while IFS= read -r release; do

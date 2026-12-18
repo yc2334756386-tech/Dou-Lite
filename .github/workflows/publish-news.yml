@@ -1,9 +1,10 @@
-name: Publish DouGlass downloads
+name: Publish DouGlass on Cloudflare
 
 on:
   push:
     branches: [main]
     paths:
+      - docs/announcement.md
       - .github/workflows/publish-news.yml
       - .github/scripts/publish-news.sh
   release:
@@ -28,7 +29,7 @@ jobs:
         with:
           ref: main
           persist-credentials: false
-      - name: Prepare the releases
+      - name: Prepare the announcement and releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/publish-news.sh

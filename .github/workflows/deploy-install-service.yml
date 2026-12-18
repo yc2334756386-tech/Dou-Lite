@@ -70,11 +70,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          umask 077
-          file=$(mktemp)
-          trap 'rm -f "$file"' EXIT
-          jq -n '{UPLOAD_CODE:env.UPLOAD_CODE}' > "$file"
-          npx --yes wrangler@4.54.0 deploy --secrets-file "$file"
+          npx --yes wrangler@4.54.0 deploy
+          printf '%s' "$UPLOAD_CODE" | npx --yes wrangler@4.54.0 secret put UPLOAD_CODE
       - name: Verify installation endpoint
         shell: bash
         run: |

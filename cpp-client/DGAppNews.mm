@@ -20,7 +20,7 @@ NSString *const ReleasesPage=@"https://github.com/yc2334756386-tech/DouGlass/rel
 NSString *const CacheKey=@"douglass.news.content";
 NSString *const SeenAnnouncement=@"douglass.news.seenAnnouncement";
 NSString *const ProjectURL=@"https://github.com/yc2334756386-tech/DouGlass";
-NSString *const ProjectPromptPending=@"douglass.news.projectPromptPending";
+BOOL ProjectPromptPending=NO;
 
 NSString *StringValue(id value) {
     return [value isKindOfClass:NSString.class]?value:@"";
@@ -601,7 +601,7 @@ BOOL DGHasPendingAnnouncement(void) {
     DGNewsStore *store=News();
     NSString *fingerprint=Fingerprint(StringValue(store.content[@"announcement"]));
     NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
-    return [prefs boolForKey:ProjectPromptPending]||(fingerprint.length&&![fingerprint isEqualToString:[prefs stringForKey:SeenAnnouncement]]);
+    return ProjectPromptPending||(fingerprint.length&&![fingerprint isEqualToString:[prefs stringForKey:SeenAnnouncement]]);
 }
 BOOL DGHasAppUpdate(void) {
     return IsUpdate(StringValue(News().content[@"tag"]));
@@ -619,8 +619,7 @@ static BOOL PresentPage(UIViewController *host,DGNewsPage *page) {
     return YES;
 }
 void DGPrepareProjectPrompt(BOOL firstInstall) {
-    NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
-    if(![prefs objectForKey:ProjectPromptPending])[prefs setBool:firstInstall forKey:ProjectPromptPending];
+    ProjectPromptPending=firstInstall;
 }
 void DGOpenProjectPage(void) {
     [UIApplication.sharedApplication openURL:[NSURL URLWithString:ProjectURL] options:@{} completionHandler:nil];
@@ -696,9 +695,8 @@ void DGStopAppNews(void) {
 }
 BOOL DGPresentAppNewsIfNeeded(UIViewController *host) {
     if(News().page||!CanPresent(host))return NO;
-    NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
-    if([prefs boolForKey:ProjectPromptPending]&&PresentProjectPrompt(host)){
-        [prefs setBool:NO forKey:ProjectPromptPending];
+    if(ProjectPromptPending&&PresentProjectPrompt(host)){
+        ProjectPromptPending=NO;
         return YES;
     }
     return PresentAnnouncement(host);

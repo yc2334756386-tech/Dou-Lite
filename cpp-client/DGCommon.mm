@@ -108,6 +108,12 @@ void DGHaptic(void){dispatch_async(dispatch_get_main_queue(),^{static CFTimeInte
     animation.beginTime=[self.layer convertTime:_animationClock fromLayer:nil]-_animationElapsed;
     [self.layer addAnimation:animation forKey:FrameAnimationKey];
 }
+- (void)showDraftImage:(DGDecodedImage *)decoded {
+    _decoded=decoded;
+    _animationElapsed=0;
+    self.image=decoded.poster;
+    [self updateFrameAnimation];
+}
 - (void)commitImage:(DGDecodedImage *)decoded source:(NSString *)url generation:(NSUInteger)load{
     if(load!=_loadGeneration||![_source isEqualToString:url])return;
     if(self.lowPriority&&DGAnimationPriorityActive()){

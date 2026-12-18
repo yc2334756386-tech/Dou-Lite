@@ -72,7 +72,16 @@
     const text=clean(raw);const parts=province||city?[province,city]:[text];if(text&&city&&!province)parts.unshift(text);
     return [...new Set(parts.filter(Boolean))].join('·').replace(/\s*[|/，,、·]\s*/g,'·').replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g,'$1·').replace(/^(.+?(?:省|自治区|特别行政区))(.+(?:市|州|地区))$/,'$1·$2');
   };
-  const loadEmojis=()=>emojiLoading||(emojiLoading=get('/aweme/v1/web/emoji/list/',{}).then(data=>{for(const value of data.emoji_list||[]){const url=first(value.emoji_url);if(value.display_name&&url)emojiCatalog[value.display_name]=url;}}).catch(()=>{}));
+  const emojiItems=data=>(data.emoji_list||[]).flatMap(value=>{
+    const name=value?.display_name,url=first(value?.emoji_url);
+    if(typeof name!=='string'||!name||!url)return [];
+    return [{name:name.startsWith('[')?name:'['+name+']',url,hidden:!!value.hide}];
+  });
+  const loadEmojis=()=>emojiLoading||(emojiLoading=get('/aweme/v1/web/emoji/list/',{}).then(data=>{
+    const items=emojiItems(data);
+    for(const {name,url} of items)emojiCatalog[name]=url;
+    return items;
+  }).catch(error=>{emojiLoading=null;return []; }));
   const user=value=>{
     value=value||{};
     const uid=id(value.uid||value.id_str||value.id);
@@ -437,7 +446,7 @@
         const data=await post('/aweme/v1/web/comment/publish',{app_name:'aweme',enter_from:'video_detail',previous_page:'video_detail'},body.toString(),{strict:true});
         if(!id(data.comment?.cid_str??data.comment?.cid))throw new Error('平台未返回评论，请刷新核对');
         if(operation==='noticeReply')return {ok:true};
-        return {ok:true,commentPayload:{comments:[{...data.comment,reply_to_reply_id:data.comment.reply_to_reply_id??target}]}};
+        return {ok:true,commentPayload:{comments:[{...data.comment,reply_to_reply_id:data.comment.reply_to_reply_id??target}]},commentEmojis:emojiCatalog};
       }
       if(operation==='commentDigg'){
         if(!validID(params.id)||!validID(params.cid))
@@ -554,7 +563,7 @@
         try{await post(operation==='digg'?'/aweme/v1/web/commit/item/digg/':'/aweme/v1/web/commit/item/collect/',query,'',{strict:true});return {ok:true,added:value==='1'};}catch(error){if(error.verificationRequired)throw error;let state=null;try{await delay(500);state=await inspect();}catch(check){if(check.verificationRequired)throw check;}if(state===(value==='1'))return {ok:true,added:value==='1',verified:true};if(operation==='favorite'&&state!==null){try{await post('/aweme/v1/web/aweme/collect/',query,'',{strict:true});return {ok:true,added:value==='1'};}catch(fallback){if(fallback.verificationRequired)throw fallback;await delay(700);if(await inspect()===(value==='1'))return {ok:true,added:value==='1',verified:true};}}throw error;}
       }
       if(operation==='emoji'){
-        const data=await get('/aweme/v1/web/emoji/list/',{});return {items:(data.emoji_list||[]).filter(value=>value&&value.display_name&&!value.hide).map(value=>({name:value.display_name,url:first(value.emoji_url)})).filter(value=>value.url)};
+        return {items:(await loadEmojis()).filter(value=>!value.hidden)};
       }
       return {error:'暂不支持此操作'};
     }catch(error){return {error:String(error.message||'请求失败'),verificationRequired:!!error.verificationRequired,authenticationExpired:!!error.authenticationExpired,

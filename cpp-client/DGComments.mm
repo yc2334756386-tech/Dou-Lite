@@ -5,9 +5,9 @@
 #import "DGAnimation.h"
 #import "DGPreferences.h"
 #import "DGCommentUpload.h"
+#import "DGImagePipeline.h"
 #import "DGFeedCache.h"
-#import <PhotosUI/PhotosUI.h>
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import "TZImagePickerController.h"
 #import <objc/runtime.h>
 #include <unordered_map>
 #include "InteractionState.hpp"
@@ -213,7 +213,7 @@ static void DGLogCommentMotion(NSDictionary *result, BOOL replies) {
     [self setNeedsDisplay];
 }
 - (void)openMention:(UITapGestureRecognizer *)gesture {
-    if(!_layout||!_storage.length||!self.openMentionAction)return;
+    if(!_layout||!_storage.length){if(self.replyAction)self.replyAction();return;}
     [self layoutHeightAtWidth:self.bounds.size.width];
     CGPoint point=[gesture locationInView:self];
     if(!CGRectContainsPoint([_layout usedRectForTextContainer:_container],point))return;
@@ -294,7 +294,7 @@ static UIColor *DGReplyLinkColor(void) {
 - (void)showDelete:(BOOL)own enabled:(BOOL)enabled;
 @end
 @implementation DGCommentCell {
-    UIButton *_commentLike,*_composeReplyButton,*_deleteButton;
+    UIButton *_commentLike,*_deleteButton;
     DGImage *_avatar;
     CAShapeLayer *_threadPath;
     BOOL _lineAbove,_lineBelow;
@@ -346,18 +346,12 @@ static UIColor *DGReplyLinkColor(void) {
         _commentLike=[UIButton buttonWithType:UIButtonTypeSystem];
         [_commentLike addTarget:self action:@selector(tapLike) forControlEvents:UIControlEventTouchUpInside];
         [_commentLike setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-        _composeReplyButton=[UIButton buttonWithType:UIButtonTypeSystem];
-        [_composeReplyButton setTitle:@"回复" forState:UIControlStateNormal];
-        _composeReplyButton.titleLabel.font=[UIFont systemFontOfSize:11];
-        _composeReplyButton.tintColor=UIColor.secondaryLabelColor;
-        [_composeReplyButton addTarget:self action:@selector(tapComposeReply) forControlEvents:UIControlEventTouchUpInside];
-        [_composeReplyButton setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         _deleteButton=Symbol(@"trash",self,@selector(tapDelete));
-        [_deleteButton setPreferredSymbolConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12] forImageInState:UIControlStateNormal];
+        [_deleteButton setImage:[UIImage systemImageNamed:@"trash" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:10]] forState:UIControlStateNormal];
         _deleteButton.tintColor=UIColor.secondaryLabelColor;
         _deleteButton.accessibilityLabel=@"删除评论";
         _deleteButton.hidden=YES;
-        UIStackView *metadata=[[UIStackView alloc]initWithArrangedSubviews:@[_meta,_commentLike,_deleteButton,_composeReplyButton,[UIView new]]];
+        UIStackView *metadata=[[UIStackView alloc]initWithArrangedSubviews:@[_meta,_commentLike,_deleteButton,[UIView new]]];
         metadata.spacing=8;
         metadata.alignment=UIStackViewAlignmentCenter;
         [_meta setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
@@ -703,17 +697,25 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
     return links.copy;
 }
 
-@interface DGComments () <UITableViewDataSource,UITableViewDelegate,UIGestureRecognizerDelegate,PHPickerViewControllerDelegate>
+@interface DGComments () <UITableViewDataSource,UITableViewDelegate,UIGestureRecognizerDelegate>
 @end
-static void LoadCommentPhotos(NSArray<PHPickerResult *> *picks,NSUInteger index,NSMutableArray<DGCommentPhoto *> *photos,
+static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutableArray<DGCommentPhoto *> *photos,
                               void (^completion)(NSArray<DGCommentPhoto *> *)) {
     if(index>=picks.count){completion(photos.copy);return;}
-    [picks[index].itemProvider loadFileRepresentationForTypeIdentifier:UTTypeImage.identifier
-        completionHandler:^(NSURL *url,NSError *error){
-            DGCommentPhoto *photo=error?nil:DGReadCommentPhoto(url);
-            dispatch_async(dispatch_get_main_queue(),^{
-                if(photo)[photos addObject:photo];
-                LoadCommentPhotos(picks,index+1,photos,completion);
+    PHImageRequestOptions *options=[PHImageRequestOptions new];
+    options.networkAccessAllowed=YES;
+    options.deliveryMode=PHImageRequestOptionsDeliveryModeHighQualityFormat;
+    NSString *suffix=[PHAssetResource assetResourcesForAsset:picks[index]].firstObject.originalFilename.pathExtension.lowercaseString;
+    options.version=[suffix isEqualToString:@"gif"]?PHImageRequestOptionsVersionOriginal:PHImageRequestOptionsVersionCurrent;
+    [[PHImageManager defaultManager] requestImageDataAndOrientationForAsset:picks[index] options:options
+        resultHandler:^(NSData *data,NSString *type,CGImagePropertyOrientation orientation,NSDictionary *info){
+            if([info[PHImageResultIsDegradedKey] boolValue])return;
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+                DGCommentPhoto *photo=DGReadCommentPhoto(data);
+                dispatch_async(dispatch_get_main_queue(),^{
+                    if(photo)[photos addObject:photo];
+                    LoadCommentPhotos(picks,index+1,photos,completion);
+                });
             });
         }];
 }
@@ -732,7 +734,13 @@ static void LoadCommentPhotos(NSArray<PHPickerResult *> *picks,NSUInteger index,
     UITableView *_table;
     UIVisualEffectView *_composer;
     UITextField *_commentInput;
-    UIButton *_commentSend,*_cancelReply,*_commentPhoto;
+    UIButton *_commentSend,*_cancelReply,*_commentPhoto,*_commentEmoji;
+    UITapGestureRecognizer *_dismissComposerTap;
+    UIScrollView *_emojiTray;
+    UIStackView *_emojiRows;
+    NSLayoutConstraint *_emojiHeight;
+    BOOL _loadingEmojis,_wantsEmojis;
+    CGFloat _composerCoveredHeight;
     NSString *_composeParent,*_composeTarget;
     NSString *_viewerUID,*_viewerSec;
     NSMutableSet<NSString *> *_ownPublished,*_pendingDeletes;
@@ -876,7 +884,31 @@ static void LoadCommentPhotos(NSArray<PHPickerResult *> *picks,NSUInteger index,
     }
 }
 - (void)installComposer {
+    _dismissComposerTap=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(tapOutsideComposer)];
+    _dismissComposerTap.delegate=self;
+    [self.view addGestureRecognizer:_dismissComposerTap];
     _composer=Glass(22);
+    DGUnstyleGlass(_composer);
+    _composer.contentView.backgroundColor=UIColor.clearColor;
+    if(@available(iOS 26.0,*)){
+        UIGlassEffect *glass=[UIGlassEffect effectWithStyle:UIGlassEffectStyleClear];
+        glass.interactive=YES;
+        _composer.effect=glass;
+        UIScrollEdgeElementContainerInteraction *edge=[UIScrollEdgeElementContainerInteraction new];
+        edge.edge=UIRectEdgeBottom;
+        edge.scrollView=_table;
+        [_composer addInteraction:edge];
+        _table.bottomEdgeEffect.style=UIScrollEdgeEffectStyle.softStyle;
+    }
+    _emojiTray=[UIScrollView new];
+    _emojiTray.hidden=YES;
+    _emojiTray.translatesAutoresizingMaskIntoConstraints=NO;
+    _emojiRows=[UIStackView new];
+    _emojiRows.axis=UILayoutConstraintAxisVertical;
+    _emojiRows.spacing=6;
+    _emojiRows.translatesAutoresizingMaskIntoConstraints=NO;
+    [_emojiTray addSubview:_emojiRows];
+    [self.view addSubview:_emojiTray];
     _composer.translatesAutoresizingMaskIntoConstraints=NO;
     [self.view addSubview:_composer];
     _commentInput=[UITextField new];
@@ -884,6 +916,7 @@ static void LoadCommentPhotos(NSArray<PHPickerResult *> *picks,NSUInteger index,
     _commentInput.font=[UIFont systemFontOfSize:14];
     _commentInput.returnKeyType=UIReturnKeySend;
     [_commentInput addTarget:self action:@selector(sendComment) forControlEvents:UIControlEventEditingDidEndOnExit];
+    [_commentInput addTarget:self action:@selector(hideCommentEmojis) forControlEvents:UIControlEventEditingDidBegin];
     _commentSend=Symbol(@"arrow.up.circle.fill",self,@selector(sendComment));
     _commentSend.accessibilityLabel=@"发送评论";
     _cancelReply=Symbol(@"xmark.circle.fill",self,@selector(cancelComposeReply));
@@ -891,6 +924,11 @@ static void LoadCommentPhotos(NSArray<PHPickerResult *> *picks,NSUInteger index,
     _cancelReply.hidden=YES;
     _commentPhoto=Symbol(@"photo.on.rectangle",self,@selector(pickCommentPhoto));
     _commentPhoto.accessibilityLabel=@"添加评论图片";
+    _commentEmoji=Symbol(@"face.smiling",self,@selector(toggleCommentEmojis));
+    _commentEmoji.accessibilityLabel=@"抖音表情";
+    UIImageSymbolConfiguration *toolSize=[UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightMedium];
+    [_commentPhoto setImage:[UIImage systemImageNamed:@"photo.on.rectangle" withConfiguration:toolSize] forState:UIControlStateNormal];
+    [_commentEmoji setImage:[UIImage systemImageNamed:@"face.smiling" withConfiguration:toolSize] forState:UIControlStateNormal];
     _photoDrafts=[NSMutableArray array];
     _photoStrip=[UIScrollView new];
     _photoStrip.hidden=YES;
@@ -899,7 +937,7 @@ static void LoadCommentPhotos(NSArray<PHPickerResult *> *picks,NSUInteger index,
     _photoPreviews.spacing=8;
     _photoPreviews.translatesAutoresizingMaskIntoConstraints=NO;
     [_photoStrip addSubview:_photoPreviews];
-    UIStackView *controls=[[UIStackView alloc]initWithArrangedSubviews:@[_commentInput,_cancelReply,_commentPhoto,_commentSend]];
+    UIStackView *controls=[[UIStackView alloc]initWithArrangedSubviews:@[_commentInput,_cancelReply,_commentPhoto,_commentEmoji,_commentSend]];
     controls.alignment=UIStackViewAlignmentCenter;
     controls.spacing=4;
     UIStackView *content=[[UIStackView alloc]initWithArrangedSubviews:@[_photoStrip,controls]];
@@ -908,17 +946,26 @@ static void LoadCommentPhotos(NSArray<PHPickerResult *> *picks,NSUInteger index,
     [_composer.contentView addSubview:content];
     _table.translatesAutoresizingMaskIntoConstraints=NO;
     _composerHeight=[_composer.heightAnchor constraintEqualToConstant:44];
+    _emojiHeight=[_emojiTray.heightAnchor constraintEqualToConstant:0];
     NSLayoutConstraint *stripHeight=[_photoStrip.heightAnchor constraintEqualToConstant:56];
     stripHeight.priority=UILayoutPriorityRequired-1;
     [NSLayoutConstraint activateConstraints:@[
         [_composer.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:12],
         [_composer.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-12],
-        [_composer.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-4],
-        _composerHeight,stripHeight,
+        [_composer.bottomAnchor constraintEqualToAnchor:_emojiTray.topAnchor constant:-4],
+        _composerHeight,stripHeight,_emojiHeight,
         [_table.topAnchor constraintEqualToAnchor:self.view.topAnchor constant:_parent.length?77:111],
         [_table.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [_table.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [_table.bottomAnchor constraintEqualToAnchor:_composer.topAnchor],
+        [_table.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor],
+        [_emojiTray.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [_emojiTray.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [_emojiTray.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor],
+        [_emojiRows.leadingAnchor constraintEqualToAnchor:_emojiTray.contentLayoutGuide.leadingAnchor constant:14],
+        [_emojiRows.trailingAnchor constraintEqualToAnchor:_emojiTray.contentLayoutGuide.trailingAnchor constant:-14],
+        [_emojiRows.topAnchor constraintEqualToAnchor:_emojiTray.contentLayoutGuide.topAnchor constant:8],
+        [_emojiRows.bottomAnchor constraintEqualToAnchor:_emojiTray.contentLayoutGuide.bottomAnchor constant:-8],
+        [_emojiRows.widthAnchor constraintEqualToAnchor:_emojiTray.frameLayoutGuide.widthAnchor constant:-28],
         [content.leadingAnchor constraintEqualToAnchor:_composer.contentView.leadingAnchor constant:14],
         [content.trailingAnchor constraintEqualToAnchor:_composer.contentView.trailingAnchor constant:-6],
         [content.topAnchor constraintEqualToAnchor:_composer.contentView.topAnchor],
@@ -930,8 +977,79 @@ static void LoadCommentPhotos(NSArray<PHPickerResult *> *picks,NSUInteger index,
         [_photoPreviews.heightAnchor constraintEqualToAnchor:_photoStrip.frameLayoutGuide.heightAnchor],
         [_commentSend.widthAnchor constraintEqualToConstant:40],
         [_commentPhoto.widthAnchor constraintEqualToConstant:36],
+        [_commentEmoji.widthAnchor constraintEqualToConstant:36],
         [_commentPhoto.heightAnchor constraintEqualToConstant:34]
     ]];
+}
+- (void)hideCommentEmojis {
+    _wantsEmojis=NO;
+    _emojiHeight.constant=0;
+    _emojiTray.hidden=YES;
+}
+- (BOOL)dismissComposerInput {
+    const BOOL focused=_commentInput.isFirstResponder||_wantsEmojis;
+    [_commentInput resignFirstResponder];
+    [self hideCommentEmojis];
+    return focused;
+}
+- (void)tapOutsideComposer { [self dismissComposerInput]; }
+- (void)toggleCommentEmojis {
+    if(_sendingComment)return;
+    if(_wantsEmojis){[self hideCommentEmojis];return;}
+    _wantsEmojis=YES;
+    [_commentInput resignFirstResponder];
+    if(_emojiRows.arrangedSubviews.count){[self showCommentEmojis];return;}
+    if(_loadingEmojis)return;
+    _loadingEmojis=YES;
+    __weak DGComments *weak=self;
+    [_bridge request:@"emoji" parameters:@{} completion:^(NSDictionary *result,NSString *error){
+        DGComments *panel=weak;
+        if(!panel)return;
+        panel->_loadingEmojis=NO;
+        if(!panel.viewIfLoaded.window||!panel->_wantsEmojis||panel->_commentInput.isFirstResponder)return;
+        NSArray *items=Array(result[@"items"]);
+        if(error||!items.count){[panel hideCommentEmojis];DGToast(panel,error?:@"抖音暂未返回表情");return;}
+        UIStackView *row=nil;
+        NSUInteger count=0;
+        for(NSDictionary *item in items){
+            NSString *name=Text(String(item[@"name"])),*url=Text(String(item[@"url"]));
+            if(!name.length||!url.length)continue;
+            if(count++%7==0){
+                row=[UIStackView new];
+                row.distribution=UIStackViewDistributionFillEqually;
+                [row.heightAnchor constraintEqualToConstant:38].active=YES;
+                [panel->_emojiRows addArrangedSubview:row];
+            }
+            UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];
+            button.accessibilityLabel=name;
+            DGImage *image=[DGImage new];
+            image.translatesAutoresizingMaskIntoConstraints=NO;
+            image.contentMode=UIViewContentModeScaleAspectFit;
+            image.userInteractionEnabled=NO;
+            [image remote:url];
+            [button addSubview:image];
+            [NSLayoutConstraint activateConstraints:@[
+                [image.centerXAnchor constraintEqualToAnchor:button.centerXAnchor],
+                [image.centerYAnchor constraintEqualToAnchor:button.centerYAnchor],
+                [image.widthAnchor constraintEqualToConstant:27],
+                [image.heightAnchor constraintEqualToConstant:27]
+            ]];
+            [button addAction:[UIAction actionWithHandler:^(UIAction *action){
+                DGComments *target=weak;
+                if(!target||target->_sendingComment)return;
+                NSString *code=[name hasPrefix:@"["]?name:[NSString stringWithFormat:@"[%@]",name];
+                [target->_commentInput insertText:code];
+            }] forControlEvents:UIControlEventTouchUpInside];
+            [row addArrangedSubview:button];
+        }
+        for(NSUInteger remainder=count%7;row&&remainder&&remainder<7;++remainder)[row addArrangedSubview:[UIView new]];
+        [panel showCommentEmojis];
+    }];
+}
+- (void)showCommentEmojis {
+    _emojiTray.backgroundColor=DGPageBackground();
+    _emojiHeight.constant=MIN(176,MAX(80,self.view.bounds.size.height*.36));
+    _emojiTray.hidden=NO;
 }
 - (void)refreshCommentPhotos {
     for(UIView *item in _photoPreviews.arrangedSubviews)[item removeFromSuperview];
@@ -943,6 +1061,11 @@ static void LoadCommentPhotos(NSArray<PHPickerResult *> *picks,NSUInteger index,
         preview.contentMode=UIViewContentModeScaleAspectFill;
         preview.clipsToBounds=YES;
         preview.layer.cornerRadius=7;
+        preview.userInteractionEnabled=YES;
+        preview.isAccessibilityElement=YES;
+        preview.accessibilityLabel=@"预览评论图片";
+        preview.tag=[_photoDrafts indexOfObjectIdenticalTo:photo];
+        [preview addGestureRecognizer:[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(previewCommentPhoto:)]];
         [tile addSubview:preview];
         UIButton *remove=[UIButton buttonWithType:UIButtonTypeSystem];
         remove.frame=CGRectMake(24,0,24,24);
@@ -966,20 +1089,45 @@ static void LoadCommentPhotos(NSArray<PHPickerResult *> *picks,NSUInteger index,
     _commentPhoto.enabled=!_sendingComment&&!_loadingPhoto&&_photoDrafts.count<9;
     _commentPhoto.accessibilityValue=[NSString stringWithFormat:@"%lu/9",(unsigned long)_photoDrafts.count];
 }
+- (void)previewCommentPhoto:(UITapGestureRecognizer *)gesture {
+    UIImageView *source=(UIImageView *)gesture.view;
+    const NSUInteger index=source.tag;
+    if(index>=_photoDrafts.count)return;
+    DGCommentPhoto *photo=_photoDrafts[index];
+    [self dismissComposerInput];
+    __weak DGComments *weak=self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        DGDecodedImage *image=DGDecodeDraftImage(photo.data,1440,[photo.format isEqualToString:@"gif"]);
+        dispatch_async(dispatch_get_main_queue(),^{
+            DGComments *panel=weak;
+            if(panel&&[panel->_photoDrafts containsObject:photo]&&source.window)
+                DGShowDraftImage(panel,image,source);
+        });
+    });
+}
 - (void)pickCommentPhoto {
     if(_sendingComment||_loadingPhoto||_photoDrafts.count>=9||self.presentedViewController)return;
-    [_commentInput resignFirstResponder];
-    PHPickerConfiguration *config=[PHPickerConfiguration new];
-    config.filter=PHPickerFilter.imagesFilter;
-    config.selectionLimit=9-_photoDrafts.count;
-    config.selection=PHPickerConfigurationSelectionOrdered;
-    config.preferredAssetRepresentationMode=PHPickerConfigurationAssetRepresentationModeCurrent;
-    PHPickerViewController *picker=[[PHPickerViewController alloc]initWithConfiguration:config];
-    picker.delegate=self;
+    [self dismissComposerInput];
+    TZImagePickerController *picker=[[TZImagePickerController alloc]initWithMaxImagesCount:9-_photoDrafts.count delegate:nil];
+    picker.allowPickingVideo=NO;
+    picker.allowPickingGif=YES;
+    // TZ uses this flag to enable mixing GIFs and still photos in one selection.
+    picker.allowPickingMultipleVideo=YES;
+    picker.allowTakePicture=NO;
+    picker.allowTakeVideo=NO;
+    picker.allowPickingOriginalPhoto=NO;
+    picker.sortAscendingByModificationDate=NO;
+    picker.onlyReturnAsset=YES;
+    picker.showSelectBtn=YES;
+    picker.showSelectedIndex=YES;
+    picker.modalPresentationStyle=UIModalPresentationFullScreen;
+    __weak DGComments *weak=self;
+    picker.didFinishPickingPhotosHandle=^(NSArray<UIImage *> *photos,NSArray *assets,BOOL original){
+        [weak loadPickedCommentPhotos:assets];
+    };
     [self presentViewController:picker animated:YES completion:nil];
 }
-- (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
-    [picker dismissViewControllerAnimated:YES completion:nil];
+- (void)loadPickedCommentPhotos:(NSArray<PHAsset *> *)results {
     if(!results.count)return;
     _loadingPhoto=YES;
     _commentPhoto.enabled=NO;
@@ -993,7 +1141,7 @@ static void LoadCommentPhotos(NSArray<PHPickerResult *> *picks,NSUInteger index,
         panel->_commentSend.enabled=YES;
         [panel->_photoDrafts addObjectsFromArray:photos];
         [panel refreshCommentPhotos];
-        if(photos.count<count)DGToast(panel,photos.count?@"部分图片无法读取":@"无法读取所选图片");
+        if(photos.count<count)DGToast(panel,@"部分图片无法读取或超出 10 MB");
     });
 }
 - (void)cancelComposeReply {
@@ -1056,7 +1204,7 @@ static void LoadCommentPhotos(NSArray<PHPickerResult *> *picks,NSUInteger index,
         if(!panel->_ownPublished)panel->_ownPublished=[NSMutableSet set];
         [panel->_ownPublished addObject:identifier];
         panel->_commentInput.text=@"";
-        [panel->_commentInput resignFirstResponder];
+        [panel dismissComposerInput];
         [panel cancelComposeReply];
         [panel->_photoDrafts removeAllObjects];
         [panel refreshCommentPhotos];
@@ -1097,7 +1245,7 @@ static void LoadCommentPhotos(NSArray<PHPickerResult *> *picks,NSUInteger index,
     NSIndexPath *path=[NSIndexPath indexPathForRow:row inSection:section];
     CGFloat midpoint=CGRectGetMidY([_table rectForRowAtIndexPath:path]);
     CGFloat half=CGRectGetHeight(_table.bounds)/2;
-    _table.contentInset=UIEdgeInsetsMake(MAX(0,half-midpoint),0,MAX(8,midpoint+half-_table.contentSize.height),0);
+    _table.contentInset=UIEdgeInsetsMake(MAX(0,half-midpoint),0,MAX(_composerCoveredHeight,midpoint+half-_table.contentSize.height),0);
     [self locateComment:identifier atPath:path animated:!UIAccessibilityIsReduceMotionEnabled()];
 }
 - (void)updateDeleteForCell:(DGCommentCell *)cell at:(NSIndexPath *)path {
@@ -1190,6 +1338,14 @@ static void LoadCommentPhotos(NSArray<PHPickerResult *> *picks,NSUInteger index,
     _webRead.frame=CGRectMake(152,68,MIN(132,MAX(0,width-168)),30);
     _separator.frame=CGRectMake(20,header-4,MAX(0,width-40),.5);
     const CGFloat composerY=CGRectGetMinY(_composer.frame);
+    const CGFloat covered=MAX(8,CGRectGetMaxY(_table.frame)-composerY+8);
+    if(fabs(covered-_composerCoveredHeight)>.5){
+        UIEdgeInsets inset=_table.contentInset;
+        inset.bottom=MAX(0,inset.bottom-_composerCoveredHeight)+covered;
+        _composerCoveredHeight=covered;
+        _table.contentInset=inset;
+        _table.verticalScrollIndicatorInsets=UIEdgeInsetsMake(0,0,covered,0);
+    }
     _replyReturnGlass.frame=CGRectMake(MAX(0,width-154),MAX(header,composerY-50),138,44);
     if(_previewOpen&&!_previewUserMoved&&!_table.dragging&&!_table.decelerating)[self restorePreviewPosition];
 }
@@ -1210,7 +1366,14 @@ static void LoadCommentPhotos(NSArray<PHPickerResult *> *picks,NSUInteger index,
     _backdropEffect.hidden=!blur;
     _backdropShade.backgroundColor=blur?DGCommentBackground():UIColor.clearColor;
 }
-- (void)close { [_commentInput resignFirstResponder];if(self.closeAction)self.closeAction(); }
+- (void)close { [self dismissComposerInput];if(self.closeAction)self.closeAction(); }
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
+    if(gesture!=_dismissComposerTap)return YES;
+    if(!_commentInput.isFirstResponder&&!_wantsEmojis)return NO;
+    UIView *target=touch.view;
+    return ![target isDescendantOfView:_composer]&&![target isDescendantOfView:_emojiTray]&&
+        ![target isDescendantOfView:_closeBackground];
+}
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture{if(![gesture isKindOfClass:UIPanGestureRecognizer.class])return YES;CGPoint velocity=[(UIPanGestureRecognizer *)gesture velocityInView:self.view];return velocity.y>0&&velocity.y>fabs(velocity.x);}
 - (void)dragHandle:(UIPanGestureRecognizer *)gesture {
     if(!self.dragAction)return;

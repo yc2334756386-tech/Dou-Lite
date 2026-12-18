@@ -22,7 +22,27 @@ xcrun --sdk iphoneos actool "$OUTPUT/Assets.xcassets" \
 SGPLAYER="$OUTPUT/sgplayer"
 bash "$CLIENT/scripts/build-sgplayer.sh" "$SGPLAYER"
 
+TZ_REVISION=87b704b1eadf9aa53172d0378066e30060f2b02e
+TZ_ROOT="$OUTPUT/TZImagePickerController-$TZ_REVISION"
+TZ_SOURCE="$TZ_ROOT/TZImagePickerController/TZImagePickerController"
+if [ ! -f "$TZ_SOURCE/TZImagePickerController.m" ]; then
+  TZ_ARCHIVE="$OUTPUT/tz-image-picker.tar.gz"
+  curl --fail --silent --show-error --location --retry 2 --connect-timeout 15 --max-time 120 \
+    "https://codeload.github.com/banchichen/TZImagePickerController/tar.gz/$TZ_REVISION" -o "$TZ_ARCHIVE"
+  shasum -a 256 -c <(printf 'b46632f7cc2efbc6b618d2d84be91185314d4b554c19b3b3f8689295e5717d2c  %s\n' "$TZ_ARCHIVE")
+  tar -xzf "$TZ_ARCHIVE" -C "$OUTPUT"
+fi
+ditto "$TZ_ROOT/TZImagePickerController/Resources/TZImagePickerController.bundle" "$APP/TZImagePickerController.bundle"
+cp "$TZ_ROOT/LICENSE" "$APP/TZImagePickerController-LICENSE.txt"
+cp "$TZ_ROOT/TZImagePickerControllerFramework/PrivacyInfo.xcprivacy" "$APP/TZImagePickerController.bundle/PrivacyInfo.xcprivacy"
+
 OBJECTS=()
+for source in "$TZ_SOURCE"/*.m; do
+  object="$OUTPUT/$(basename "${source%.m}").o"
+  xcrun --sdk iphoneos clang -O2 -arch arm64 -isysroot "$SDK" -fobjc-arc -fmodules \
+    -Wno-deprecated-declarations -miphoneos-version-min=18.0 -c "$source" -o "$object"
+  OBJECTS+=("$object")
+done
 for source in "$CLIENT"/*.cpp; do
   object="$OUTPUT/$(basename "${source%.cpp}").o"
   xcrun --sdk iphoneos clang++ -std=c++20 -O2 -DNDEBUG -arch arm64 -isysroot "$SDK" \
@@ -35,13 +55,13 @@ xcrun --sdk iphoneos clang++ \
   -std=c++20 -O2 -DNDEBUG -fobjc-arc -fmodules -fvisibility=hidden \
   -Wno-deprecated-declarations -arch arm64 -isysroot "$SDK" \
   -miphoneos-version-min=18.0 -Wl,-dead_strip \
-  -I"$SGPLAYER/include" -I"$SGPLAYER/include/SGPlayer" -I"$SGPLAYER/ffmpeg/include" \
+  -I"$SGPLAYER/include" -I"$SGPLAYER/include/SGPlayer" -I"$SGPLAYER/ffmpeg/include" -I"$TZ_SOURCE" \
   "${OBJECTS[@]}" "${OBJCXX_SOURCES[@]}" \
   "$SGPLAYER/libSGPlayer.a" -L"$SGPLAYER/ffmpeg/lib" \
   -lavformat -lavcodec -lavfilter -lswresample -lswscale -lavutil \
   -framework VideoToolbox -framework Metal -framework MetalKit -framework Accelerate -framework CoreFoundation -framework CoreMotion -framework GLKit -liconv -lbz2 \
   -framework UIKit -framework Foundation -framework WebKit -framework AVFoundation \
-  -framework CoreMedia -framework CoreGraphics -framework QuartzCore -framework ImageIO -framework AudioToolbox -framework Photos -framework PhotosUI -framework Security -framework MediaPlayer -framework CoreImage -framework CoreVideo -framework CoreText -framework UniformTypeIdentifiers -lz \
+  -framework CoreMedia -framework CoreGraphics -framework QuartzCore -framework ImageIO -framework AudioToolbox -framework Photos -framework PhotosUI -framework MobileCoreServices -framework Security -framework MediaPlayer -framework CoreImage -framework CoreVideo -framework CoreText -framework UniformTypeIdentifiers -lz \
   -o "$APP/DouGlass"
 cp "$CLIENT/current-changelog.md" "$APP/current-changelog.md"
 cp "$CLIENT/Assets/IconOriginal.png" "$APP/DouLitePreview.png"
@@ -72,6 +92,7 @@ info={
   'CFBundleShortVersionString':'0.23.0',
   'UIBackgroundModes':['audio'],
   'NSPhotoLibraryAddUsageDescription':'保存你选择的视频、图集和评论图片到相册',
+  'NSPhotoLibraryUsageDescription':'选择要随评论发送的照片和 GIF',
   'CFBundleVersion':sys.argv[3],
   'LSRequiresIPhoneOS':True,
   'CADisableMinimumFrameDurationOnPhone':True,

@@ -18,4 +18,5 @@ uint64_t DGRequestImage(NSString *url,NSUInteger pixels,BOOL animated,BOOL lowPr
                        void (^completion)(DGDecodedImage *image));
 void DGCancelImageRequest(uint64_t ticket);
 DGDecodedImage *DGCachedImage(NSString *url,NSUInteger pixels,BOOL animated);
+DGDecodedImage *DGDecodeDraftImage(NSData *data,NSUInteger pixels,BOOL animated);
 void DGPurgeDecodedImages(void);

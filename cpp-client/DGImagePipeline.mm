@@ -110,6 +110,13 @@ static DGDecodedImage *DecodeImage(NSData *data,DGImageJob *job) {
     return job->cancelled.load(std::memory_order_relaxed)?nil:decoded;
 }
 
+DGDecodedImage *DGDecodeDraftImage(NSData *data,NSUInteger pixels,BOOL animated) {
+    DGImageJob *job=[DGImageJob new];
+    job.pixels=pixels;
+    job.animated=animated;
+    return DecodeImage(data,job);
+}
+
 @interface DGImagePipeline : NSObject<NSURLSessionDataDelegate>
 - (uint64_t)request:(NSString *)url pixels:(NSUInteger)pixels animated:(BOOL)animated
         lowPriority:(BOOL)lowPriority completion:(void (^)(DGDecodedImage *))completion;

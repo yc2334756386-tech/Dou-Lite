@@ -38,13 +38,13 @@
   UIVisualEffect *effect=glass.effect;
   CGAffineTransform offset=CGAffineTransformMakeTranslation(0,36);
   if(self.presenting){glass.effect=nil;glass.contentView.alpha=0;glass.transform=offset;}
-  DGAnimate(self.presenting?.38:.24,^{
+  DGAnimatePresentation(self.presenting?controller:nil,self.presenting?.38:.24,^{
    glass.effect=self.presenting?effect:nil;
    glass.contentView.alpha=self.presenting?1:0;
    glass.transform=self.presenting?CGAffineTransformIdentity:offset;
   },^(BOOL finished){
-   BOOL complete=!context.transitionWasCancelled;
-   if(!self.presenting&&complete)[view removeFromSuperview];
+   BOOL complete=(finished||!self.presenting)&&!context.transitionWasCancelled;
+   if(self.presenting!=complete)[view removeFromSuperview];
    glass.effect=effect;glass.contentView.alpha=1;glass.transform=CGAffineTransformIdentity;
    [context completeTransition:complete];
   });
@@ -52,7 +52,16 @@
  }
  // Preserve the panel silhouette in both directions instead of scaling a page into a tiny screenshot.
  CGAffineTransform collapsed=CGAffineTransformMakeTranslation(0,36);if(self.presenting){panel.transform=collapsed;panel.alpha=0;}
- DGAnimate(self.presenting?.38:.24,^{panel.transform=self.presenting?CGAffineTransformIdentity:collapsed;panel.alpha=self.presenting?1:0;},^(BOOL done){BOOL complete=!context.transitionWasCancelled;if(!self.presenting&&complete)[view removeFromSuperview];panel.transform=CGAffineTransformIdentity;panel.alpha=1;[context completeTransition:complete];});
+ DGAnimatePresentation(self.presenting?controller:nil,self.presenting?.38:.24,^{
+  panel.transform=self.presenting?CGAffineTransformIdentity:collapsed;
+  panel.alpha=self.presenting?1:0;
+ },^(BOOL finished){
+  BOOL complete=(finished||!self.presenting)&&!context.transitionWasCancelled;
+  if(self.presenting!=complete)[view removeFromSuperview];
+  panel.transform=CGAffineTransformIdentity;
+  panel.alpha=1;
+  [context completeTransition:complete];
+ });
 }
 @end
 static NSDictionary *Switch(NSString *title,NSString *key,NSString *detail,BOOL initial){return @{ @"type":@"switch",@"title":title,@"key":key,@"detail":detail,@"default":@(initial)};}

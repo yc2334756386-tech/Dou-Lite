@@ -60,12 +60,12 @@
  UIVisualEffect *effect=UIAccessibilityIsReduceMotionEnabled()?nil:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
  blur.effect=opening?nil:effect;
  front.alpha=opening?0:1;
- DGAnimate(.42,^{
+ DGAnimatePresentation(opening?to:nil,.42,^{
   blur.effect=opening?effect:nil;
   front.alpha=opening?1:0;
   if(morph)DGLayoutSearchTransitionBar(header,opening?expanded:compact,opening?progress:1);
  },^(BOOL done){
-  const BOOL completed=!context.transitionWasCancelled;
+  const BOOL completed=(done||!opening)&&!context.transitionWasCancelled;
   [UIView performWithoutAnimation:^{
    if(morph){
     [header insertSubview:bar atIndex:MIN(index,header.subviews.count)];
@@ -78,7 +78,7 @@
    front.alpha=1;
   }];
   [context completeTransition:completed];
-  if(completed&&!opening)[NSNotificationCenter.defaultCenter postNotificationName:@"DGResumePlayback" object:nil];
+  if(completed!=opening)[NSNotificationCenter.defaultCenter postNotificationName:@"DGResumePlayback" object:nil];
  });
 }
 - (void)animateTransition:(id<UIViewControllerContextTransitioning>)context{
@@ -86,7 +86,16 @@
  UIView *container=context.containerView,*from=[context viewForKey:UITransitionContextFromViewKey],*to=[context viewForKey:UITransitionContextToViewKey];
  UIViewController *destination=[context viewControllerForKey:UITransitionContextToViewControllerKey];if(!to)to=destination.view;CGRect frame=[context finalFrameForViewController:destination];if(CGRectIsEmpty(frame))frame=container.bounds;to.frame=frame;CGFloat width=container.bounds.size.width;
  if(self.presenting){[container addSubview:to];to.transform=CGAffineTransformMakeTranslation(width,0);}else{to.hidden=NO;to.alpha=1;if(!to.superview)[container insertSubview:to belowSubview:from];if(to.superview==container)to.transform=CGAffineTransformMakeTranslation(-width*.24,0);}
- DGAnimate(.32,^{to.transform=CGAffineTransformIdentity;from.transform=CGAffineTransformMakeTranslation(self.presenting?-width*.24:width,0);},^(BOOL done){BOOL completed=!context.transitionWasCancelled;from.transform=CGAffineTransformIdentity;to.transform=CGAffineTransformIdentity;[context completeTransition:completed];if(completed&&!self.presenting)[NSNotificationCenter.defaultCenter postNotificationName:@"DGResumePlayback" object:nil];});
+ DGAnimatePresentation(self.presenting?destination:nil,.32,^{
+  to.transform=CGAffineTransformIdentity;
+  from.transform=CGAffineTransformMakeTranslation(self.presenting?-width*.24:width,0);
+ },^(BOOL done){
+  const BOOL completed=(done||!self.presenting)&&!context.transitionWasCancelled;
+  if(self.presenting&&!completed)[to removeFromSuperview];
+  from.transform=CGAffineTransformIdentity;to.transform=CGAffineTransformIdentity;
+  [context completeTransition:completed];
+  if(completed!=self.presenting)[NSNotificationCenter.defaultCenter postNotificationName:@"DGResumePlayback" object:nil];
+ });
 }
 @end
 @interface DGPageTransition:NSObject<UIViewControllerTransitioningDelegate>
@@ -228,16 +237,33 @@ void DGConfigureSearchTransition(UIViewController *controller,UIView *source,UIV
   _returnQueued=NO;
   return;
  }
+ if(![NSUserDefaults.standardUserDefaults boolForKey:@"douglass.navigation.rightBack"]||!self.canReturn()){
+  _returnQueued=NO;
+  return;
+ }
+ if(DGReversePresentation(owner)){
+  DGDiagnostic(@"navigation.right_edge.reverse",NSStringFromClass(owner.class));
+  _returnQueued=NO;
+  return;
+ }
+ id<UIViewControllerTransitionCoordinator> transition=nav.transitionCoordinator?:page.transitionCoordinator;
+ if(transition.isInteractive){_returnQueued=NO;return;}
+ UIViewController *incoming=[transition viewControllerForKey:UITransitionContextToViewControllerKey];
+ const BOOL zoomPush=nav.viewControllers.count>1&&incoming==page&&page.preferredTransition;
+ if(zoomPush){
+  DGDiagnostic(@"navigation.right_edge.reverse_zoom",NSStringFromClass(page.class));
+  self.returnAction();
+  _returnQueued=NO;
+  return;
+ }
  for(UIViewController *controller=page;controller;controller=controller.parentViewController){
   if(controller.isBeingPresented||controller.isMovingToParentViewController||controller.transitionCoordinator){
    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,24*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[self finishQueuedReturn];});
    return;
   }
  }
- if([NSUserDefaults.standardUserDefaults boolForKey:@"douglass.navigation.rightBack"]&&self.canReturn()){
-  DGDiagnostic(@"navigation.right_edge.return",NSStringFromClass(page.class));
-  self.returnAction();
- }
+ DGDiagnostic(@"navigation.right_edge.return",NSStringFromClass(page.class));
+ self.returnAction();
  _returnQueued=NO;
 }
 @end
@@ -297,8 +323,12 @@ void DGInstallRightEdgeBack(UIViewController *owner,UIView *view,BOOL (^canRetur
  return self.viewControllers.count>1;
 }
 - (void)returnFromRightEdge {
- if(self.transitionCoordinator||self.topViewController.transitionCoordinator)return;
- if([self canPopFromEdgeAllowingTransition:NO]){[self popViewControllerAnimated:YES];return;}
+ UIViewController *top=self.topViewController;
+ id<UIViewControllerTransitionCoordinator> transition=self.transitionCoordinator?:top.transitionCoordinator;
+ const BOOL zoomPush=top.preferredTransition&&!transition.isInteractive&&
+     [transition viewControllerForKey:UITransitionContextToViewControllerKey]==top;
+ if(transition&&!zoomPush)return;
+ if([self canPopFromEdgeAllowingTransition:zoomPush]){[self popViewControllerAnimated:YES];return;}
  if(DGCanSwipeToDismissNavigationRoot(self)){
   UIViewController *page=self.topViewController;
   [self dismissViewControllerAnimated:YES completion:^{

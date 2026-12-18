@@ -1,6 +1,7 @@
 #import "DGAnimation.h"
 #import "DGAppearance.h"
 #import "DGDiagnostics.h"
+#import <objc/runtime.h>
 #include "RenderBudget.hpp"
 #include <atomic>
 static douglass::RenderBudget renderBudget;
@@ -14,6 +15,23 @@ static NSArray *Points(){NSArray *points=[NSUserDefaults.standardUserDefaults ar
 NSTimeInterval DGDuration(NSTimeInterval base){double speed=[NSUserDefaults.standardUserDefaults doubleForKey:@"douglass.animation.speed"];return base/(speed>=.2&&speed<=4?speed:.8);}
 CAMediaTimingFunction *DGTiming(void){NSArray *p=Points();return [CAMediaTimingFunction functionWithControlPoints:[p[0]floatValue]:[p[1]floatValue]:[p[2]floatValue]:[p[3]floatValue]];}
 UIViewPropertyAnimator *DGAnimate(NSTimeInterval duration,void (^changes)(void),void (^done)(BOOL)){NSArray *p=Points();UICubicTimingParameters *timing=[[UICubicTimingParameters alloc]initWithControlPoint1:CGPointMake([p[0]doubleValue],[p[1]doubleValue]) controlPoint2:CGPointMake([p[2]doubleValue],[p[3]doubleValue])];NSTimeInterval actual=DGDuration(duration);uint64_t priority=DGBeginAnimationPriority(actual);UIViewPropertyAnimator *animator=[[UIViewPropertyAnimator alloc]initWithDuration:actual timingParameters:timing];animator.userInteractionEnabled=YES;animator.interruptible=YES;[animator addAnimations:changes];[animator addCompletion:^(UIViewAnimatingPosition position){DGEndAnimationPriority(priority);if(done)done(position==UIViewAnimatingPositionEnd);}];[animator startAnimation];return animator;}
+static char PresentationAnimatorKey;
+void DGAnimatePresentation(UIViewController *owner,NSTimeInterval duration,dispatch_block_t changes,void (^done)(BOOL)){
+    if(!owner){DGAnimate(duration,changes,done);return;}
+    __weak UIViewController *presented=owner;
+    UIViewPropertyAnimator *animator=DGAnimate(duration,changes,^(BOOL completed){
+        UIViewController *controller=presented;
+        if(controller)objc_setAssociatedObject(controller,&PresentationAnimatorKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        done(completed);
+    });
+    objc_setAssociatedObject(owner,&PresentationAnimatorKey,animator,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+BOOL DGReversePresentation(UIViewController *owner){
+    UIViewPropertyAnimator *animator=objc_getAssociatedObject(owner,&PresentationAnimatorKey);
+    if(animator.state!=UIViewAnimatingStateActive||!animator.running)return NO;
+    animator.reversed=YES;
+    return YES;
+}
 @interface DGCurveView:UIControl
 @property(nonatomic,copy) NSArray *points;
 @end

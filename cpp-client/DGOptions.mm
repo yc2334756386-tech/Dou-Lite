@@ -137,9 +137,9 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
  _table.delegate=self;
  [_glass.contentView addSubview:_table];
  __weak DGOptions *weak=self;
- DGInstallRightEdgeBack(_glass.contentView,^BOOL{
+ DGInstallRightEdgeBack(self,_glass.contentView,^BOOL{
   DGOptions *panel=weak;
-  return panel&&panel.viewIfLoaded.window&&!panel.presentedViewController&&!panel.isBeingPresented&&!panel.isBeingDismissed;
+  return panel&&panel.viewIfLoaded.window&&!panel.presentedViewController&&!panel.isBeingDismissed;
  },^{[weak close];});
 }
 - (NSArray<NSDictionary *> *)sections {

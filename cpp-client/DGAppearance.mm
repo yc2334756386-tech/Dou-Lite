@@ -1,6 +1,5 @@
 #import "DGAppearance.h"
 #import "DGCommon.h"
-#import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 static NSString *const DGLightLevel=@"douglass.appearance.light";
 static NSString *const DGDarkLevel=@"douglass.appearance.dark";
@@ -8,7 +7,6 @@ static NSString *const DGGlassLevel=@"douglass.appearance.glass";
 static NSString *const DGSelectionLevel=@"douglass.appearance.selection";
 static NSString *const DGAppearanceMode=@"douglass.appearance";
 static constexpr CGFloat DGLightDefault=1,DGDarkDefault=0,DGGlassDefault=.38,DGSelectionDefault=.50;
-static constexpr CGFloat DGEasterImageReveal=46;
 static char DGSurfaceKey,DGGlassKey;
 CGFloat DGAppearanceLevel(NSString *key,CGFloat fallback){
  id value=[NSUserDefaults.standardUserDefaults objectForKey:key];
@@ -114,13 +112,9 @@ void DGApplyAppearance(void) {
  NSMutableDictionary<NSString *,NSArray *> *_previewWorks;
  NSArray<UILabel *> *_letters;
  UIImageView *_easterImage;
- UIView *_letterSweep;
- CAGradientLayer *_letterGradient;
  UISelectionFeedbackGenerator *_letterFeedback;
- CGFloat _gridEnd,_releaseOffset;
+ CGFloat _gridEnd;
  NSInteger _revealedLetters;
- NSUInteger _letterFeedbackGeneration;
- BOOL _lettersSwept,_shouldSettle;
  UIVisualEffectView *_tabsGlass;
  UISegmentedControl *_tabs,*_modes;
  NSArray<UISlider *> *_sliders;
@@ -179,35 +173,12 @@ void DGApplyAppearance(void) {
  _previewWorks=[NSMutableDictionary dictionary];
  _letterFeedback=[UISelectionFeedbackGenerator new];
  NSMutableArray *letters=[NSMutableArray array];
- for(NSString *character in @[@"D",@"O",@"U",@"!"]){
+ for(NSString *character in @[@"D",@"o",@"u",@"!"]){
   UILabel *letter=Label(35,UIFontWeightHeavy);
   letter.text=character;letter.textAlignment=NSTextAlignmentCenter;letter.alpha=0;
   [letters addObject:letter];[_previewScroll addSubview:letter];
  }
  _letters=letters.copy;
- _letterSweep=[UIView new];
- _letterSweep.userInteractionEnabled=NO;
- _letterSweep.hidden=YES;
- _letterSweep.clipsToBounds=YES;
- UIView *mask=[UIView new];
- for(UILabel *source in _letters){
-  UILabel *letter=Label(35,UIFontWeightHeavy);
-  letter.text=source.text;
-  letter.textColor=UIColor.whiteColor;
-  letter.textAlignment=NSTextAlignmentCenter;
-  [mask addSubview:letter];
- }
- _letterSweep.maskView=mask;
- _letterGradient=[CAGradientLayer layer];
- _letterGradient.colors=@[
-  (__bridge id)UIColor.clearColor.CGColor,(__bridge id)UIColor.systemPinkColor.CGColor,
-  (__bridge id)UIColor.systemYellowColor.CGColor,(__bridge id)UIColor.systemCyanColor.CGColor,
-  (__bridge id)UIColor.systemPurpleColor.CGColor,(__bridge id)UIColor.clearColor.CGColor
- ];
- _letterGradient.startPoint=CGPointMake(0,.5);
- _letterGradient.endPoint=CGPointMake(1,.5);
- [_letterSweep.layer addSublayer:_letterGradient];
- [_previewScroll addSubview:_letterSweep];
  NSString *art=[NSBundle.mainBundle pathForResource:@"DouLitePreview" ofType:@"png"];
  _easterImage=[[UIImageView alloc]initWithImage:art?[UIImage imageWithContentsOfFile:art]:nil];
  _easterImage.contentMode=UIViewContentModeScaleAspectFit;
@@ -281,11 +252,6 @@ void DGApplyAppearance(void) {
  }
 }
 - (void)previewTabChanged {
- ++_letterFeedbackGeneration;
- _lettersSwept=NO;
- [_letterGradient removeAnimationForKey:@"letterSweep"];
- _letterSweep.hidden=YES;
- _shouldSettle=NO;
  [_previewScroll setContentOffset:CGPointZero animated:NO];
  NSString *key=@[@"works",@"likes",@"collections"][MAX(0,_tabs.selectedSegmentIndex)];
  NSArray *saved=_previewWorks[key];
@@ -306,92 +272,22 @@ void DGApplyAppearance(void) {
 }
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
  if(scrollView!=_previewScroll||_gridEnd<=0)return;
- const CGFloat bottom=CGRectGetMaxY(scrollView.bounds);
- const CGFloat reveal=MAX(0,bottom-_gridEnd-50);
- const BOOL reduceMotion=UIAccessibilityIsReduceMotionEnabled();
+ const CGFloat reveal=MAX(0,CGRectGetMaxY(scrollView.bounds)-_gridEnd-54);
  NSInteger shown=0;
  for(NSUInteger index=0;index<_letters.count;++index){
-  CGFloat progress=std::clamp((reveal-index*26)/20.,0.,1.);
+  CGFloat progress=std::clamp((reveal-index*19)/19.,0.,1.);
   UILabel *letter=_letters[index];
   letter.alpha=progress;
-  letter.transform=reduceMotion?CGAffineTransformIdentity:
+  letter.transform=UIAccessibilityIsReduceMotionEnabled()?CGAffineTransformIdentity:
    CGAffineTransformMakeTranslation(0,12*(1-progress));
   if(progress>=.65)++shown;
  }
- if(shown>_revealedLetters&&scrollView.dragging){
-  [_letterFeedback selectionChanged];
-  const NSUInteger generation=_letterFeedbackGeneration;
-  __weak DGAppearanceSettings *weak=self;
-  for(NSInteger step=1;step<shown-_revealedLetters;++step){
-   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,step*38*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-    DGAppearanceSettings *page=weak;
-    if(page&&page.viewIfLoaded.window&&page->_letterFeedbackGeneration==generation)
-     [page->_letterFeedback selectionChanged];
-   });
-  }
+ if(shown>_revealedLetters&&(scrollView.dragging||scrollView.decelerating)){
+  for(NSInteger index=_revealedLetters;index<shown;++index)[_letterFeedback selectionChanged];
   [_letterFeedback prepare];
  }
  _revealedLetters=shown;
- _letterSweep.alpha=_letters.lastObject.alpha;
- _tabsGlass.alpha=1-std::clamp(reveal/46.,0.,1.);
- _easterImage.alpha=std::clamp((bottom-CGRectGetMinY(_easterImage.frame))/DGEasterImageReveal,0.,1.);
- if(!scrollView.dragging)return;
- if(reveal<=0){
-  _lettersSwept=NO;
-  [_letterGradient removeAnimationForKey:@"letterSweep"];
-  _letterSweep.hidden=YES;
- }else if(!_lettersSwept&&reveal>=(_letters.count-1)*26+20){
-  _lettersSwept=YES;
-  [self sweepEasterLetters];
- }
-}
-- (void)sweepEasterLetters {
- if(UIAccessibilityIsReduceMotionEnabled())return;
- _letterSweep.hidden=NO;
- const CGFloat width=_letterSweep.bounds.size.width;
- if(width<=0)return;
- [CATransaction begin];
- [CATransaction setDisableActions:YES];
- _letterGradient.frame=CGRectMake(width,0,width,_letterSweep.bounds.size.height);
- [CATransaction commit];
- CABasicAnimation *sweep=[CABasicAnimation animationWithKeyPath:@"position.x"];
- sweep.fromValue=@(-width*.5);
- sweep.toValue=@(width*1.5);
- sweep.duration=.58;
- sweep.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
- [_letterGradient addAnimation:sweep forKey:@"letterSweep"];
-}
-- (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView {
- if(scrollView!=_previewScroll)return;
- _shouldSettle=NO;
- [_letterFeedback prepare];
-}
-- (void)scrollViewWillEndDragging:(UIScrollView *)scrollView withVelocity:(CGPoint)velocity targetContentOffset:(CGPoint *)target {
- if(scrollView!=_previewScroll||_gridEnd<=0)return;
- const CGFloat gridOffset=MAX(0,_gridEnd+45-scrollView.bounds.size.height);
- const CGFloat imageOffset=MAX(0,scrollView.contentSize.height-scrollView.bounds.size.height);
- const CGFloat offset=scrollView.contentOffset.y;
- if(offset<=gridOffset){
-  target->y=MIN(target->y,gridOffset);
-  return;
- }
- const BOOL fullyVisible=CGRectGetMaxY(scrollView.bounds)>=CGRectGetMaxY(_easterImage.frame)-1;
- const BOOL showImage=fullyVisible&&velocity.y>=-.15;
- _releaseOffset=showImage?imageOffset:gridOffset;
- _shouldSettle=YES;
- target->y=_releaseOffset;
-}
-- (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {
- if(scrollView==_previewScroll&&!decelerate)[self finishPreviewScroll];
-}
-- (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView {
- if(scrollView==_previewScroll)[self finishPreviewScroll];
-}
-- (void)finishPreviewScroll {
- if(!_shouldSettle)return;
- _shouldSettle=NO;
- if(fabs(_previewScroll.contentOffset.y-_releaseOffset)>1)
-  [_previewScroll setContentOffset:CGPointMake(0,_releaseOffset) animated:!UIAccessibilityIsReduceMotionEnabled()];
+ _easterImage.alpha=std::clamp((reveal-76.)/95.,0.,1.);
 }
 - (void)viewDidLayoutSubviews {
  [super viewDidLayoutSubviews];
@@ -408,16 +304,11 @@ void DGApplyAppearance(void) {
  for(NSUInteger index=0;index<_tiles.count;++index)
   _tiles[index].frame=CGRectMake(16+(index%3)*(tileWidth+6),87+(index/3)*141,tileWidth,135);
  _gridEnd=87+((_tiles.count+2)/3)*141;
- _letterSweep.frame=CGRectMake(width*.5-76,_gridEnd+13,152,50);
- _letterSweep.maskView.frame=_letterSweep.bounds;
- for(NSUInteger index=0;index<_letters.count;++index){
-  const CGRect frame=CGRectMake(index*38,0,38,50);
-  _letters[index].frame=CGRectOffset(frame,_letterSweep.frame.origin.x,_letterSweep.frame.origin.y);
-  _letterSweep.maskView.subviews[index].frame=frame;
- }
- const CGFloat imageSize=MIN(width-32,222);
- _easterImage.frame=CGRectMake((width-imageSize)*.5,_gridEnd+151,imageSize,imageSize);
- _previewScroll.contentSize=CGSizeMake(width,CGRectGetMaxY(_easterImage.frame)+16);
+ for(NSUInteger index=0;index<_letters.count;++index)
+  _letters[index].frame=CGRectMake(width*.5-72+index*36,_gridEnd+9,36,48);
+ const CGFloat imageSize=MIN(width-32,230);
+ _easterImage.frame=CGRectMake((width-imageSize)*.5,_gridEnd+73,imageSize,imageSize);
+ _previewScroll.contentSize=CGSizeMake(width,CGRectGetMaxY(_easterImage.frame)+65);
  [self scrollViewDidScroll:_previewScroll];
  _tabsGlass.frame=CGRectMake(16,181,width-32,42);
  _tabs.frame=CGRectInset(_tabsGlass.bounds,5,5);

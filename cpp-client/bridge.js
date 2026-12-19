@@ -87,11 +87,14 @@
     const owner=room.owner||ownerHint,stream=room.stream_url||{},hls=stream.hls_pull_url_map||{};
     const roomID=id(room.id_str||room.room_id_str||room.id||ownerHint.room_id_str||ownerHint.room_id);
     const webID=id(room.web_rid||owner.web_rid||ownerHint.web_rid)||String(room.share_url||room.share_info?.share_url||'').match(/^https?:\/\/live\.douyin\.com\/(\d+)(?:[/?#]|$)/)?.[1]||'';
-    const play=first(stream.flv_pull_url)||first(hls.HD1)||first(hls.SD1)||first(hls.FULL_HD1)||first(stream.hls_pull_url);
-    if(!/^\d{3,24}$/.test(roomID)||!play||[3,4].includes(Number(room.status)))return null;
-    return {id:'live_'+roomID,isLive:true,roomURL:/^\d{3,24}$/.test(webID)?'https://live.douyin.com/'+webID:'',caption:room.title||'直播中',
+    const flv=stream.flv_pull_url||{};
+    const play=first(flv)||first(flv.HD1)||first(flv.SD1)||first(flv.FULL_HD1)||first(hls.HD1)||first(hls.SD1)||first(hls.FULL_HD1)||first(stream.hls_pull_url);
+    const hasWebID=/^\d{3,24}$/.test(webID);
+    if((!/^\d{3,24}$/.test(roomID)&&!hasWebID)||(!play&&!hasWebID)||[3,4].includes(Number(room.status)))return null;
+    return {id:'live_'+(roomID||webID),isLive:true,roomURL:hasWebID?'https://live.douyin.com/'+webID:'',caption:room.title||'直播中',
       author:owner.nickname||ownerHint.nickname||'主播',authorID:owner.sec_uid||ownerHint.sec_uid||'',authorUID:id(owner.id_str||owner.uid||owner.id||ownerHint.uid),
-      avatar:first(owner.avatar_thumb)||first(ownerHint.avatar_thumb),cover:first(room.cover),play,alternate:first(hls.HD1)||first(hls.SD1),images:[]};
+      avatar:first(owner.avatar_thumb)||first(ownerHint.avatar_thumb),cover:first(room.cover),play,
+      online:Number(room.stats?.total_user||room.room_view_stats?.display_value||0),alternate:first(hls.HD1)||first(hls.SD1)||first(hls.FULL_HD1),images:[]};
   };
   const user=value=>{
     value=value||{};
@@ -531,10 +534,28 @@
         const data=await get('/aweme/v1/web/search/sug/',{keyword:params.kw||'',source:'aweme_general',from_group_id:''});
         return {items:(data.sug_list||[]).map(value=>({word:value.content||''})).filter(value=>value.word)};
       }
+      if(operation==='searchLive'){
+        const keyword=String(params.kw||'').trim();
+        if(!keyword)return {items:[],cursor:'0',more:false};
+        const count=Number(countFor(15));
+        const data=await get('/aweme/v1/web/live/search/',{keyword,search_channel:'aweme_live',search_source:'switch_tab',query_correct_type:'1',is_filter_search:'0',from_group_id:'',offset:cursor,count:String(count)});
+        const rows=Array.isArray(data.data)?data.data:[];
+        const items=rows.flatMap(row=>{
+          const room=liveRoom(row?.lives?.rawdata||row?.live_info||row?.room);
+          return room?[room]:[];
+        });
+        const next=id(data.cursor??data.offset)||String(Number(cursor)+rows.length);
+        return {items,cursor:next,more:rows.length>0&&next!==cursor&&(data.has_more==null?rows.length>=count:!!data.has_more)};
+      }
       if(operation==='searchUsers'){
         const data=await get('/aweme/v1/web/discover/search/',{keyword:params.kw||'',search_channel:'aweme_user_web',search_source:'normal_search',offset:cursor,count:'20',query_correct_type:'1',is_filter_search:'0'});
         const list=data.user_list||(data.data||{}).user_list||data.data||[];
-        return {peopleRows:list,viewerUID:selfUID,peopleCursor:{current:cursor,proposed:data.cursor??data.offset??0,rawRows:Array.isArray(list)?list.length:0},more:!!data.has_more};
+        const liveRooms=Array.isArray(list)?list.flatMap(row=>{
+          const value=row?.user_info||row?.user||row;
+          const live=user(value).liveRoom||liveRoom(row?.lives?.rawdata||row?.room_data||row?.room,value);
+          return live?[live]:[];
+        }):[];
+        return {peopleRows:list,liveRooms,viewerUID:selfUID,peopleCursor:{current:cursor,proposed:data.cursor??data.offset??0,rawRows:Array.isArray(list)?list.length:0},more:!!data.has_more};
       }
       if(operation==='follow'||operation==='block'){
         await writeReady();if(!params.uid||params.uid===selfUID)throw new Error('无法对该用户执行此操作');const value=params.add?'1':'0';

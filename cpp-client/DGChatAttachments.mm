@@ -39,9 +39,7 @@
     if([UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera]){
         NSArray *media=[UIImagePickerController availableMediaTypesForSourceType:UIImagePickerControllerSourceTypeCamera];
         if([media containsObject:UTTypeImage.identifier])
-            [menu addAction:[UIAlertAction actionWithTitle:@"拍照" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){[weak requestCameraForVideo:NO];}]];
-        if([media containsObject:UTTypeMovie.identifier])
-            [menu addAction:[UIAlertAction actionWithTitle:@"录像" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){[weak requestCameraForVideo:YES];}]];
+            [menu addAction:[UIAlertAction actionWithTitle:@"拍照" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){[weak requestCamera];}]];
     }
     [menu addAction:[UIAlertAction actionWithTitle:@"选取文件" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){[weak showFiles];}]];
     [menu addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action){[weak complete:nil];}]];
@@ -142,35 +140,30 @@
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {[self complete:urls];}
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {[self complete:nil];}
-- (void)checkPermission:(AVMediaType)type then:(void (^)(BOOL))reply {
-    AVAuthorizationStatus status=[AVCaptureDevice authorizationStatusForMediaType:type];
+- (void)checkCameraPermission:(void (^)(BOOL))reply {
+    AVAuthorizationStatus status=[AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
     if(status!=AVAuthorizationStatusNotDetermined){reply(status==AVAuthorizationStatusAuthorized);return;}
-    [AVCaptureDevice requestAccessForMediaType:type completionHandler:^(BOOL allowed){
+    [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo completionHandler:^(BOOL allowed){
         dispatch_async(dispatch_get_main_queue(),^{reply(allowed);});
     }];
 }
-- (void)requestCameraForVideo:(BOOL)video {
+- (void)requestCamera {
     const NSUInteger revision=_revision;
-    [self checkPermission:AVMediaTypeVideo then:^(BOOL allowed){
+    [self checkCameraPermission:^(BOOL allowed){
         if(revision!=self->_revision||!self->_completion)return;
         if(!allowed){DGToast(self->_host,@"请在系统设置中允许访问相机");[self complete:nil];return;}
-        if(!video){[self showCameraForVideo:NO];return;}
-        [self checkPermission:AVMediaTypeAudio then:^(BOOL microphone){
-            if(revision!=self->_revision||!self->_completion)return;
-            if(!microphone){DGToast(self->_host,@"请在系统设置中允许访问麦克风后录像");[self complete:nil];return;}
-            [self showCameraForVideo:YES];
-        }];
+        [self showCamera];
     }];
 }
-- (void)showCameraForVideo:(BOOL)video {
+- (void)showCamera {
     if(![UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera]){
         DGToast(_host,@"当前设备无法使用相机");
         [self complete:nil];return;
     }
     UIImagePickerController *picker=[UIImagePickerController new];
     picker.sourceType=UIImagePickerControllerSourceTypeCamera;
-    picker.mediaTypes=@[video?UTTypeMovie.identifier:UTTypeImage.identifier];
-    picker.cameraCaptureMode=video?UIImagePickerControllerCameraCaptureModeVideo:UIImagePickerControllerCameraCaptureModePhoto;
+    picker.mediaTypes=@[UTTypeImage.identifier];
+    picker.cameraCaptureMode=UIImagePickerControllerCameraCaptureModePhoto;
     picker.modalPresentationStyle=UIModalPresentationFullScreen;
     picker.delegate=self;
     [self presentPicker:picker];
@@ -179,16 +172,12 @@
     [picker dismissViewControllerAnimated:YES completion:^{[self complete:nil];}];
 }
 - (void)imagePickerController:(UIImagePickerController *)picker didFinishPickingMediaWithInfo:(NSDictionary<UIImagePickerControllerInfoKey,id> *)info {
-    NSURL *movie=info[UIImagePickerControllerMediaURL];
     UIImage *image=info[UIImagePickerControllerOriginalImage];
     NSURL *folder=[self temporaryFolder];
     const NSUInteger revision=_revision;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
         NSURL *file=nil;
-        if(folder&&movie){
-            file=[folder URLByAppendingPathComponent:movie.lastPathComponent];
-            if(![NSFileManager.defaultManager copyItemAtURL:movie toURL:file error:nil])file=nil;
-        }else if(folder&&image){
+        if(folder&&image){
             file=[folder URLByAppendingPathComponent:@"photo.jpg"];
             if(![UIImageJPEGRepresentation(image,.9) writeToURL:file atomically:YES])file=nil;
         }

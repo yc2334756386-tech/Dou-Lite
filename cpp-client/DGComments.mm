@@ -151,7 +151,6 @@ static void DGLogCommentMotion(NSDictionary *result, BOOL replies) {
 // Keep the text's attachment geometry fixed while each emoji loads independently.
 // Updating a bitmap never replaces the label text or changes the comment height.
 @interface DGCommentText:UILabel
-@property(nonatomic,copy) void (^openImageAction)(NSString *,UIImageView *);
 @property(nonatomic,copy) void (^saveImageAction)(DGCommentImage *);
 @property(nonatomic,copy) void (^openMentionAction)(NSDictionary *);
 @property(nonatomic,copy) dispatch_block_t replyAction;
@@ -161,7 +160,7 @@ static void DGLogCommentMotion(NSDictionary *result, BOOL replies) {
 @implementation DGCommentText{
     NSMutableArray<DGCommentImage *> *_emojiImages;NSMutableArray<NSNumber *> *_emojiPositions;
     NSTextStorage *_storage;NSLayoutManager *_layout;NSTextContainer *_container;
-    UITapGestureRecognizer *_mentionTap;
+    UITapGestureRecognizer *_textTap;
 }
 - (void)displayText:(NSString *)plain emojis:(NSArray<NSDictionary *> *)emojis{
     [self displayText:plain emojis:emojis mentions:@[]];
@@ -176,10 +175,9 @@ static void DGLogCommentMotion(NSDictionary *result, BOOL replies) {
         if(range.length&&range.location<text.length&&range.length<=text.length-range.location)
             [text addAttributes:@{@"DGCommentMention":mention,NSForegroundColorAttributeName:UIColor.systemBlueColor} range:range];
     }
-    if(!_mentionTap){
-        _mentionTap=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(openMention:)];
-        _mentionTap.cancelsTouchesInView=NO;
-        [self addGestureRecognizer:_mentionTap];
+    if(!_textTap){
+        _textTap=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(tapText:)];
+        [self addGestureRecognizer:_textTap];
     }
     for(NSDictionary *emoji in emojis){NSString *name=emoji[@"name"],*url=emoji[@"url"];if(!name.length||!url.length)continue;NSUInteger start=0;
         while(start<text.length){NSRange range=[text.string rangeOfString:name options:0 range:NSMakeRange(start,text.length-start)];if(range.location==NSNotFound)break;
@@ -195,8 +193,8 @@ static void DGLogCommentMotion(NSDictionary *result, BOOL replies) {
     self.attributedText=text;self.accessibilityLabel=plain;
     [text enumerateAttribute:NSAttachmentAttributeName inRange:NSMakeRange(0,text.length) options:0 usingBlock:^(id value,NSRange range,BOOL *stop){
         NSString *url=[text attribute:@"DGCommentEmojiURL" atIndex:range.location effectiveRange:NULL];if(!value||!url.length)return;
-        DGCommentImage *image=[DGCommentImage new];image.sourceURL=url;image.animatedPlayback=YES;image.maximumPixelSize=64;image.contentMode=UIViewContentModeScaleAspectFit;image.showsLoadingIndicator=YES;image.userInteractionEnabled=YES;image.isAccessibilityElement=YES;image.accessibilityLabel=@"评论表情，轻点查看，长按保存";image.accessibilityTraits=UIAccessibilityTraitImage|UIAccessibilityTraitButton;
-        [image addGestureRecognizer:[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(openEmoji:)]];[image addGestureRecognizer:[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(saveEmoji:)]];
+        DGCommentImage *image=[DGCommentImage new];image.sourceURL=url;image.animatedPlayback=YES;image.maximumPixelSize=64;image.contentMode=UIViewContentModeScaleAspectFit;image.showsLoadingIndicator=YES;image.userInteractionEnabled=YES;
+        [image addGestureRecognizer:[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(saveEmoji:)]];
         [self addSubview:image];[self->_emojiImages addObject:image];[self->_emojiPositions addObject:@(range.location)];[image remote:url];
     }];
     if(_emojiImages.count||mentions.count){
@@ -212,19 +210,21 @@ static void DGLogCommentMotion(NSDictionary *result, BOOL replies) {
     [self setNeedsLayout];
     [self setNeedsDisplay];
 }
-- (void)openMention:(UITapGestureRecognizer *)gesture {
-    if(!_layout||!_storage.length){if(self.replyAction)self.replyAction();return;}
-    [self layoutHeightAtWidth:self.bounds.size.width];
-    CGPoint point=[gesture locationInView:self];
-    if(!CGRectContainsPoint([_layout usedRectForTextContainer:_container],point))return;
-    NSUInteger glyph=[_layout glyphIndexForPoint:point inTextContainer:_container fractionOfDistanceThroughGlyph:nil];
-    if(glyph>=_layout.numberOfGlyphs)return;
-    const CGRect bounds=[_layout boundingRectForGlyphRange:NSMakeRange(glyph,1) inTextContainer:_container];
-    if(!CGRectContainsPoint(bounds,point))return;
-    NSUInteger character=[_layout characterIndexForGlyphAtIndex:glyph];
-    NSDictionary *mention=[_storage attribute:@"DGCommentMention" atIndex:character effectiveRange:NULL];
-    if(mention&&self.openMentionAction)self.openMentionAction(mention);
-    else if(self.replyAction)self.replyAction();
+- (void)tapText:(UITapGestureRecognizer *)gesture {
+    if(_layout&&_storage.length&&self.openMentionAction){
+        [self layoutHeightAtWidth:self.bounds.size.width];
+        const CGPoint point=[gesture locationInView:self];
+        const NSUInteger glyph=[_layout glyphIndexForPoint:point inTextContainer:_container fractionOfDistanceThroughGlyph:nil];
+        if(glyph<_layout.numberOfGlyphs){
+            const CGRect bounds=[_layout boundingRectForGlyphRange:NSMakeRange(glyph,1) inTextContainer:_container];
+            if(CGRectContainsPoint(bounds,point)){
+                const NSUInteger character=[_layout characterIndexForGlyphAtIndex:glyph];
+                NSDictionary *mention=[_storage attribute:@"DGCommentMention" atIndex:character effectiveRange:NULL];
+                if(mention){self.openMentionAction(mention);return;}
+            }
+        }
+    }
+    if(self.replyAction)self.replyAction();
 }
 - (CGFloat)layoutHeightAtWidth:(CGFloat)width {
     const CGSize size=CGSizeMake(MAX(1,width),CGFLOAT_MAX);
@@ -258,7 +258,6 @@ static void DGLogCommentMotion(NSDictionary *result, BOOL replies) {
             line.origin.y+baseline.y-CGRectGetMaxY(bounds),bounds.size.width,bounds.size.height);
     }
 }
-- (void)openEmoji:(UITapGestureRecognizer *)gesture{DGCommentImage *image=(DGCommentImage *)gesture.view;if(self.openImageAction)self.openImageAction(image.sourceURL,image);}
 - (void)saveEmoji:(UILongPressGestureRecognizer *)gesture{if(gesture.state!=UIGestureRecognizerStateBegan)return;DGHaptic();if(self.saveImageAction)self.saveImageAction((DGCommentImage *)gesture.view);}
 @end
 
@@ -361,7 +360,8 @@ static UIColor *DGReplyLinkColor(void) {
         nameRow.spacing=5;
         _body=[DGCommentText new];_body.font=[UIFont systemFontOfSize:15];_body.textColor=UIColor.labelColor; _body.numberOfLines=0; _body.userInteractionEnabled=YES;
         [_body setContentCompressionResistancePriority:999 forAxis:UILayoutConstraintAxisVertical];
-        __weak DGCommentCell *weakSelf=self;_body.openImageAction=^(NSString *url,UIImageView *source){DGCommentCell *cell=weakSelf;if(cell.openImageAction)cell.openImageAction(url,source);};_body.saveImageAction=^(DGCommentImage *image){DGCommentCell *cell=weakSelf;if(cell.saveImageAction)cell.saveImageAction(image);};
+        __weak DGCommentCell *weakSelf=self;
+        _body.saveImageAction=^(DGCommentImage *image){DGCommentCell *cell=weakSelf;if(cell.saveImageAction)cell.saveImageAction(image);};
         _body.openMentionAction=^(NSDictionary *mention){DGCommentCell *cell=weakSelf;if(cell.mentionAction)cell.mentionAction(mention);};
         _body.replyAction=^{[weakSelf tapComposeReply];};
         UILongPressGestureRecognizer *copy=[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(copyText:)];copy.delegate=self;[_body addGestureRecognizer:copy];
@@ -436,8 +436,9 @@ static UIColor *DGReplyLinkColor(void) {
     image.contentMode=UIViewContentModeScaleAspectFit; image.clipsToBounds=YES; image.layer.cornerRadius=sticker?0:12;
     image.userInteractionEnabled=YES; image.isAccessibilityElement=YES;
     image.accessibilityTraits=UIAccessibilityTraitButton|UIAccessibilityTraitImage;
-    image.accessibilityLabel=sticker?@"表情包，轻点查看，长按保存":@"评论图片，轻点查看，长按保存";
-    [image addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(openImage:)]];
+    image.accessibilityLabel=sticker?@"表情包，轻点回复，长按保存":@"评论图片，轻点查看，长按保存";
+    SEL tapAction=sticker?@selector(tapComposeReply):@selector(openImage:);
+    [image addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:tapAction]];
     [image addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(saveImage:)]];
     [_media addArrangedSubview:image];
     [image configureSize:size maximum:sticker?CGSizeMake(132,132):CGSizeMake(202,176)];
@@ -464,7 +465,8 @@ static UIColor *DGReplyLinkColor(void) {
     for(std::size_t index=0;index<comment.images.size();++index){
         NSString *motion=index<comment.imageMotions.size()?Text(comment.imageMotions[index]):nil;
         const auto size=index<comment.imageSizes.size()?comment.imageSizes[index]:std::pair<double,double>{};
-        [self addImage:Text(comment.images[index]) motion:motion size:CGSizeMake(size.first,size.second) sticker:NO];
+        const BOOL sticker=comment.images[index]==comment.sticker;
+        [self addImage:Text(comment.images[index]) motion:motion size:CGSizeMake(size.first,size.second) sticker:sticker];
     }
     if(!comment.sticker.empty() && std::find(comment.images.begin(),comment.images.end(),comment.sticker)==comment.images.end())
         [self addImage:Text(comment.sticker) motion:nil size:CGSizeMake(comment.stickerSize.first,comment.stickerSize.second) sticker:YES];
@@ -860,7 +862,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     NSString *_composeParent,*_composeTarget;
     NSMutableDictionary<NSString *,DGCommentDraft *> *_commentDrafts;
     douglass::ReadingPosition _composeOrigin;
-    CGFloat _replyAlignedY,_replyAlignedHeight,_composeScrollPadding,_replyRequestedHeight;
+    CGFloat _composeScrollPadding,_replyRequestedHeight;
     NSString *_viewerUID,*_viewerSec;
     NSMutableSet<NSString *> *_ownPublished,*_pendingDeletes;
     NSMutableArray<DGCommentPhoto *> *_photoDrafts;
@@ -1478,7 +1480,6 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     _composeParent=nil;_composeTarget=nil;
     _commentPlaceholder.text=@"写评论";
     _commentInput.accessibilityLabel=_commentPlaceholder.text;
-    _replyAlignedY=-1;
     _composeScrollPadding=0;
     [self requestReplyPanelHeight:0];
     [self.view setNeedsLayout];
@@ -1486,7 +1487,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     __weak DGComments *weak=self;
     dispatch_async(dispatch_get_main_queue(),^{
         DGComments *panel=weak;
-        if(!panel||panel->_composeParent.length||!panel.viewIfLoaded.window)return;
+        if(!panel||panel->_composeParent.length||[panel isComposerExpanded]||!panel.viewIfLoaded.window)return;
         [panel.view layoutIfNeeded];
         NSIndexPath *path=[panel pathForComment:Text(origin.row()) inThread:Text(origin.parent())];
         UIScrollView *table=panel->_table;
@@ -1516,9 +1517,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     _composeParent=parent;_composeTarget=target;
     _commentPlaceholder.text=[@"回复 " stringByAppendingString:name];
     _commentInput.accessibilityLabel=_commentPlaceholder.text;
-    _replyAlignedY=-1;
     [_commentInput becomeFirstResponder];
-    [self updateReplyLayoutForComposerY:CGRectGetMinY(_composer.frame)];
     [self.view setNeedsLayout];
 }
 - (void)sendComment {
@@ -1719,42 +1718,45 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     _composerBlurMask.layer.sublayers.firstObject.frame=_composerBlur.bounds;
     if(_composerBlur.maskView!=_composerBlurMask)_composerBlur.maskView=_composerBlurMask;
     const CGFloat covered=MAX(8,CGRectGetMaxY(_table.frame)-composerY+8);
+    _composerCoveredHeight=covered;
     if(fabs(covered+_composeScrollPadding-_table.contentInset.bottom)>.5){
         UIEdgeInsets inset=_table.contentInset;
         inset.bottom=covered+_composeScrollPadding;
         _table.contentInset=inset;
     }
-    _composerCoveredHeight=covered;
     _table.verticalScrollIndicatorInsets=UIEdgeInsetsMake(0,0,covered,0);
-    if(_composeParent.length&&(_commentInput.isFirstResponder||_wantsEmojis))
-        [self updateReplyLayoutForComposerY:composerY];
+    if(_composeParent.length&&[self isComposerExpanded]&&!_previewOpen)
+        [self alignReplyAboveComposer:composerY];
     _replyReturnGlass.frame=CGRectMake(MAX(0,width-154),MAX(header,composerY-50),138,44);
     if(_previewOpen&&!_previewUserMoved&&!_table.dragging&&!_table.decelerating)[self restorePreviewPosition];
 }
 - (void)requestReplyPanelHeight:(CGFloat)height {
-    if(fabs(height-_replyRequestedHeight)<.5)return;
+    if(fabs(height-_replyRequestedHeight)<1)return;
     _replyRequestedHeight=height;
     if(self.replyHeightChanged)self.replyHeightChanged(height);
 }
-- (void)updateReplyLayoutForComposerY:(CGFloat)composerY {
-    NSIndexPath *path=[self pathForComment:_composeTarget?:_composeParent inThread:_composeParent];
-    if(!path||path.row>=[_table numberOfRowsInSection:path.section])return;
+- (void)alignReplyAboveComposer:(CGFloat)composerY {
+    NSString *target=_composeTarget?:_composeParent;
+    NSIndexPath *path=[self pathForComment:target inThread:_composeParent];
+    if(!path||path.section>=_table.numberOfSections||path.row>=[_table numberOfRowsInSection:path.section])return;
     const CGRect item=[_table rectForRowAtIndexPath:path];
-    const CGFloat rowHeight=CGRectGetHeight(item);
-    const CGFloat keyboardAndComposer=MAX(0,CGRectGetMaxY(self.view.bounds)-composerY);
-    [self requestReplyPanelHeight:CGRectGetMinY(_table.frame)+keyboardAndComposer+rowHeight+24];
-    if(fabs(composerY-_replyAlignedY)<.5&&fabs(rowHeight-_replyAlignedHeight)<.5)return;
-    _replyAlignedY=composerY;
-    _replyAlignedHeight=rowHeight;
-    const CGFloat visibleHeight=MAX(42,composerY-CGRectGetMinY(_table.frame)-12);
-    const CGFloat offset=CGRectGetMinY(item)-MAX(8,visibleHeight-rowHeight);
+    const CGFloat listTop=CGRectGetMinY(_table.frame);
+    const CGFloat composerCover=MAX(0,CGRectGetMaxY(self.view.bounds)-composerY);
+    [self requestReplyPanelHeight:listTop+composerCover+CGRectGetHeight(item)+24];
+    const CGFloat available=composerY-listTop-12;
+    const CGFloat offset=CGRectGetMinY(item)-MAX(0,available-CGRectGetHeight(item));
     const CGFloat minimum=-_table.adjustedContentInset.top;
     const CGFloat maximum=MAX(minimum,_table.contentSize.height-_table.bounds.size.height+_composerCoveredHeight);
     _composeScrollPadding=MAX(0,offset-maximum);
     UIEdgeInsets inset=_table.contentInset;
-    inset.bottom=_composerCoveredHeight+_composeScrollPadding;
-    _table.contentInset=inset;
-    [_table setContentOffset:CGPointMake(0,MAX(minimum,offset)) animated:NO];
+    const CGFloat bottom=_composerCoveredHeight+_composeScrollPadding;
+    if(fabs(inset.bottom-bottom)>.5){
+        inset.bottom=bottom;
+        _table.contentInset=inset;
+    }
+    const CGFloat next=MAX(minimum,offset);
+    if(available>0&&fabs(_table.contentOffset.y-next)>.5)
+        [_table setContentOffset:CGPointMake(0,next) animated:NO];
 }
 - (void)setCoverURL:(NSString *)coverURL {
     if(_coverURL==coverURL||[_coverURL isEqualToString:coverURL])return;
@@ -1862,6 +1864,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
  }
  if(_remembered)_savedOffset=_table.contentOffset;
  _updatingMediaLayout=NO;
+ if(_composeParent.length)[self.view setNeedsLayout];
 }
 - (void)flushPreviewUpdates {
  if(_previewOpen||_previewReturning||_table.dragging||_table.decelerating||!_previewUpdates.count)return;
@@ -2094,6 +2097,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
         if(self->_comments.size()>previousCount){NSIndexSet *sections=[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(previousCount,self->_comments.size()-previousCount)];[UIView performWithoutAnimation:^{if(!previousCount)[self->_table reloadData];else[self->_table insertSections:sections withRowAnimation:UITableViewRowAnimationNone];[self->_table layoutIfNeeded];}];}
         NSInteger section=[self indexOfComment:anchorID];if(section!=NSNotFound&&anchor.row<[self->_table numberOfRowsInSection:section]){NSIndexPath *path=[NSIndexPath indexPathForRow:anchor.row inSection:section];CGFloat y=CGRectGetMinY([self->_table rectForRowAtIndexPath:path])+anchorOffset;if(fabs(y-self->_table.contentOffset.y)>.5)[self->_table setContentOffset:CGPointMake(0,y) animated:NO];if(self->_remembered)self->_savedOffset=self->_table.contentOffset;}
         self->_loading=NO;
+        if(self->_composeParent.length)[self.view setNeedsLayout];
         [self updateCommentFooter];
         [self advanceFocus];
         [self scheduleMoreCommentsIfNeeded];
@@ -2194,6 +2198,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
 - (void)reloadThread:(NSString *)identifier { [self reloadThread:identifier anchorKey:nil firstNew:0]; }
 - (void)reloadThread:(NSString *)identifier anchorKey:(NSString *)anchorKey firstNew:(std::size_t)firstNew {
     NSInteger section=[self indexOfComment:identifier]; if(section==NSNotFound||section>=[_table numberOfSections])return;
+    if(_composeParent.length)[self.view setNeedsLayout];
     NSIndexPath *anchor=_table.indexPathsForVisibleRows.firstObject;NSString *anchorID=anchor&&anchor.section<(NSInteger)_comments.size()?Text(_comments[anchor.section].id):@"";CGFloat offset=anchor?_table.contentOffset.y-CGRectGetMinY([_table rectForRowAtIndexPath:anchor]):0;
     const NSInteger before=[_table numberOfRowsInSection:section];
     const NSInteger after=[self tableView:_table numberOfRowsInSection:section];
@@ -2439,6 +2444,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     [self animateReplyCell:cell atPath:indexPath];
     DGCommentImagesVisible(cell,YES);
     NSString *key=[self heightKey:indexPath];if(key&&cell.bounds.size.height>1)_rowHeights[key]=@(cell.bounds.size.height);
+    if([key isEqualToString:_composeTarget?:_composeParent])[self.view setNeedsLayout];
     if((std::size_t)(indexPath.section+3)>=_comments.size())[self scheduleMoreCommentsIfNeeded];
 }
 - (void)tableView:(UITableView *)tableView didEndDisplayingCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)path{NSIndexPath *current=[tableView indexPathForCell:cell];if(current&&[tableView.indexPathsForVisibleRows containsObject:current])return;if([_replyDropCells containsObject:cell]){DGClearReplyDrop(cell);[_replyDropCells removeObject:cell];}DGCommentImagesVisible(cell,NO);}

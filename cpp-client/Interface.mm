@@ -62,7 +62,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     DGBridge *_bridge;
     UICollectionView *_collection;
     UIView *_workScene;
-    UIVisualEffectView *_bar;UISegmentedControl *_navigationTabs;NSMutableSet *_locationRequested;
+    UIVisualEffectView *_bar;NSMutableSet *_locationRequested;
     UIView *_barGroup;
     UIVisualEffectView *_liveTabLobe;
     UIViewController *_liveDirectory;
@@ -71,6 +71,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     NSArray<UILabel *> *_navigationLabels;
     UIPanGestureRecognizer *_navigationDrag;
     UISelectionFeedbackGenerator *_navigationFeedback;
+    UIViewPropertyAnimator *_navigationSettle;
     CGFloat _navigationStart,_navigationPosition;
     NSInteger _navigationNotch;
     BOOL _liveTabsExpanded,_draggingNavigation;
@@ -216,10 +217,8 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     _messages=Symbol(@"bubble.left.and.bubble.right",self,@selector(messages));_account=Symbol(@"person.crop.circle",self,@selector(account));_account.tintColor=UIColor.whiteColor;
     _accountImage=[DGImage new];_accountImage.contentMode=UIViewContentModeScaleAspectFill;_accountImage.layer.cornerRadius=16;_accountImage.clipsToBounds=YES;_accountImage.userInteractionEnabled=NO;[_account addSubview:_accountImage];
     _accountSpinner=[[UIActivityIndicatorView alloc]initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];_accountSpinner.color=UIColor.whiteColor;_accountSpinner.hidesWhenStopped=YES;_accountSpinner.userInteractionEnabled=NO;[_account addSubview:_accountSpinner];
-    _settings.hidden=YES;_navigationTabs=[[UISegmentedControl alloc]initWithItems:@[@"关注",@"推荐",@"信息"]];
-    [self selectFeedTab:DGRecommendTab];
-    _navigationTabs.backgroundColor=UIColor.clearColor;
-    _navigationTabs.userInteractionEnabled=NO;_navigationTabs.accessibilityElementsHidden=YES;
+    _settings.hidden=YES;
+    _navigationPosition=DGRecommendTab;
     _barGroup.isAccessibilityElement=YES;_barGroup.accessibilityLabel=@"首页导航";
     __weak DGFeed *accessibilityFeed=self;
     NSArray *titles=@[@"直播",@"关注",@"推荐",@"信息"];
@@ -236,7 +235,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     [_barGroup addGestureRecognizer:[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(tapFeedTabs:)]];
     _navigationDrag=[[UIPanGestureRecognizer alloc]initWithTarget:self action:@selector(dragFeedTabs:)];
     _navigationDrag.maximumNumberOfTouches=1;_navigationDrag.delegate=self;[_barGroup addGestureRecognizer:_navigationDrag];
-    _navigationTrack=[UIView new];_navigationTrack.clipsToBounds=YES;_navigationTrack.hidden=YES;_navigationTrack.userInteractionEnabled=NO;
+    _navigationTrack=[UIView new];_navigationTrack.clipsToBounds=YES;_navigationTrack.userInteractionEnabled=NO;
     _navigationSlider=Glass(17);_navigationSlider.userInteractionEnabled=NO;
     [_navigationTrack addSubview:_navigationSlider];
     NSMutableArray *labels=[NSMutableArray array];
@@ -246,7 +245,8 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     }
     _navigationLabels=labels.copy;
     _navigationFeedback=[UISelectionFeedbackGenerator new];
-    [_bar.contentView addSubview:_navigationTabs];[_bar.contentView addSubview:_navigationTrack];
+    [_bar.contentView addSubview:_navigationTrack];
+    [self selectFeedTab:DGRecommendTab];
     [self.view addSubview:_account];[self.view addSubview:_search];
     __weak DGFeed *edgeOwner=self;
     DGInstallRightEdgeBack(self,self.view,^BOOL{
@@ -380,11 +380,9 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     _liveTabLobe.transform=_liveTabsExpanded?CGAffineTransformMakeScale(.45,.45):CGAffineTransformIdentity;
     _liveTabLobe.alpha=_liveTabsExpanded?0:1;
     _account.frame=CGRectMake(14,top+7,44,48);
-    _navigationTabs.frame=CGRectMake(5,6,w-10,36);
-    _navigationTrack.frame=_navigationTabs.frame;
-    if(_draggingNavigation)[self layoutNavigationTrack];
-    _messageDot.frame=CGRectMake(CGRectGetMaxX(_navigationTabs.frame)-16,CGRectGetMinY(_navigationTabs.frame)+3,8,8);
-    const CGFloat refreshX=CGRectGetMinX(_barGroup.frame)+21+(MAX(0,_navigationTabs.selectedSegmentIndex)+.5)*(w-10)/MAX(1,_navigationTabs.numberOfSegments);
+    _navigationTrack.frame=CGRectMake(5,6,w-10,36);
+    [self layoutNavigationTrack];
+    const CGFloat refreshX=CGRectGetMinX(_barGroup.frame)+16+w/2;
     _recommendRefreshGlass.frame=CGRectMake(refreshX-17,top+61,34,34);_recommendRefreshSpinner.center=CGPointMake(17,17);
     if(_liveDirectory.parentViewController==self)_liveDirectory.view.frame=CGRectMake(0,top+63,size.width,MAX(0,size.height-top-63));
     UIEdgeInsets safe=self.view.safeAreaInsets;
@@ -614,18 +612,15 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 }
 - (BOOL)showingLiveDirectory {return _liveDirectory.parentViewController==self;}
 - (void)selectFeedTab:(DGFeedTab)tab {
- _navigationTabs.selectedSegmentIndex=tab-(_liveTabsExpanded?0:1);
  _barGroup.accessibilityValue=_navigationLabels[tab].text;
+ if(!_draggingNavigation&&fabs(_navigationPosition-tab)>.001)[self settleNavigationAt:tab];
  [self.view setNeedsLayout];
 }
 - (void)setLiveTabsExpanded:(BOOL)expanded {
  if(_liveTabsExpanded==expanded)return;
- DGFeedTab selection=_showingMessages?DGMessagesTab:[self showingLiveDirectory]?DGLiveTab:[self activeFeedTab];
  [self.view layoutIfNeeded];
  _liveTabsExpanded=expanded;
- if(expanded)[_navigationTabs insertSegmentWithTitle:@"直播" atIndex:0 animated:!UIAccessibilityIsReduceMotionEnabled()];
- else [_navigationTabs removeSegmentAtIndex:0 animated:!UIAccessibilityIsReduceMotionEnabled()];
- [self selectFeedTab:selection];
+ [self.view setNeedsLayout];
  void (^layout)(void)=^{[self.view layoutIfNeeded];};
  if(UIAccessibilityIsReduceMotionEnabled())layout();
  else [UIView animateWithDuration:.28 delay:0 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:layout completion:nil];
@@ -651,67 +646,89 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 }
 - (void)tapFeedTabs:(UITapGestureRecognizer *)gesture {
  if(_draggingNavigation||_staticFeed||self.presentedViewController)return;
- CGPoint point=[gesture locationInView:_bar.contentView];
- if(!CGRectContainsPoint(_navigationTabs.frame,point))return;
- const CGFloat width=CGRectGetWidth(_navigationTabs.frame)/MAX(1,_navigationTabs.numberOfSegments);
- const NSInteger index=(NSInteger)floor((point.x-CGRectGetMinX(_navigationTabs.frame))/MAX(1,width));
- const DGFeedTab tab=(DGFeedTab)(index+(_liveTabsExpanded?0:1));
- if(tab==[self visibleFeedTab])[self navigationTap:gesture];
- else [self applyFeedTab:tab];
- if(_liveTabsExpanded)[self collapseFeedTabsAfter:.55];
+ CGPoint point=[gesture locationInView:_navigationTrack];
+ if(!CGRectContainsPoint(_navigationTrack.bounds,point))return;
+ for(NSInteger tab=DGLiveTab;tab<=DGMessagesTab;++tab){
+  UILabel *label=_navigationLabels[tab];
+  CALayer *visible=label.layer.presentationLayer?:label.layer;
+  if(visible.opacity<.20||!CGRectContainsPoint(visible.frame,point))continue;
+  if(tab==[self visibleFeedTab])[self navigationTap:gesture];
+  else [self applyFeedTab:(DGFeedTab)tab];
+  if(_liveTabsExpanded)[self collapseFeedTabsAfter:.65];
+  return;
+ }
 }
 - (CGFloat)navigationStep {
- return MAX(44,MIN(68,CGRectGetWidth(_navigationTrack.bounds)/4));
+ return MAX(41,MIN(68,CGRectGetWidth(_navigationTrack.bounds)/3));
 }
 - (void)layoutNavigationTrack {
  CGFloat step=[self navigationStep];
  CGFloat center=CGRectGetMidX(_navigationTrack.bounds);
- _navigationSlider.frame=CGRectMake(center-step/2+3,1,step-6,34);
+ _navigationSlider.frame=CGRectMake(center-step/2+4,1,step-8,34);
  UIColor *ink=[self showingLiveDirectory]||_showingMessages?UIColor.labelColor:UIColor.whiteColor;
- for(NSInteger tab=0;tab<(NSInteger)_navigationLabels.count;++tab){
+ for(NSInteger tab=DGLiveTab;tab<=DGMessagesTab;++tab){
   UILabel *label=_navigationLabels[tab];
   const CGFloat distance=tab-_navigationPosition;
   label.frame=CGRectMake(center+distance*step-step/2,0,step,36);
-  label.textColor=[ink colorWithAlphaComponent:MAX(.32,1-fabs(distance)*.34)];
+  const BOOL liveVisible=tab!=DGLiveTab||_liveTabsExpanded||[self showingLiveDirectory]||_draggingNavigation;
+  const CGFloat edge=std::clamp((1.42-fabs(distance))/.38,0.,1.);
+  label.alpha=liveVisible?edge*(1-.43*MIN(1,fabs(distance))):0;
+  label.textColor=ink;
  }
+ const CGRect messageFrame=_navigationLabels[DGMessagesTab].frame;
+ _messageDot.alpha=_navigationLabels[DGMessagesTab].alpha;
+ _messageDot.frame=CGRectMake(CGRectGetMinX(_navigationTrack.frame)+CGRectGetMidX(messageFrame)+13,
+                             CGRectGetMinY(_navigationTrack.frame)+4,8,8);
+}
+- (void)interruptNavigationSettle {
+ if(!_navigationSettle)return;
+ const CALayer *label=_navigationLabels[DGRecommendTab].layer.presentationLayer;
+ CGFloat position=_navigationPosition;
+ if(label)position=DGRecommendTab+(CGRectGetMidX(_navigationTrack.bounds)-CGRectGetMidX(label.frame))/[self navigationStep];
+ [_navigationSettle stopAnimation:YES];_navigationSettle=nil;
+ _navigationPosition=position;
+ [UIView performWithoutAnimation:^{[self layoutNavigationTrack];}];
+}
+- (void)settleNavigationAt:(DGFeedTab)tab {
+ [self interruptNavigationSettle];
+ if(UIAccessibilityIsReduceMotionEnabled()){
+  _navigationPosition=tab;[self layoutNavigationTrack];return;
+ }
+ UISpringTimingParameters *spring=[[UISpringTimingParameters alloc] initWithDampingRatio:.86];
+ UIViewPropertyAnimator *animator=[[UIViewPropertyAnimator alloc] initWithDuration:.34 timingParameters:spring];
+ __weak DGFeed *weak=self;
+ [animator addAnimations:^{DGFeed *feed=weak;if(feed){feed->_navigationPosition=tab;[feed layoutNavigationTrack];}}];
+ [animator addCompletion:^(UIViewAnimatingPosition position){DGFeed *feed=weak;if(feed)feed->_navigationSettle=nil;}];
+ _navigationSettle=animator;
+ [animator startAnimation];
 }
 - (void)dragFeedTabs:(UIPanGestureRecognizer *)gesture {
  if(gesture.state==UIGestureRecognizerStateBegan){
   ++_navigationCollapseRevision;
-  _navigationStart=[self visibleFeedTab];_navigationPosition=_navigationStart;_navigationNotch=(NSInteger)_navigationStart;
-  [self setLiveTabsExpanded:YES];
-  _draggingNavigation=YES;
-  _navigationTabs.hidden=YES;_messageDot.alpha=0;_navigationTrack.hidden=NO;
+  [self interruptNavigationSettle];
+  _navigationStart=_navigationPosition;_navigationNotch=(NSInteger)lround(_navigationStart);
+  _draggingNavigation=YES;[self setLiveTabsExpanded:YES];
   [_navigationFeedback prepare];
  }
  if(gesture.state==UIGestureRecognizerStateBegan||gesture.state==UIGestureRecognizerStateChanged){
-  CGFloat delta=[gesture translationInView:_barGroup].x/[self navigationStep];
-  CGFloat position=_navigationStart-delta;
+  const CGFloat position=_navigationStart-[gesture translationInView:_barGroup].x/[self navigationStep];
   _navigationPosition=position<0?position*.18:position>3?3+(position-3)*.18:position;
-  NSInteger notch=std::clamp<NSInteger>(lround(_navigationPosition),DGLiveTab,DGMessagesTab);
+  const NSInteger notch=std::clamp<NSInteger>(lround(_navigationPosition),DGLiveTab,DGMessagesTab);
   if(notch!=_navigationNotch){_navigationNotch=notch;[_navigationFeedback selectionChanged];}
   [self layoutNavigationTrack];
   return;
  }
  if(!_draggingNavigation)return;
- _draggingNavigation=NO;
  DGFeedTab tab=[self visibleFeedTab];
  if(gesture.state==UIGestureRecognizerStateEnded){
-  CGFloat speed=[gesture velocityInView:_barGroup].x/[self navigationStep];
-  CGFloat projected=_navigationPosition-std::clamp(speed*.09,(CGFloat)-.55,(CGFloat).55);
+  const CGFloat speed=[gesture velocityInView:_barGroup].x/[self navigationStep];
+  const CGFloat projected=_navigationPosition-std::clamp(speed*.09,(CGFloat)-.6,(CGFloat).6);
   tab=(DGFeedTab)std::clamp<NSInteger>(lround(projected),DGLiveTab,DGMessagesTab);
   if(tab!=[self visibleFeedTab])[self applyFeedTab:tab];
  }
+ _draggingNavigation=NO;
  [self selectFeedTab:tab];
- _navigationPosition=tab;
- void (^settle)(void)=^{[self layoutNavigationTrack];};
- void (^finish)(BOOL)=^(BOOL finished){
-  if(self->_draggingNavigation)return;
-  self->_navigationTrack.hidden=YES;self->_navigationTabs.hidden=NO;self->_messageDot.alpha=1;
- };
- if(UIAccessibilityIsReduceMotionEnabled()){settle();finish(YES);}
- else [UIView animateWithDuration:.22 delay:0 usingSpringWithDamping:.82 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:settle completion:finish];
- [self collapseFeedTabsAfter:.46];
+ [self collapseFeedTabsAfter:.66];
 }
 - (void)navigationHold:(UILongPressGestureRecognizer *)gesture {
  if(_staticFeed||_comments||self.presentedViewController)return;
@@ -750,7 +767,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   [_comments handleEdgeBack];
 }
 - (void)navigationTap:(UITapGestureRecognizer *)gesture {
- BOOL selected=![self showingLiveDirectory]&&_navigationTabs.selectedSegmentIndex==[self activeFeedTab]-(_liveTabsExpanded?0:1);
+ BOOL selected=![self showingLiveDirectory]&&[self visibleFeedTab]==[self activeFeedTab];
  if(_staticFeed||!_foreground||_inactive||_showingMessages||_manualRecommendationRefresh||!selected)return;
  [[[UIImpactFeedbackGenerator alloc]initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
  _manualRecommendationRefresh=YES;++_refreshFeedback;

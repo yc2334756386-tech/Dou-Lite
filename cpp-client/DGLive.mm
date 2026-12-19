@@ -2,6 +2,7 @@
 #import "DGDiagnostics.h"
 #import "DGVideoPlayer.h"
 #import "DGAnimation.h"
+#import "DGFeedCache.h"
 #include <string_view>
 
 NSNotificationName const DGLiveRoomsChanged=@"DGLiveRoomsChanged";
@@ -11,10 +12,12 @@ namespace {
 NSString *const LiveHost=@"live.douyin.com";
 NSString *const LiveIndex=@"https://live.douyin.com/hot_live";
 NSArray<NSDictionary *> *FeaturedRooms;
+NSArray<NSDictionary *> *LiveCategories;
 CFTimeInterval FeaturedAt;
 NSMutableArray<DGResult> *RoomWaiters;
 NSMutableDictionary<NSString *,NSDictionary *> *AuthorRooms;
 NSMutableDictionary<NSString *,NSMutableArray<DGResult> *> *PreviewWaiters;
+void RememberRoom(NSDictionary *room);
 
 NSString *LiveID(id value) {
     NSString *text=Text(String(value));
@@ -54,11 +57,29 @@ NSDictionary *ReadRoom(NSDictionary *entry) {
     NSString *avatar=MediaURL(entry[@"avatar"]);
     if(!avatar.length)avatar=MediaURL(owner[@"avatar_thumb"]);
     return @{@"id":[@"live_" stringByAppendingString:identifier],@"roomURL":[@"https://live.douyin.com/" stringByAppendingString:webID],
-        @"isLive":@YES,@"online":@(MAX(Number(Dictionary(room[@"room_view_stats"])[@"display_value"]),Number(Dictionary(room[@"stats"])[@"total_user"]))),@"play":play,@"alternate":[backup isEqualToString:play]?@"":backup,
+        @"isLive":@YES,@"online":@(MAX(Number(Dictionary(room[@"room_view_stats"])[@"display_value"]),Number(Dictionary(room[@"stats"])[@"total_user"]))),
+        @"onlineText":Text(String(room[@"user_count_str"])),@"play":play,@"alternate":[backup isEqualToString:play]?@"":backup,
         @"caption":Text(String(room[@"title"])),@"author":Text(String(owner[@"nickname"])),
         @"authorID":Text(String(owner[@"sec_uid"])),@"authorUID":LiveID(owner[@"id_str"]),@"avatar":avatar,@"cover":cover};
 }
-NSArray<NSDictionary *> *ReadLiveHTML(NSData *data,NSString *webID) {
+void ReadCategories(NSArray *rows,NSString *prefix,NSMutableArray *result,NSUInteger depth=0) {
+    if(depth>=6||result.count>=120)return;
+    for(id value in rows){
+        if(result.count>=120)return;
+        NSDictionary *entry=Dictionary(value),*partition=Dictionary(entry[@"partition"]);
+        NSString *identifier=Text(String(partition[@"id_str"]));
+        const auto digits=String(identifier);
+        NSInteger type=Number(partition[@"type"]);
+        NSString *title=Text(String(partition[@"title"]));
+        if(digits.empty()||digits.size()>24||!std::all_of(digits.begin(),digits.end(),[](char value){return value>='0'&&value<='9';})||
+           type<=0||type>99||!title.length)continue;
+        NSString *key=[NSString stringWithFormat:@"%@%ld_%@",prefix.length?[prefix stringByAppendingString:@"_"]:@"",(long)type,identifier];
+        NSMutableArray *children=[NSMutableArray array];
+        ReadCategories(Array(entry[@"sub_partition"]),key,children,depth+1);
+        [result addObject:@{@"key":key,@"title":title,@"children":children.copy}];
+    }
+}
+NSArray<NSDictionary *> *ReadLiveHTML(NSData *data,NSString *webID,NSArray **catalog=nullptr) {
     if(!data.length||data.length>4*1024*1024)return @[];
     const std::string_view html(static_cast<const char *>(data.bytes),data.length);
     const std::string_view marker="self.__pace_f.push([1,\"";
@@ -69,20 +90,30 @@ NSArray<NSDictionary *> *ReadLiveHTML(NSData *data,NSString *webID) {
         const auto finish=html.find("</script>",start+marker.size());
         if(finish==std::string_view::npos)break;
         const auto encoded=html.substr(start,finish-start);
-        if(encoded.find(webID.length?"roomStore":"roomsData")==std::string_view::npos)continue;
+        if(encoded.find(webID.length?"roomStore":"roomsData")==std::string_view::npos&&
+           (!catalog||encoded.find("categoryData")==std::string_view::npos))continue;
         const auto begin=encoded.find('['),end=encoded.rfind(']');
         if(end==std::string_view::npos||end<=begin)continue;
         NSData *wrapper=[NSData dataWithBytes:encoded.data()+begin length:end-begin+1];
         NSArray *parts=Array([NSJSONSerialization JSONObjectWithData:wrapper options:0 error:nil]);
         if(parts.count!=2||![parts[1] isKindOfClass:NSString.class])continue;
         for(NSString *line in [parts[1] componentsSeparatedByString:@"\n"]){
-            if(![line containsString:webID.length?@"\"roomStore\"":@"\"roomsData\""])continue;
+            if(![line containsString:webID.length?@"\"roomStore\"":@"\"roomsData\""]&&
+               (!catalog||![line containsString:@"\"categoryData\""]))continue;
             NSRange delimiter=[line rangeOfString:@":"];
             if(delimiter.location==NSNotFound)continue;
             NSData *payload=[[line substringFromIndex:NSMaxRange(delimiter)] dataUsingEncoding:NSUTF8StringEncoding];
             NSArray *component=Array([NSJSONSerialization JSONObjectWithData:payload options:0 error:nil]);
             if(component.count<4)continue;
             NSDictionary *props=Dictionary(component[3]);
+            if(catalog&&!*catalog){
+                NSDictionary *state=Dictionary(props[@"state"]);
+                NSArray *list=Array(props[@"categoryData"]);
+                if(!list.count)list=Array(state[@"categoryData"]);
+                if(!list.count)list=Array(Dictionary(state[@"appStore"])[@"categoryData"]);
+                if(!list.count)list=Array(Dictionary(props[@"appStore"])[@"categoryData"]);
+                if(list.count){NSMutableArray *items=[NSMutableArray array];ReadCategories(list,@"",items);*catalog=items.copy;}
+            }
             if(webID.length){
                 NSDictionary *state=Dictionary(props[@"state"]);
                 NSDictionary *info=Dictionary(Dictionary(state[@"roomStore"])[@"roomInfo"]);
@@ -101,6 +132,20 @@ NSArray<NSDictionary *> *ReadLiveHTML(NSData *data,NSString *webID) {
         }
     }
     return rooms.copy;
+}
+void ReadLiveListing(NSString *path,DGResult reply) {
+    NSURL *url=[NSURL URLWithString:[@"https://live.douyin.com/" stringByAppendingString:path]];
+    NSURLRequest *request=[NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:12];
+    [[NSURLSession.sharedSession dataTaskWithRequest:request completionHandler:^(NSData *data,NSURLResponse *response,NSError *error){
+        BOOL valid=!error&&[response.URL.host.lowercaseString isEqualToString:LiveHost]&&[(NSHTTPURLResponse *)response statusCode]==200;
+        NSArray *categories=nil;
+        NSArray *rooms=valid?ReadLiveHTML(data,nil,&categories):@[];
+        dispatch_async(dispatch_get_main_queue(),^{
+            if(categories.count)LiveCategories=categories;
+            for(NSDictionary *room in rooms)RememberRoom(room);
+            reply(@{@"items":rooms},valid?nil:@"暂时无法读取直播，轻点重试");
+        });
+    }] resume];
 }
 NSString *AuthorKey(NSString *sec,NSString *uid) {
     return sec.length?sec:uid.length?[@"uid:" stringByAppendingString:uid]:nil;
@@ -204,20 +249,32 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     });
 }
 
-@interface DGLiveRoomPage : UIViewController
+@interface DGLiveChatHandler : NSObject <WKScriptMessageHandler>
+@property(nonatomic,copy) dispatch_block_t ready;
+@end
+@implementation DGLiveChatHandler
+- (void)userContentController:(WKUserContentController *)userContentController didReceiveScriptMessage:(WKScriptMessage *)message {
+    if(message.frameInfo.mainFrame&&[message.frameInfo.securityOrigin.host isEqualToString:LiveHost]&&self.ready)self.ready();
+}
+@end
+
+@interface DGLiveRoomPage : UIViewController <WKNavigationDelegate>
 @property(nonatomic,copy) NSDictionary *room;
 @end
 @implementation DGLiveRoomPage {
     DGVideoPlayer *_player;
     DGVideoLayer *_video;
     DGImage *_poster;
-    UILabel *_caption,*_status;
+    DGImage *_hostAvatar;
+    UILabel *_caption,*_status,*_viewerCount,*_hostName;
+    UIButton *_closeButton,*_chatFallback;
+    WKWebView *_chatWeb;
     UIActivityIndicatorView *_spinner;
     NSTimer *_monitor;
     NSArray<NSString *> *_streams;
     NSUInteger _streamIndex,_revision;
     CFTimeInterval _attemptAt;
-    BOOL _visible,_refreshed;
+    BOOL _visible,_refreshed,_chatReady,_navWasHidden;
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -225,9 +282,6 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     self.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
     self.title=Text(String(self.room[@"author"]));
     if(!self.title.length)self.title=@"直播间";
-    if(self.navigationController.viewControllers.firstObject==self)
-        self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc]initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(close)];
-    self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc]initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh target:self action:@selector(retry)];
     _poster=[DGImage new];_poster.clipsToBounds=YES;_poster.contentMode=UIViewContentModeScaleAspectFit;
     [_poster remote:Text(String(self.room[@"cover"]))];[self.view addSubview:_poster];
     _video=[DGVideoLayer layer];_video.videoGravity=AVLayerVideoGravityResizeAspect;
@@ -238,7 +292,26 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     _status.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:.58];_status.layer.cornerRadius=10;_status.clipsToBounds=YES;
     _spinner=[[UIActivityIndicatorView alloc]initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
     _spinner.hidesWhenStopped=YES;_spinner.color=UIColor.whiteColor;
-    for(UIView *view in @[_caption,_status,_spinner])[self.view addSubview:view];
+    _hostAvatar=[DGImage new];_hostAvatar.contentMode=UIViewContentModeScaleAspectFill;_hostAvatar.layer.cornerRadius=17;_hostAvatar.clipsToBounds=YES;
+    [_hostAvatar remote:Text(String(self.room[@"avatar"]))];
+    _hostName=Label(16,UIFontWeightSemibold);_hostName.textColor=UIColor.whiteColor;_hostName.text=self.title;
+    _viewerCount=Label(13,UIFontWeightSemibold);_viewerCount.textColor=UIColor.whiteColor;_viewerCount.textAlignment=NSTextAlignmentCenter;
+    _viewerCount.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:.38];_viewerCount.layer.cornerRadius=14;_viewerCount.clipsToBounds=YES;
+    _closeButton=Symbol(@"xmark",self,@selector(close));_closeButton.tintColor=UIColor.whiteColor;_closeButton.accessibilityLabel=@"关闭直播间";
+    _chatFallback=[UIButton buttonWithType:UIButtonTypeSystem];
+    [_chatFallback setTitle:@"正在连接公屏…" forState:UIControlStateNormal];
+    _chatFallback.tintColor=UIColor.whiteColor;
+    [_chatFallback addTarget:self action:@selector(openOfficialChat) forControlEvents:UIControlEventTouchUpInside];
+    UIControl *retry=[UIControl new];retry.translatesAutoresizingMaskIntoConstraints=NO;
+    [retry addTarget:self action:@selector(retry) forControlEvents:UIControlEventTouchUpInside];
+    _status.userInteractionEnabled=YES;[_status addSubview:retry];
+    [NSLayoutConstraint activateConstraints:@[
+        [retry.leadingAnchor constraintEqualToAnchor:_status.leadingAnchor],[retry.trailingAnchor constraintEqualToAnchor:_status.trailingAnchor],
+        [retry.topAnchor constraintEqualToAnchor:_status.topAnchor],[retry.bottomAnchor constraintEqualToAnchor:_status.bottomAnchor]
+    ]];
+    for(UIView *view in @[_caption,_status,_spinner,_hostAvatar,_hostName,_viewerCount,_closeButton,_chatFallback])[self.view addSubview:view];
+    [self updateViewerCount:self.room];
+    [self connectChat];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(becameInactive) name:UIApplicationWillResignActiveNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(becameActive) name:UIApplicationDidBecomeActiveNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(playbackEnded:) name:DGVideoDidPlayToEnd object:nil];
@@ -246,15 +319,40 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGRect bounds=self.view.bounds;
-    _poster.frame=bounds;_video.frame=bounds;
-    CGFloat width=CGRectGetWidth(bounds),middle=CGRectGetMidY(bounds);
+    const CGFloat width=CGRectGetWidth(bounds),height=CGRectGetHeight(bounds);
+    const CGFloat top=self.view.safeAreaInsets.top,left=self.view.safeAreaInsets.left,right=self.view.safeAreaInsets.right;
+    CGSize size=_player.presentationSize;
+    BOOL landscape=size.width>=size.height;
+    CGFloat videoY=top+61;
+    CGFloat landscapeHeight=MIN(height*.44,width*(size.width>0?size.height/size.width:9./16.));
+    CGRect video=landscape?CGRectMake(0,videoY,width,MAX(0,landscapeHeight)):bounds;
+    _poster.frame=video;_video.frame=video;
+    CGFloat middle=CGRectGetMidY(video);
     _spinner.center=CGPointMake(width/2,middle-24);
     _status.frame=CGRectMake(24,middle,MAX(0,width-48),52);
-    _caption.frame=CGRectMake(16,CGRectGetMaxY(self.view.safeAreaLayoutGuide.layoutFrame)-54,MAX(0,width-32),48);
+    _closeButton.frame=CGRectMake(width-right-46,top+4,38,38);
+    _viewerCount.frame=CGRectMake(width-right-122,top+8,70,30);
+    _hostAvatar.frame=CGRectMake(left+12,top+4,34,34);
+    _hostName.frame=CGRectMake(left+53,top+3,MAX(0,width-left-right-181),21);
+    _caption.frame=CGRectMake(left+53,top+24,MAX(0,width-left-right-181),17);
+    _caption.font=[UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
+    _caption.numberOfLines=1;_caption.backgroundColor=UIColor.clearColor;
+    CGFloat bottom=MIN(height-self.view.safeAreaInsets.bottom,CGRectGetMinY(self.view.keyboardLayoutGuide.layoutFrame));
+    CGFloat chatTop=MAX(top+58,landscape?CGRectGetMaxY(video)+10:height*.55);
+    if(bottom<chatTop+110)chatTop=MAX(top+48,bottom-160);
+    _chatWeb.frame=CGRectMake(0,chatTop,width,MAX(0,bottom-chatTop));
+    _chatFallback.frame=CGRectMake(left+15,MAX(chatTop,bottom-48),MAX(0,width-left-right-30),42);
 }
 - (UIStatusBarStyle)preferredStatusBarStyle{return UIStatusBarStyleLightContent;}
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];_navWasHidden=self.navigationController.navigationBarHidden;
+    [self.navigationController setNavigationBarHidden:YES animated:animated];
+}
 - (void)viewDidAppear:(BOOL)animated {[super viewDidAppear:animated];_visible=YES;[self retry];}
-- (void)viewWillDisappear:(BOOL)animated {[super viewWillDisappear:animated];_visible=NO;[self stop];}
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];_visible=NO;[self stop];
+    [self.navigationController setNavigationBarHidden:_navWasHidden animated:animated];
+}
 - (void)becameInactive {[self stop];}
 - (void)becameActive {if(_visible)[self retry];}
 - (void)playbackEnded:(NSNotification *)note {
@@ -262,7 +360,63 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     _poster.hidden=NO;_status.hidden=NO;_status.text=@"正在重新连接直播…";[_spinner startAnimating];
     [self tryNextStream];
 }
-- (void)close {[self dismissViewControllerAnimated:YES completion:nil];}
+- (void)close {
+    if(self.navigationController.viewControllers.firstObject!=self)[self.navigationController popViewControllerAnimated:YES];
+    else [self dismissViewControllerAnimated:YES completion:nil];
+}
+- (void)updateViewerCount:(NSDictionary *)room {
+    NSString *value=Text(String(room[@"onlineText"]));
+    if(!value.length&&Number(room[@"online"])>0)value=Text(douglass::compact(Number(room[@"online"])));
+    _viewerCount.text=value.length?value:@"—";
+    _viewerCount.accessibilityLabel=value.length?[@"观看人数 " stringByAppendingString:value]:@"暂无观看人数";
+}
+- (void)connectChat {
+    NSURL *url=RoomURL(self.room);
+    if(!url){[_chatFallback setTitle:@"直播间暂未提供公屏入口" forState:UIControlStateNormal];_chatFallback.enabled=NO;return;}
+    WKWebViewConfiguration *config=[WKWebViewConfiguration new];DGSessionConfigure(config);
+    config.allowsInlineMediaPlayback=YES;config.mediaTypesRequiringUserActionForPlayback=WKAudiovisualMediaTypeAll;
+    NSString *source=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"live-chat" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
+    if(!source.length){[self chatUnavailable];return;}
+    WKContentWorld *world=[WKContentWorld worldWithName:@"DouLiteLiveChat"];
+    [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:source injectionTime:WKUserScriptInjectionTimeAtDocumentEnd forMainFrameOnly:YES inContentWorld:world]];
+    DGLiveChatHandler *handler=[DGLiveChatHandler new];
+    __weak DGLiveRoomPage *weak=self;
+    handler.ready=^{
+        DGLiveRoomPage *page=weak;if(!page)return;
+        page->_chatReady=YES;page->_chatWeb.alpha=1;page->_chatWeb.userInteractionEnabled=YES;page->_chatFallback.hidden=YES;
+    };
+    [config.userContentController addScriptMessageHandler:handler contentWorld:world name:@"liveChatReady"];
+    _chatWeb=[[WKWebView alloc]initWithFrame:CGRectZero configuration:config];
+    _chatWeb.customUserAgent=DGUserAgent();_chatWeb.navigationDelegate=self;
+    _chatWeb.opaque=NO;_chatWeb.backgroundColor=UIColor.clearColor;_chatWeb.underPageBackgroundColor=UIColor.clearColor;
+    _chatWeb.scrollView.backgroundColor=UIColor.clearColor;_chatWeb.scrollView.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
+    _chatWeb.alpha=.01;_chatWeb.userInteractionEnabled=NO;
+    [self.view insertSubview:_chatWeb belowSubview:_chatFallback];
+    DGSessionPrepare(_chatWeb,NO,^{[weak loadOfficialChat:url];});
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,12*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        DGLiveRoomPage *page=weak;if(page&&!page->_chatReady)[page chatUnavailable];
+    });
+}
+- (void)loadOfficialChat:(NSURL *)url {
+    [_chatWeb loadRequest:[NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadRevalidatingCacheData timeoutInterval:12]];
+}
+- (void)chatUnavailable {
+    _chatReady=NO;_chatWeb.alpha=.01;_chatWeb.userInteractionEnabled=NO;_chatFallback.hidden=NO;
+    [_chatFallback setTitle:@"公屏暂不可用 · 打开官方直播间" forState:UIControlStateNormal];
+}
+- (void)openOfficialChat {
+    NSURL *url=RoomURL(self.room);
+    if(url)[UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+}
+- (void)webView:(WKWebView *)web didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {if(error.code!=NSURLErrorCancelled)[self chatUnavailable];}
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)web {[self chatUnavailable];}
+- (void)webView:(WKWebView *)web decidePolicyForNavigationAction:(WKNavigationAction *)action decisionHandler:(void (^)(WKNavigationActionPolicy))decision {
+    NSURL *url=action.request.URL;
+    if(action.targetFrame.mainFrame&&(![url.host.lowercaseString isEqualToString:LiveHost]||![url.scheme isEqualToString:@"https"])){
+        decision(WKNavigationActionPolicyCancel);[self chatUnavailable];return;
+    }
+    decision(WKNavigationActionPolicyAllow);
+}
 - (void)stop {
     ++_revision;
     [_monitor invalidate];_monitor=nil;
@@ -301,7 +455,7 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
             DGLiveRoomPage *page=weak;
             if(!page||page->_revision!=revision||!page->_visible)return;
             if(!room){[page failed:error];return;}
-            page.room=room;[page beginRoom:room];
+            page.room=room;[page updateViewerCount:room];[page beginRoom:room];
         });
         return;
     }
@@ -309,6 +463,8 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     DGConfigureVideoAudioSession();
     _player=[[DGVideoPlayer alloc]initWithAsset:Asset(source)];
     _video.player=_player;
+    __weak DGLiveRoomPage *layoutOwner=self;
+    _video.presentationSizeChanged=^{[layoutOwner.view setNeedsLayout];};
     _attemptAt=CACurrentMediaTime();
     [_player playImmediatelyAtRate:1];
     __weak DGLiveRoomPage *weak=self;
@@ -325,7 +481,7 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
 }
 - (void)failed:(NSString *)message {
     [_spinner stopAnimating];_status.hidden=NO;
-    _status.text=[NSString stringWithFormat:@"%@\n轻点右上角重试",message?:@"暂时无法播放直播"];
+    _status.text=[NSString stringWithFormat:@"%@\n轻点重试",message?:@"暂时无法播放直播"];
 }
 @end
 
@@ -391,10 +547,14 @@ BOOL DGIsLiveRoomPage(UIViewController *page) {return [page isKindOfClass:DGLive
     UICollectionView *_grid;
     UISearchBar *_search;
     UILabel *_status;
-    NSArray *_featured;
-    NSMutableArray *_results;
-    NSString *_keyword,*_cursor;
-    NSUInteger _queryRevision;
+    UIButton *_categoryButton;
+    UIScrollView *_followingStrip;
+    NSArray *_followedRooms;
+    NSMutableOrderedSet *_followedPeople;
+    NSMutableArray *_featured,*_results;
+    NSArray *_categoryPages;
+    NSString *_keyword,*_cursor,*_categoryKey;
+    NSUInteger _queryRevision,_categoryRevision,_categoryPage;
     BOOL _searchLoading,_featuredLoading,_more;
 }
 - (void)viewDidLoad {
@@ -410,17 +570,30 @@ BOOL DGIsLiveRoomPage(UIViewController *page) {return [page isKindOfClass:DGLive
     [self.view addSubview:_grid];
     _search=[UISearchBar new];_search.placeholder=@"搜索直播间或主播";_search.delegate=self;_search.searchBarStyle=UISearchBarStyleMinimal;
     [self.view addSubview:_search];
+    _categoryButton=[UIButton buttonWithType:UIButtonTypeSystem];
+    [_categoryButton setTitle:@"推荐 ▾" forState:UIControlStateNormal];
+    _categoryButton.showsMenuAsPrimaryAction=YES;_categoryButton.accessibilityLabel=@"直播分类";
+    [self.view addSubview:_categoryButton];
+    _followingStrip=[UIScrollView new];_followingStrip.showsHorizontalScrollIndicator=NO;_followingStrip.hidden=YES;
+    [self.view addSubview:_followingStrip];
     _status=Label(14,UIFontWeightMedium);_status.numberOfLines=2;_status.textAlignment=NSTextAlignmentCenter;_status.textColor=UIColor.secondaryLabelColor;
     _grid.backgroundView=_status;
-    _featured=DGCachedLiveRooms();_results=[NSMutableArray array];_keyword=@"";
+    _featured=[DGCachedLiveRooms() mutableCopy];_results=[NSMutableArray array];_keyword=@"";_categoryKey=@"";
+    _followedPeople=[NSMutableOrderedSet orderedSet];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(loadFollowedRooms) name:@"DGAccountChanged" object:nil];
+    [self loadFollowedRooms];
     [self copyFeatured:NO];
+    [self loadCategories];
 }
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     const CGRect b=self.view.bounds;
     const CGFloat top=CGRectGetMinY(self.view.safeAreaLayoutGuide.layoutFrame);
-    _search.frame=CGRectMake(6,top,MAX(0,b.size.width-12),50);
-    _grid.frame=CGRectMake(0,top+50,b.size.width,MAX(0,b.size.height-top-50));
+    _search.frame=CGRectMake(6,top,MAX(0,b.size.width-101),50);
+    _categoryButton.frame=CGRectMake(MAX(6,b.size.width-95),top+4,86,42);
+    _followingStrip.frame=CGRectMake(0,top+50,b.size.width,_followingStrip.hidden?0:91);
+    CGFloat gridTop=CGRectGetMaxY(_followingStrip.frame);
+    _grid.frame=CGRectMake(0,gridTop,b.size.width,MAX(0,b.size.height-gridTop));
     _grid.contentInset=UIEdgeInsetsMake(0,0,self.view.safeAreaInsets.bottom,0);
 }
 - (NSArray *)rooms {return _keyword.length?_results:_featured;}
@@ -430,19 +603,156 @@ BOOL DGIsLiveRoomPage(UIViewController *page) {return [page isKindOfClass:DGLive
 }
 - (void)refresh {
     if(_keyword.length)[self startSearch];
-    else [self copyFeatured:YES];
+    else {
+        [self loadFollowedRooms];
+        if(_categoryKey.length)[self selectCategory:_categoryKey title:_categoryButton.currentTitle];else [self copyFeatured:YES];
+    }
+}
+- (void)loadCategories {
+    if(LiveCategories.count){[self updateCategories];return;}
+    __weak DGLiveDirectory *weak=self;
+    ReadLiveListing(@"categorynew/4_103",^(NSDictionary *result,NSString *error){[weak updateCategories];});
+}
+- (__kindof UIMenuElement *)categoryMenu:(NSDictionary *)category {
+    NSString *key=category[@"key"],*title=category[@"title"];
+    __weak DGLiveDirectory *weak=self;
+    UIAction *all=[UIAction actionWithTitle:title image:nil identifier:nil handler:^(__kindof UIAction *action){[weak selectCategory:key title:title];}];
+    NSArray *children=Array(category[@"children"]);
+    if(!children.count)return all;
+    NSMutableArray *menu=[NSMutableArray arrayWithObject:[UIAction actionWithTitle:@"全部" image:nil identifier:nil handler:^(__kindof UIAction *action){[weak selectCategory:key title:title];}]];
+    for(NSDictionary *child in children)[menu addObject:[self categoryMenu:child]];
+    return [UIMenu menuWithTitle:title children:menu];
+}
+- (void)updateCategories {
+    __weak DGLiveDirectory *weak=self;
+    NSMutableArray *menu=[NSMutableArray arrayWithObject:[UIAction actionWithTitle:@"推荐" image:nil identifier:nil handler:^(__kindof UIAction *action){[weak selectCategory:@"" title:@"推荐"];}]];
+    for(NSDictionary *category in LiveCategories)[menu addObject:[self categoryMenu:category]];
+    _categoryButton.menu=[UIMenu menuWithTitle:@"直播分类" children:menu];
+    if(!_categoryKey.length&&!_categoryPages.count){
+        NSMutableArray *keys=[NSMutableArray array];
+        for(NSDictionary *category in LiveCategories)[keys addObject:category[@"key"]];
+        _categoryPages=keys.copy;_categoryPage=0;
+    }
+}
+- (NSArray *)nodesBelow:(NSString *)key in:(NSArray *)nodes {
+    for(NSDictionary *node in nodes){
+        if([node[@"key"] isEqualToString:key])return Array(node[@"children"]);
+        NSArray *children=[self nodesBelow:key in:Array(node[@"children"])];
+        if(children)return children;
+    }
+    return nil;
+}
+- (void)selectCategory:(NSString *)key title:(NSString *)title {
+    _categoryKey=key;_search.text=@"";_keyword=@"";++_queryRevision;_searchLoading=NO;
+    ++_categoryRevision;_featuredLoading=NO;
+    _categoryPage=0;_categoryPages=nil;
+    [_featured removeAllObjects];
+    NSString *label=[title componentsSeparatedByString:@" ▾"].firstObject;
+    [_categoryButton setTitle:[label stringByAppendingString:@" ▾"] forState:UIControlStateNormal];
+    [_grid setContentOffset:CGPointZero animated:NO];
+    [self update:@"正在读取直播…"];
+    if(!key.length){[self updateCategories];[self copyFeatured:YES];return;}
+    NSMutableArray *pages=[NSMutableArray arrayWithObject:key];
+    for(NSDictionary *child in [self nodesBelow:key in:LiveCategories])[pages addObject:child[@"key"]];
+    _categoryPages=pages;
+    [self loadNextDirectoryPage];
+}
+- (void)addDirectoryRooms:(NSArray *)rooms {
+    NSMutableSet *present=[NSMutableSet set];
+    for(NSDictionary *room in _featured)[present addObject:room[@"id"]];
+    for(NSDictionary *room in rooms){
+        if(!room[@"id"]||[present containsObject:room[@"id"]])continue;
+        [present addObject:room[@"id"]];[_featured addObject:room];
+    }
+}
+- (void)loadNextDirectoryPage {
+    if(_featuredLoading||_keyword.length||_categoryPage>=_categoryPages.count)return;
+    _featuredLoading=YES;
+    const NSUInteger revision=_categoryRevision;
+    NSString *key=_categoryPages[_categoryPage++];
+    __weak DGLiveDirectory *weak=self;
+    ReadLiveListing([@"categorynew/" stringByAppendingString:key],^(NSDictionary *result,NSString *error){
+        DGLiveDirectory *page=weak;
+        if(!page||revision!=page->_categoryRevision)return;
+        page->_featuredLoading=NO;
+        const NSUInteger previous=page->_featured.count;
+        if(!error)[page addDirectoryRooms:Array(result[@"items"])];
+        [page refreshFollowedStrip];
+        [page->_grid.refreshControl endRefreshing];
+        if(!page->_keyword.length){
+            [page update:error?:@"这一分类暂时没有可观看的直播"];
+            if(!error&&page->_featured.count==previous)[page loadNextDirectoryPage];
+        }
+    });
 }
 - (void)copyFeatured:(BOOL)force {
     if(_featuredLoading)return;
     _featuredLoading=YES;
+    const NSUInteger revision=_categoryRevision;
     if(!_keyword.length&&!_featured.count)[self update:@"正在读取直播…"];
     __weak DGLiveDirectory *weak=self;
     DGReadLiveRooms(force,^(NSDictionary *result,NSString *error){
-        DGLiveDirectory *page=weak;if(!page)return;
+        DGLiveDirectory *page=weak;if(!page||revision!=page->_categoryRevision)return;
         page->_featuredLoading=NO;
-        if(!error)page->_featured=Array(result[@"items"]);
+        if(!error){[page->_featured setArray:Array(result[@"items"])];page->_categoryPage=0;}
+        [page refreshFollowedStrip];
         if(!page->_keyword.length){[page->_grid.refreshControl endRefreshing];[page update:error?:@"暂时没有直播"];}
     });
+}
+- (void)loadFollowedRooms {
+    [_followedPeople removeAllObjects];[self refreshFollowedStrip];
+    if(!DGSessionMayBeSignedIn())return;
+    __weak DGLiveDirectory *weak=self;
+    [self.bridge request:@"profile" parameters:@{} completion:^(NSDictionary *profile,NSString *error){
+        if(!error&&[profile[@"loggedIn"] boolValue])[weak readFollowing:profile cursor:@"0" remaining:4];
+    }];
+}
+- (void)readFollowing:(NSDictionary *)profile cursor:(NSString *)cursor remaining:(NSUInteger)remaining {
+    __weak DGLiveDirectory *weak=self;
+    NSString *scope=DGCurrentFeedScope();
+    [self.bridge request:@"following" parameters:@{@"sec":profile[@"sec"]?:@"",@"uid":profile[@"uid"]?:@"",@"cursor":cursor,@"_backgroundSearch":@YES}
+              completion:^(NSDictionary *result,NSString *error){
+        DGLiveDirectory *page=weak;if(!page||error||![scope isEqualToString:DGCurrentFeedScope()])return;
+        for(NSDictionary *room in Array(result[@"liveRooms"]))DGRememberLiveRoom(room);
+        for(NSDictionary *person in Array(result[@"items"]))
+            [page->_followedPeople addObject:@[Text(String(person[@"sec"])),Text(String(person[@"uid"]))]];
+        [page refreshFollowedStrip];
+        NSString *next=Text(String(result[@"cursor"]));
+        if(remaining>1&&next.length&&![next isEqualToString:cursor]&&[result[@"more"] boolValue])
+            [page readFollowing:profile cursor:next remaining:remaining-1];
+    }];
+}
+- (void)refreshFollowedStrip {
+    NSMutableArray *rooms=[NSMutableArray array];
+    for(NSArray *ids in _followedPeople){
+        NSDictionary *room=DGLiveRoomForAuthor(ids[0],ids[1]);
+        if(room)[rooms addObject:room];
+        if(rooms.count>=25)break;
+    }
+    if([_followedRooms isEqual:rooms])return;
+    _followedRooms=rooms.copy;
+    for(UIView *view in _followingStrip.subviews.copy)[view removeFromSuperview];
+    for(NSUInteger index=0;index<rooms.count;++index){
+        NSDictionary *room=rooms[index];
+        UIButton *button=[UIButton buttonWithType:UIButtonTypeCustom];button.tag=index;
+        button.frame=CGRectMake(10+index*75,1,68,86);
+        button.accessibilityLabel=[NSString stringWithFormat:@"%@，直播中",room[@"author"]];
+        DGImage *avatar=[DGImage new];avatar.frame=CGRectMake(8,4,52,52);avatar.layer.cornerRadius=26;
+        avatar.layer.borderWidth=2;avatar.layer.borderColor=UIColor.systemPinkColor.CGColor;avatar.clipsToBounds=YES;
+        avatar.contentMode=UIViewContentModeScaleAspectFill;avatar.userInteractionEnabled=NO;
+        [avatar remote:Text(String(room[@"avatar"]))];[button addSubview:avatar];
+        UILabel *badge=Label(9,UIFontWeightBold);badge.text=@"直播中";badge.textColor=UIColor.whiteColor;badge.textAlignment=NSTextAlignmentCenter;
+        badge.backgroundColor=UIColor.systemPinkColor;badge.layer.cornerRadius=4;badge.clipsToBounds=YES;badge.frame=CGRectMake(14,45,40,16);[button addSubview:badge];
+        UILabel *name=Label(12,UIFontWeightMedium);name.text=Text(String(room[@"author"]));name.textAlignment=NSTextAlignmentCenter;
+        name.frame=CGRectMake(0,65,68,18);[button addSubview:name];
+        [button addTarget:self action:@selector(openFollowed:) forControlEvents:UIControlEventTouchUpInside];[_followingStrip addSubview:button];
+    }
+    _followingStrip.hidden=!rooms.count;
+    _followingStrip.contentSize=CGSizeMake(20+rooms.count*75,90);
+    [self.view setNeedsLayout];
+}
+- (void)openFollowed:(UIButton *)button {
+    if(self.openRoom&&button.tag<(NSInteger)_followedRooms.count)self.openRoom(_followedRooms[button.tag],button);
 }
 - (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)text {
     if([text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length)return;
@@ -491,6 +801,10 @@ BOOL DGIsLiveRoomPage(UIViewController *page) {return [page isKindOfClass:DGLive
 }
 - (void)collectionView:(UICollectionView *)view willDisplayCell:(UICollectionViewCell *)cell forItemAtIndexPath:(NSIndexPath *)path {
     if(_keyword.length&&path.item+4>=(NSInteger)_results.count)[self loadSearchPage];
+    if(!_keyword.length&&path.item+4>=(NSInteger)_featured.count){
+        __weak DGLiveDirectory *weak=self;
+        dispatch_async(dispatch_get_main_queue(),^{[weak loadNextDirectoryPage];});
+    }
 }
 - (void)collectionView:(UICollectionView *)view didSelectItemAtIndexPath:(NSIndexPath *)path {
     NSArray *rooms=[self rooms];

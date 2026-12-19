@@ -94,7 +94,8 @@
     return {id:'live_'+(roomID||webID),isLive:true,roomURL:hasWebID?'https://live.douyin.com/'+webID:'',caption:room.title||'直播中',
       author:owner.nickname||ownerHint.nickname||'主播',authorID:owner.sec_uid||ownerHint.sec_uid||'',authorUID:id(owner.id_str||owner.uid||owner.id||ownerHint.uid),
       avatar:first(owner.avatar_thumb)||first(ownerHint.avatar_thumb),cover:first(room.cover),play,
-      online:Number(room.stats?.total_user||room.room_view_stats?.display_value||0),alternate:first(hls.HD1)||first(hls.SD1)||first(hls.FULL_HD1),images:[]};
+      online:Number(room.stats?.total_user||room.room_view_stats?.display_value||0),onlineText:room.user_count_str||'',
+      alternate:first(hls.HD1)||first(hls.SD1)||first(hls.FULL_HD1),images:[]};
   };
   const user=value=>{
     value=value||{};
@@ -435,9 +436,12 @@
           const workID=stable(work.aweme_id)||stable(comment.aweme_id)||stable(notice.aweme_id)||stable(schema.match(/(?:aweme_id|item_id)=(\d+)/)?.[1])||stable(schema.match(/\/(?:video|note)\/(\d+)/)?.[1]);
           const commentID=stable(comment.cid)||(type===45&&Number(at.sub_type)===2?stable(schema.match(/(?:cid|comment_id)=(\d+)/)?.[1]):'');
           const parentID=[comment.reply_id,thread.level1_comment?.cid,thread.parent_id].map(stable).find(value=>value&&value!==workID&&value!==commentID)||'';
-          const action=type===31?(parentID?'回复了你的评论':'评论了你'):type===41?(commentID?'赞了你的评论':'赞了你的作品'):type===45?'提到了你':type===33?'关注了你':type===98?'请求关注你':general.title||interactive.title||'互动消息';
+          const detail=comment.text||at.content||digg.content||interactive.content||general.content||'';
+          const danmaku=type!==31&&(/赞了你的弹幕|点赞了你的弹幕/.test(detail)||/赞了你的弹幕|点赞了你的弹幕/.test(general.title||interactive.title||'')||!!digg.danmaku);
+          const action=danmaku?'赞了你的弹幕':type===31?(parentID?'回复了你的评论':'评论了你'):type===41?(commentID?'赞了你的评论':'赞了你的作品'):type===45?'提到了你':type===33?'关注了你':type===98?'请求关注你':general.title||interactive.title||'互动消息';
           const quote=thread.reply_comment?.text;
-          return [{id:id(notice.nid_str||notice.nid)||[type,notice.create_time||0,workID,commentID,author.sec||author.uid].join('-'),type,name:author.nickname||general.sender_name||'抖音通知',avatar:author.avatar,authorID:author.sec,actorUID:author.uid,action,detail:comment.text||at.content||digg.content||interactive.content||general.content||'',quote:typeof quote==='string'?quote:'',workID,commentID,parentID,time:Number(notice.create_time||0)}];
+          const cover=first(work.video?.cover)||first(work.video?.origin_cover)||first(work.images?.[0])||first(work.cover);
+          return [{id:id(notice.nid_str||notice.nid)||[type,notice.create_time||0,workID,commentID,author.sec||author.uid].join('-'),type,name:author.nickname||general.sender_name||'抖音通知',avatar:author.avatar,authorID:author.sec,actorUID:author.uid,action,detail,cover,quote:typeof quote==='string'?quote:'',workID,commentID,parentID,time:Number(notice.create_time||0)}];
         });
         return {items,cursor:String(data.max_time||0),more:!!data.has_more};
       }
@@ -520,7 +524,13 @@
       }
       if(operation==='following'){
         const data=await get('/aweme/v1/web/user/following/list/',{sec_user_id:params.sec||'',user_id:params.uid||'',cursor,offset:cursor,count:'30',source_type:'1'});
-        const list=data.followings||data.user_list||[];return {peopleRows:list,viewerUID:selfUID,peopleCursor:{current:cursor,proposed:data.cursor??null,rawRows:Array.isArray(list)?list.length:0},more:!!data.has_more};
+        const list=data.followings||data.user_list||[];
+        const liveRooms=Array.isArray(list)?list.flatMap(row=>{
+          const value=row?.user_info||row?.user||row;
+          const room=user(value).liveRoom||liveRoom(row?.room_data||row?.room,value);
+          return room?[room]:[];
+        }):[];
+        return {peopleRows:list,liveRooms,viewerUID:selfUID,peopleCursor:{current:cursor,proposed:data.cursor??null,rawRows:Array.isArray(list)?list.length:0},more:!!data.has_more};
       }
       if(operation==='search'){
         const searchId=cursor==='0'?'':id(params.searchId);

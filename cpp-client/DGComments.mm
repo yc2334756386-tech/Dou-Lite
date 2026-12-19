@@ -153,6 +153,8 @@ static void DGLogCommentMotion(NSDictionary *result, BOOL replies) {
 @interface DGCommentText:UILabel
 @property(nonatomic,copy) void (^saveImageAction)(DGCommentImage *);
 @property(nonatomic,copy) void (^openMentionAction)(NSDictionary *);
+@property(nonatomic,copy) void (^seekAction)(double);
+@property(nonatomic) double videoDuration;
 @property(nonatomic,copy) dispatch_block_t replyAction;
 - (void)displayText:(NSString *)plain emojis:(NSArray<NSDictionary *> *)emojis;
 - (void)displayText:(NSString *)plain emojis:(NSArray<NSDictionary *> *)emojis mentions:(NSArray<NSDictionary *> *)mentions;
@@ -174,6 +176,21 @@ static void DGLogCommentMotion(NSDictionary *result, BOOL replies) {
         NSRange range=[mention[@"range"] rangeValue];
         if(range.length&&range.location<text.length&&range.length<=text.length-range.location)
             [text addAttributes:@{@"DGCommentMention":mention,NSForegroundColorAttributeName:UIColor.systemBlueColor} range:range];
+    }
+    BOOL hasTimeLinks=NO;
+    if(self.videoDuration>0&&std::isfinite(self.videoDuration)&&text.length){
+        static NSRegularExpression *timePattern;
+        static dispatch_once_t once;
+        dispatch_once(&once,^{
+            timePattern=[NSRegularExpression regularExpressionWithPattern:@"(?<![0-9.:：])([0-9]{1,4})[.:：]([0-5][0-9])(?![0-9]|[.:：][0-9])" options:0 error:nil];
+        });
+        for(NSTextCheckingResult *match in [timePattern matchesInString:text.string options:0 range:NSMakeRange(0,text.length)]){
+            const double seconds=60*[text.string substringWithRange:[match rangeAtIndex:1]].doubleValue+
+                [text.string substringWithRange:[match rangeAtIndex:2]].doubleValue;
+            if(seconds>self.videoDuration||[text attribute:@"DGCommentMention" atIndex:match.range.location effectiveRange:NULL])continue;
+            [text addAttributes:@{@"DGCommentTime":@(seconds),NSForegroundColorAttributeName:UIColor.systemBlueColor} range:match.range];
+            hasTimeLinks=YES;
+        }
     }
     if(!_textTap){
         _textTap=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(tapText:)];
@@ -197,7 +214,7 @@ static void DGLogCommentMotion(NSDictionary *result, BOOL replies) {
         [image addGestureRecognizer:[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(saveEmoji:)]];
         [self addSubview:image];[self->_emojiImages addObject:image];[self->_emojiPositions addObject:@(range.location)];[image remote:url];
     }];
-    if(_emojiImages.count||mentions.count){
+    if(_emojiImages.count||mentions.count||hasTimeLinks){
         _storage=[[NSTextStorage alloc]initWithAttributedString:text];
         _layout=[NSLayoutManager new];
         [_storage addLayoutManager:_layout];
@@ -211,7 +228,7 @@ static void DGLogCommentMotion(NSDictionary *result, BOOL replies) {
     [self setNeedsDisplay];
 }
 - (void)tapText:(UITapGestureRecognizer *)gesture {
-    if(_layout&&_storage.length&&self.openMentionAction){
+    if(_layout&&_storage.length){
         [self layoutHeightAtWidth:self.bounds.size.width];
         const CGPoint point=[gesture locationInView:self];
         const NSUInteger glyph=[_layout glyphIndexForPoint:point inTextContainer:_container fractionOfDistanceThroughGlyph:nil];
@@ -220,7 +237,9 @@ static void DGLogCommentMotion(NSDictionary *result, BOOL replies) {
             if(CGRectContainsPoint(bounds,point)){
                 const NSUInteger character=[_layout characterIndexForGlyphAtIndex:glyph];
                 NSDictionary *mention=[_storage attribute:@"DGCommentMention" atIndex:character effectiveRange:NULL];
-                if(mention){self.openMentionAction(mention);return;}
+                if(mention&&self.openMentionAction){self.openMentionAction(mention);return;}
+                NSNumber *seconds=[_storage attribute:@"DGCommentTime" atIndex:character effectiveRange:NULL];
+                if(seconds&&self.seekAction){self.seekAction(seconds.doubleValue);return;}
             }
         }
     }
@@ -299,6 +318,7 @@ static UIColor *DGReplyLinkColor(void) {
 - (void)setThreadConnectionAbove:(BOOL)above below:(BOOL)below depth:(NSUInteger)depth;
 - (void)setReplyTarget:(NSString *)name;
 - (void)displayMentions:(NSArray<NSDictionary *> *)mentions;
+- (void)configureTimeLinks:(double)duration action:(void (^)(double))action;
 - (void)setWorkAuthor:(BOOL)workAuthor;
 - (void)setOwnComment:(BOOL)own;
 - (void)threadExpanded:(BOOL)expanded loading:(BOOL)loading replies:(std::int64_t)replies nested:(BOOL)nested;
@@ -480,6 +500,9 @@ static UIColor *DGReplyLinkColor(void) {
 }
 - (void)displayMentions:(NSArray<NSDictionary *> *)mentions {
     [_body displayText:_plainText emojis:_bodyEmojis mentions:mentions];
+}
+- (void)configureTimeLinks:(double)duration action:(void (^)(double))action {
+    _body.videoDuration=duration;_body.seekAction=action;
 }
 - (void)tapComposeReply { if(self.composeReply)self.composeReply(); }
 - (void)tapLike { if(self.likeAction)self.likeAction(); }
@@ -2399,6 +2422,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
             if(row)[panel jumpFromReply:sourceID inThread:parentID toReply:targetID atPath:[NSIndexPath indexPathForRow:*row inSection:section]];
         };
     }
+    [cell configureTimeLinks:self.videoDuration action:self.seekAction];
     [cell displayMentions:DGCommentMentionLinks(comment)];
     __weak UIView *mentionSource=cell.contentView;
     cell.mentionAction=^(NSDictionary *mention){[weakSelf openMention:mention source:mentionSource];};

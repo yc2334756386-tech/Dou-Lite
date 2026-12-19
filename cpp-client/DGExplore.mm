@@ -1014,7 +1014,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     else if(_mode==DGExploreMusic){[self seedKnownMusicWorks];[self updateMusicHeader];if([self.music[@"contextWork"]isKindOfClass:NSDictionary.class])[self resolveMusicIdentifier];else{[self loadMusicDetail];[self loadPage];}}
     else [self loadPage];
 }
-- (void)viewDidAppear:(BOOL)animated{[super viewDidAppear:animated];[self updateSearchLivePreview];if(_mode==DGExploreSearch&&!_searchFlow.showingResults())[self resumeDiscovery];DGSaveNavigationResume(self.view.window);[self locateIfNeeded];if(_libraryQuery.length&&_page.hasMore())[self loadPage];__weak DGExplore *weak=self;dispatch_async(dispatch_get_main_queue(),^{DGAfterAnimations(^{DGExplore *view=weak;if(view&&view->_workCountsChanged&&view.navigationController.topViewController==view){view->_workCountsChanged=NO;[view reloadList];}});});}
+- (void)viewDidAppear:(BOOL)animated{[super viewDidAppear:animated];[self resumeVisibleLivePreviews];if(_mode==DGExploreSearch&&!_searchFlow.showingResults())[self resumeDiscovery];DGSaveNavigationResume(self.view.window);[self locateIfNeeded];if(_libraryQuery.length&&_page.hasMore())[self loadPage];__weak DGExplore *weak=self;dispatch_async(dispatch_get_main_queue(),^{DGAfterAnimations(^{DGExplore *view=weak;if(view&&view->_workCountsChanged&&view.navigationController.topViewController==view){view->_workCountsChanged=NO;[view reloadList];}});});}
 - (UIView *)searchTransitionBar {return _searchHeader.barView;}
 - (NSDictionary *)dgResumeState {
  if(!_table)return self.resumeData;
@@ -1777,6 +1777,12 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     if(!_creatorCard)return;
     const CGRect rect=[_creatorCard convertRect:_creatorCard.bounds toView:_table];
     [_creatorCard setLivePreviewVisible:self.navigationController.topViewController==self&&self.viewIfLoaded.window&&CGRectIntersectsRect(rect,_table.bounds)];
+}
+- (void)resumeVisibleLivePreviews {
+    [self updateSearchLivePreview];
+    if(_mode!=DGExploreProfile||!self.viewIfLoaded.window||self.navigationController.topViewController!=self)return;
+    for(UITableViewCell *cell in _table.visibleCells)
+        if([cell isKindOfClass:DGExploreGridRow.class])[(DGExploreGridRow *)cell setLivePreviewsVisible:YES];
 }
 - (void)exploreLiveChanged {
     if(!self.viewIfLoaded.window||self.navigationController.topViewController!=self)return;

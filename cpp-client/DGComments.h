@@ -8,6 +8,8 @@ typedef NS_ENUM(NSInteger,DGCommentDragPhase) {
 @property(nonatomic,copy) NSString *coverURL;
 @property(nonatomic) NSInteger expectedCount;
 @property(nonatomic) BOOL photoWork;
+@property(nonatomic) double videoDuration;
+@property(nonatomic,copy) void (^seekAction)(double seconds);
 @property(nonatomic,copy) void (^closeAction)(void);
 @property(nonatomic,copy) void (^profileAction)(NSString *sec,NSString *name,UIView *source);
 @property(nonatomic,copy) void (^dragAction)(CGFloat offset,DGCommentDragPhase phase);

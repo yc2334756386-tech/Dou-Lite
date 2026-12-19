@@ -801,6 +801,13 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
 @implementation DGCommentEmojiAttachment
 @end
 
+@interface DGCommentDraft : NSObject
+@property(nonatomic,copy) NSAttributedString *text;
+@property(nonatomic,copy) NSArray<DGCommentPhoto *> *photos;
+@end
+@implementation DGCommentDraft
+@end
+
 @interface DGComments () <UITableViewDataSource,UITableViewDelegate,UIGestureRecognizerDelegate,UITextViewDelegate,
                            UICollectionViewDataSource,UICollectionViewDelegateFlowLayout>
 @end
@@ -852,6 +859,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     NSUInteger _emojiAnimationRevision;
     CGFloat _composerCoveredHeight;
     NSString *_composeParent,*_composeTarget;
+    NSMutableDictionary<NSString *,DGCommentDraft *> *_commentDrafts;
     douglass::ReadingPosition _composeOrigin;
     CGFloat _replyAlignedY,_replyAlignedHeight,_composeScrollPadding,_replyRequestedHeight;
     NSString *_viewerUID,*_viewerSec;
@@ -1138,6 +1146,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     [self updateComposerShade];
 }
 - (void)beginComposerEditing {
+    if(!_composeParent.length)[self restoreUnaddressedCommentDraft];
     [self hideCommentEmojis];
 }
 - (void)textViewDidBeginEditing:(UITextView *)textView { [self beginComposerEditing]; }
@@ -1197,7 +1206,8 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     attachment.image=cell.emojiImage?:[UIImage systemImageNamed:@"face.smiling"];
     attachment.bounds=CGRectMake(0,-3,19,19);
     NSMutableAttributedString *insertion=[[NSAttributedString attributedStringWithAttachment:attachment] mutableCopy];
-    NSDictionary *attributes=@{NSFontAttributeName:_commentInput.font,NSForegroundColorAttributeName:UIColor.labelColor};
+    UIFont *font=_commentInput.font?:[UIFont systemFontOfSize:14];
+    NSDictionary *attributes=@{NSFontAttributeName:font,NSForegroundColorAttributeName:UIColor.labelColor};
     [insertion addAttributes:attributes range:NSMakeRange(0,insertion.length)];
     NSMutableAttributedString *draft=_commentInput.textStorage;
     NSRange selection=_commentInput.selectedRange;
@@ -1245,6 +1255,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
 - (void)toggleCommentEmojis {
     if(_sendingComment)return;
     if(_wantsEmojis){[self hideCommentEmojis];return;}
+    if(!_composeParent.length)[self restoreUnaddressedCommentDraft];
     _wantsEmojis=YES;
     [_commentInput resignFirstResponder];
     [self updateComposerShade];
@@ -1364,6 +1375,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     });
 }
 - (void)pickCommentPhoto {
+    if(!_composeParent.length)[self restoreUnaddressedCommentDraft];
     if(_sendingComment||_loadingPhoto||_photoDrafts.count>=9||self.presentedViewController)return;
     [self suspendComposerInput];
     TZImagePickerController *picker=[[TZImagePickerController alloc]initWithMaxImagesCount:9-_photoDrafts.count delegate:nil];
@@ -1391,13 +1403,21 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     _commentPhoto.enabled=NO;
     _commentSend.enabled=NO;
     __weak DGComments *weak=self;
+    NSString *draftKey=[self activeCommentDraftKey];
     const NSUInteger count=MIN(results.count,9-_photoDrafts.count);
     LoadCommentPhotos([results subarrayWithRange:NSMakeRange(0,count)],0,[NSMutableArray array],^(NSArray<DGCommentPhoto *> *photos){
         DGComments *panel=weak;
         if(!panel)return;
         panel->_loadingPhoto=NO;
         panel->_commentSend.enabled=YES;
-        [panel->_photoDrafts addObjectsFromArray:photos];
+        if([draftKey isEqualToString:[panel activeCommentDraftKey]]){
+            [panel->_photoDrafts addObjectsFromArray:photos];
+        }else if(photos.count){
+            if(!panel->_commentDrafts)panel->_commentDrafts=[NSMutableDictionary dictionary];
+            DGCommentDraft *draft=panel->_commentDrafts[draftKey]?:[DGCommentDraft new];
+            draft.photos=draft.photos?[draft.photos arrayByAddingObjectsFromArray:photos]:photos;
+            panel->_commentDrafts[draftKey]=draft;
+        }
         [panel refreshCommentPhotos];
         if(photos.count<count)DGToast(panel,@"部分图片无法读取或超出 10 MB");
     });
@@ -1405,6 +1425,32 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
 - (void)cancelComposeReply {
     if(_sendingComment)return;
     [self clearComposeReplyRestoringPosition:YES];
+}
+- (NSString *)activeCommentDraftKey {
+    return _composeTarget?:_composeParent?:@"";
+}
+- (void)storeActiveCommentDraft {
+    NSString *key=[self activeCommentDraftKey];
+    if(!_commentInput.textStorage.length&&!_photoDrafts.count)return;
+    DGCommentDraft *draft=[DGCommentDraft new];
+    draft.text=_commentInput.attributedText;
+    draft.photos=_photoDrafts;
+    if(!_commentDrafts)_commentDrafts=[NSMutableDictionary dictionary];
+    _commentDrafts[key]=draft;
+}
+- (void)displayCommentDraft:(DGCommentDraft *)draft {
+    _commentInput.attributedText=draft.text?:[[NSAttributedString alloc]initWithString:@""];
+    _commentInput.typingAttributes=@{NSFontAttributeName:[UIFont systemFontOfSize:14],
+        NSForegroundColorAttributeName:UIColor.labelColor};
+    _commentInput.selectedRange=NSMakeRange(_commentInput.textStorage.length,0);
+    [_photoDrafts setArray:draft.photos?:@[]];
+    [self refreshCommentPhotos];
+}
+- (void)restoreUnaddressedCommentDraft {
+    DGCommentDraft *draft=_commentDrafts[@""];
+    if(!draft)return;
+    [_commentDrafts removeObjectForKey:@""];
+    [self displayCommentDraft:draft];
 }
 - (NSIndexPath *)pathForComment:(NSString *)identifier inThread:(NSString *)parent {
     if(!identifier.length)return nil;
@@ -1421,6 +1467,10 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
 - (void)clearComposeReplyRestoringPosition:(BOOL)restore {
     if(_sendingComment)return;
     const auto origin=std::exchange(_composeOrigin,douglass::ReadingPosition{});
+    if(restore&&_composeParent.length){
+        [self storeActiveCommentDraft];
+        [self displayCommentDraft:nil];
+    }
     _composeParent=nil;_composeTarget=nil;
     _commentPlaceholder.text=@"写评论";
     _commentInput.accessibilityLabel=_commentPlaceholder.text;
@@ -1446,6 +1496,13 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
 }
 - (void)composeReplyTo:(NSString *)name parent:(NSString *)parent target:(NSString *)target {
     if(_sendingComment)return;
+    NSString *nextKey=target?:parent;
+    if(![nextKey isEqualToString:[self activeCommentDraftKey]]){
+        [self storeActiveCommentDraft];
+        DGCommentDraft *draft=_commentDrafts[nextKey];
+        [_commentDrafts removeObjectForKey:nextKey];
+        [self displayCommentDraft:draft];
+    }
     if(!_composeOrigin.valid()){
         NSIndexPath *anchor=[[_table.indexPathsForVisibleRows sortedArrayUsingSelector:@selector(compare:)] firstObject];
         NSString *parentID=anchor&&anchor.section<(NSInteger)_comments.size()?Text(_comments[anchor.section].id):nil;
@@ -1596,6 +1653,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
         [panel->_localLikes removeObjectForKey:identifier];
         [panel->_ownPublished removeObject:identifier];
         if([panel->_composeTarget isEqualToString:identifier]||[panel->_composeParent isEqualToString:identifier])[panel cancelComposeReply];
+        [panel->_commentDrafts removeObjectForKey:identifier];
         if(parent.length){
             const auto parentID=String(parent);
             auto thread=panel->_replyStates.find(parentID);

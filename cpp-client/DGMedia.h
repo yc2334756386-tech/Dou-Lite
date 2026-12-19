@@ -50,6 +50,8 @@
 - (void)stagePreparedVideo;
 - (void)prepareVisibleGalleryMotion;
 - (double)currentPlaybackPosition;
+- (double)videoDuration;
+- (void)seekToCommentTime:(double)seconds;
 - (BOOL)isPlaybackPaused;
 - (BOOL)isPlaybackActive;
 - (void)restorePlaybackPosition:(double)seconds paused:(BOOL)paused;

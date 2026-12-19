@@ -1562,6 +1562,9 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   [_comments setWorkAuthorID:Text(String(record[@"authorID"])) uid:Text(String(record[@"authorUID"]))];
   _comments.expectedCount=Number(record[@"comments"]);
   _comments.photoWork=DGHistoryPhotoCount(record)>0;
+  DGFeedCell *cell=(DGFeedCell *)[_collection cellForItemAtIndexPath:[NSIndexPath indexPathForItem:*index inSection:0]];
+  const double duration=[cell videoDuration];
+  _comments.videoDuration=duration>0?duration:(!_comments.photoWork&&![record[@"isLive"] boolValue]?[record[@"duration"] doubleValue]:0);
   _comments.coverURL=Text(String(record[@"cover"]));
   if(!_comments.coverURL.length)_comments.coverURL=Text(String(Array(record[@"images"]).firstObject));
  }
@@ -1570,6 +1573,11 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   _noticeComment=nil;_noticeParent=nil;
  }
  __weak DGFeed *weak=self;
+ _comments.seekAction=^(double seconds){
+  DGFeed *feed=weak;if(!feed||!feed->_comments||![workID isEqualToString:[feed currentWorkIdentifier]])return;
+  DGFeedCell *cell=(DGFeedCell *)[feed->_collection cellForItemAtIndexPath:[NSIndexPath indexPathForItem:feed->_current inSection:0]];
+  [cell seekToCommentTime:seconds];
+ };
  _comments.closeAction=^{[weak closeComments];};
  _comments.replyHeightChanged=^(CGFloat height){
   DGFeed *feed=weak;

@@ -13,12 +13,12 @@ NSNotificationName const DGAppNewsWillPresent=@"DGAppNewsWillPresent";
 namespace {
 NSString *const HostedAnnouncementURL=@"https://yuyunapi.online/announcement.json";
 NSString *const HostedReleasesURL=@"https://yuyunapi.online/releases/";
-NSString *const AnnouncementURL=@"https://raw.githubusercontent.com/yc2334756386-tech/DouGlass/main/docs/announcement.md";
-NSString *const ReleasesAPI=@"https://api.github.com/repos/yc2334756386-tech/DouGlass/releases/latest";
-NSString *const ReleasesPage=@"https://github.com/yc2334756386-tech/DouGlass/releases";
+NSString *const AnnouncementURL=@"https://raw.githubusercontent.com/yc2334756386-tech/Dou-Lite/main/docs/announcement.md";
+NSString *const ReleasesAPI=@"https://api.github.com/repos/yc2334756386-tech/Dou-Lite/releases/latest";
+NSString *const ReleasesPage=@"https://github.com/yc2334756386-tech/Dou-Lite/releases";
 NSString *const CacheKey=@"douglass.news.content";
 NSString *const SeenAnnouncement=@"douglass.news.seenAnnouncement";
-NSString *const ProjectURL=@"https://github.com/yc2334756386-tech/DouGlass";
+NSString *const ProjectURL=@"https://github.com/yc2334756386-tech/Dou-Lite";
 NSString *const ProjectPromptURL=@"https://yuyunapi.online/star-prompt.json";
 NSString *const ProjectPromptDisabled=@"douglass.news.projectPromptDisabled";
 NSString *const SeenProjectPrompt=@"douglass.news.seenProjectPrompt";
@@ -180,7 +180,7 @@ NSURL *ReleasePackageURL(NSString *tag, NSURL *url) {
     NSString *filename=[NSString stringWithFormat:@"DouGlass-%@-unsigned.ipa",version];
     NSString *path=[NSString stringWithFormat:@"/downloads/%@/%@",tag,filename];
     if([url.host.lowercaseString isEqualToString:@"yuyunapi.online"]&&[url.path isEqualToString:path])return url;
-    path=[NSString stringWithFormat:@"/yc2334756386-tech/DouGlass/releases/download/%@/%@",tag,filename];
+    path=[NSString stringWithFormat:@"/yc2334756386-tech/Dou-Lite/releases/download/%@/%@",tag,filename];
     return [url.host.lowercaseString isEqualToString:@"github.com"]&&[url.path isEqualToString:path]?url:nil;
 }
 NSURL *HostedRelease(NSString *name) {
@@ -511,7 +511,9 @@ typedef void (^DGReleaseCheck)(BOOL);
             [content removeObjectForKey:@"announcementBase"];
         }
         NSString *releaseBase=StringValue(content[@"releaseBase"]);
-        if(releaseBase.length&&![releaseBase hasPrefix:HostedReleasesURL]&&![releaseBase hasPrefix:[ReleasesPage stringByAppendingString:@"/tag/"]]){
+        if(releaseBase.length&&![releaseBase hasPrefix:HostedReleasesURL]&&
+            ![releaseBase hasPrefix:[ReleasesPage stringByAppendingString:@"/tag/"]]&&
+            ![releaseBase hasPrefix:@"https://github.com/yc2334756386-tech/DouGlass/releases/tag/"]){
             for(NSString *key in @[@"tag",@"notes",@"download",@"releaseBase"])[content removeObjectForKey:key];
         }
         _content=content.copy;
@@ -760,7 +762,7 @@ void DGShowCurrentChangelog(UIViewController *host) {
     NSString *version=InstalledVersion();
     if(!ParseVersion(version))return;
     NSString *tag=[@"v" stringByAppendingString:version];
-    NSString *api=[@"https://api.github.com/repos/yc2334756386-tech/DouGlass/releases/tags/" stringByAppendingString:tag];
+    NSString *api=[@"https://api.github.com/repos/yc2334756386-tech/Dou-Lite/releases/tags/" stringByAppendingString:tag];
     __weak UIViewController *weak=host;
     void (^present)(NSString *,NSURL *)=^(NSString *notes,NSURL *baseURL){
         UIViewController *visible=weak;

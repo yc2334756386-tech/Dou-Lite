@@ -436,9 +436,8 @@ static UIColor *DGReplyLinkColor(void) {
     image.contentMode=UIViewContentModeScaleAspectFit; image.clipsToBounds=YES; image.layer.cornerRadius=sticker?0:12;
     image.userInteractionEnabled=YES; image.isAccessibilityElement=YES;
     image.accessibilityTraits=UIAccessibilityTraitButton|UIAccessibilityTraitImage;
-    image.accessibilityLabel=sticker?@"表情包，轻点回复，长按保存":@"评论图片，轻点查看，长按保存";
-    SEL tapAction=sticker?@selector(tapComposeReply):@selector(openImage:);
-    [image addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:tapAction]];
+    image.accessibilityLabel=sticker?@"表情包，轻点查看，长按保存":@"评论图片，轻点查看，长按保存";
+    [image addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(openImage:)]];
     [image addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(saveImage:)]];
     [_media addArrangedSubview:image];
     [image configureSize:size maximum:sticker?CGSizeMake(132,132):CGSizeMake(202,176)];
@@ -465,8 +464,7 @@ static UIColor *DGReplyLinkColor(void) {
     for(std::size_t index=0;index<comment.images.size();++index){
         NSString *motion=index<comment.imageMotions.size()?Text(comment.imageMotions[index]):nil;
         const auto size=index<comment.imageSizes.size()?comment.imageSizes[index]:std::pair<double,double>{};
-        const BOOL sticker=comment.images[index]==comment.sticker;
-        [self addImage:Text(comment.images[index]) motion:motion size:CGSizeMake(size.first,size.second) sticker:sticker];
+        [self addImage:Text(comment.images[index]) motion:motion size:CGSizeMake(size.first,size.second) sticker:NO];
     }
     if(!comment.sticker.empty() && std::find(comment.images.begin(),comment.images.end(),comment.sticker)==comment.images.end())
         [self addImage:Text(comment.sticker) motion:nil size:CGSizeMake(comment.stickerSize.first,comment.stickerSize.second) sticker:YES];
@@ -577,6 +575,7 @@ static UIColor *DGReplyLinkColor(void) {
     UIView *hit=[super hitTest:point withEvent:event];
     if(!hit)return nil;
     for(UIView *view=hit;view&&view!=self;view=view.superview){
+        if([view isKindOfClass:DGCommentImage.class])return hit;
         if([view isKindOfClass:DGCommentActionButton.class]&&CGRectContainsPoint(view.bounds,[self convertPoint:point toView:view]))return hit;
         if([view isKindOfClass:UIControl.class]&&![view isKindOfClass:DGCommentActionButton.class])return hit;
     }
@@ -1260,7 +1259,11 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
 - (void)tapOutsideComposer { [self dismissComposerInput]; }
 - (void)toggleCommentEmojis {
     if(_sendingComment)return;
-    if(_wantsEmojis){[self hideCommentEmojis];return;}
+    if(_wantsEmojis){
+        if(_composeParent.length)[_commentInput becomeFirstResponder];
+        if(_wantsEmojis)[self hideCommentEmojis];
+        return;
+    }
     if(!_composeParent.length)[self restoreUnaddressedCommentDraft];
     _wantsEmojis=YES;
     [_commentInput resignFirstResponder];

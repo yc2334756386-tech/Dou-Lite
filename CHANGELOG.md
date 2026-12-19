@@ -37,7 +37,7 @@
 - 优化页面过渡和作品切换动画，提升整体流畅度与稳定性。
 - 公告与版本状态自动同步。「更多设置」的关于区可查看当前版本的更新日志。
 
-[0.22.5 下载与构建校验](https://github.com/yc2334756386-tech/DouGlass/releases/tag/v0.22.5)
+[0.22.5 下载与构建校验](https://github.com/yc2334756386-tech/Dou-Lite/releases/tag/v0.22.5)
 
 ## 0.21.68
 
@@ -51,7 +51,7 @@
 
 更多功能请前往项目下载页体验。
 
-[0.21.68 下载与构建校验](https://github.com/yc2334756386-tech/DouGlass/releases/tag/v0.21.68)
+[0.21.68 下载与构建校验](https://github.com/yc2334756386-tech/Dou-Lite/releases/tag/v0.21.68)
 
 ## 0.21.42 · 2026-12-10
 
@@ -62,7 +62,7 @@
 - 评论区背景提供纯色和毛玻璃。此前选过评论区液态玻璃的设置会按毛玻璃显示。播放器右侧按钮背景可单独关闭。iOS 26 上的播放进度滑块使用液态玻璃，维持原有尺寸。
 - 长按加速在当前播放器上切换倍速并保持音调。一般播放优先选用接近 720p 的可用片源。低电量模式减少预热、后台下载和环境光采样。
 
-[0.21.42 下载与构建校验](https://github.com/yc2334756386-tech/DouGlass/releases/tag/v0.21.42)
+[0.21.42 下载与构建校验](https://github.com/yc2334756386-tech/Dou-Lite/releases/tag/v0.21.42)
 
 ## 0.21.31 · 2026-12-05
 
@@ -73,10 +73,10 @@
 - 收藏音乐支持点按当前曲目暂停或继续。操作横幅一次显示一条，新提示会替换上一条。
 - 长按边缘加速保持原音调，显示玻璃提示并提供触感反馈。应用界面默认最高请求 80 Hz，支持在更多设置中开启强制 120 Hz。
 
-[0.21.31 下载与构建校验](https://github.com/yc2334756386-tech/DouGlass/releases/tag/v0.21.31)
+[0.21.31 下载与构建校验](https://github.com/yc2334756386-tech/Dou-Lite/releases/tag/v0.21.31)
 
 ## 0.21.24 · 2026-12-01
 
 首次公开发行。提供推荐与关注、同屏评论、图文实况、搜索、收藏和后台播放。
 
-[查看 0.21.24 发布说明](https://github.com/yc2334756386-tech/DouGlass/releases/tag/v0.21.24)
+[查看 0.21.24 发布说明](https://github.com/yc2334756386-tech/Dou-Lite/releases/tag/v0.21.24)

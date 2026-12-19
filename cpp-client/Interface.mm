@@ -46,6 +46,10 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 - (NSString *)currentWorkIdentifier;
 - (NSDictionary *)currentWorkRecord;
 - (UIView *)workPreviewScene;
+- (CGFloat)normalCommentPanelHeight;
+- (void)layoutCommentPanelAtHeight:(CGFloat)height;
+- (void)updateReplyPanelHeight;
+- (void)syncCommentVideoAtOffset:(CGFloat)offset panelHeight:(CGFloat)height;
 - (void)animateCommentPanelFor:(NSTimeInterval)duration changes:(dispatch_block_t)changes completion:(dispatch_block_t)completion;
 - (CGFloat)interruptCommentPanel;
 - (void)commentDragged:(CGFloat)offset phase:(DGCommentDragPhase)phase;
@@ -294,15 +298,19 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  [super viewDidLayoutSubviews];CGSize size=self.view.bounds.size;CGFloat top=self.view.safeAreaInsets.top;
  _workScene.bounds=(CGRect){CGPointZero,size};
  _workScene.center=CGPointMake(CGRectGetMidX(self.view.bounds),CGRectGetMidY(self.view.bounds));
- if(!CGSizeEqualToSize(_collection.bounds.size,size)){_relayout=YES;_collection.bounds=(CGRect){_collection.bounds.origin,size};_collection.center=CGPointMake(size.width/2,size.height/2);[_collection.collectionViewLayout invalidateLayout];[_collection layoutIfNeeded];[_collection setContentOffset:CGPointMake(0,MAX(0,_current)*size.height) animated:NO];_relayout=NO;}
+ const BOOL sizeChanged=!CGSizeEqualToSize(_collection.bounds.size,size);
+ if(sizeChanged){_relayout=YES;_collection.bounds=(CGRect){_collection.bounds.origin,size};_collection.center=CGPointMake(size.width/2,size.height/2);[_collection.collectionViewLayout invalidateLayout];[_collection layoutIfNeeded];[_collection setContentOffset:CGPointMake(0,MAX(0,_current)*size.height) animated:NO];_relayout=NO;}
  if(_showingMessages)_messageChannel.view.frame=CGRectMake(0,top+62,size.width,MAX(0,size.height-top-62));_messageRefreshGlass.frame=CGRectMake(size.width-54,top+12,40,40);
- const CGFloat normalPanel=MAX(0,MIN(size.height*.64,size.height-top-150));
- const CGFloat replyPanel=MIN(_replyPanelHeight,MAX(0,size.height-top-64));
- const CGFloat panel=_comments?MAX(normalPanel,replyPanel):0;
- CGFloat media=size.height-panel;
- _commentHost.bounds=CGRectMake(0,0,size.width,MAX(0,panel));_commentHost.center=CGPointMake(size.width/2,media+MAX(0,panel)/2);
- _comments.view.bounds=_commentHost.bounds;
- _comments.view.center=CGPointMake(size.width/2,MAX(0,panel)/2);
+ if(_commentHost&&!_commentTransition){
+  const CGFloat room=MAX(0,size.height-top-64);
+  const CGFloat height=_layingOutCommentOpen?[self normalCommentPanelHeight]:MIN(room,CGRectGetHeight(_commentHost.bounds));
+  [self layoutCommentPanelAtHeight:height];
+  if(sizeChanged&&!_layingOutCommentOpen){
+   __weak DGFeed *weak=self;
+   dispatch_async(dispatch_get_main_queue(),^{[weak updateReplyPanelHeight];});
+  }
+ }
+ const CGFloat media=size.height-CGRectGetHeight(_commentHost.bounds);
     CGFloat w=MIN(size.width-136,330);_bar.frame=CGRectMake((size.width-w)/2,top+7,w,48);_account.frame=CGRectMake(14,top+7,44,48);_navigationTabs.frame=CGRectMake(5,6,w-10,36);_messageDot.frame=CGRectMake(CGRectGetMaxX(_navigationTabs.frame)-16,CGRectGetMinY(_navigationTabs.frame)+3,8,8);CGFloat refreshX=CGRectGetMinX(_bar.frame)+5+(MAX(0,MIN(1,_navigationTabs.selectedSegmentIndex))+.5)*(w-10)/3;_recommendRefreshGlass.frame=CGRectMake(refreshX-17,top+61,34,34);_recommendRefreshSpinner.center=CGPointMake(17,17);
     UIEdgeInsets safe=self.view.safeAreaInsets;
     _search.frame=CGRectMake(safe.left+48,top+9,MAX(44,size.width-safe.left-safe.right-64),44);
@@ -1348,9 +1356,9 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  _comments.closeAction=^{[weak closeComments];};
  _comments.replyHeightChanged=^(CGFloat height){
   DGFeed *feed=weak;
-  if(!feed||feed->_closingComments||!feed->_comments)return;
+  if(!feed||!feed->_commentHost||feed->_closingComments)return;
   feed->_replyPanelHeight=height;
-  [feed.view setNeedsLayout];
+  dispatch_async(dispatch_get_main_queue(),^{[weak updateReplyPanelHeight];});
  };
  _comments.dragAction=^(CGFloat offset,DGCommentDragPhase phase){[weak commentDragged:offset phase:phase];};
  _comments.profileAction=^(NSString *sec,NSString *name,UIView *source){
@@ -1399,16 +1407,44 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  if(_comments||_commentTransition||DGHasInlineImagePreview(self))return NO;
  return !_staticFeed||!fromContent;
 }
+- (CGFloat)normalCommentPanelHeight {
+ const CGFloat height=CGRectGetHeight(_workScene.bounds);
+ return MAX(0,MIN(height*.64,height-self.view.safeAreaInsets.top-150));
+}
+- (void)layoutCommentPanelAtHeight:(CGFloat)height {
+ const CGSize size=_workScene.bounds.size;
+ _commentHost.bounds=CGRectMake(0,0,size.width,height);
+ _commentHost.center=CGPointMake(size.width/2,size.height-height/2);
+ _comments.view.bounds=_commentHost.bounds;
+ _comments.view.center=CGPointMake(size.width/2,height/2);
+}
+- (void)updateReplyPanelHeight {
+ if(!_commentHost||_commentTransition||_commentDragging||_closingComments)return;
+ const CGFloat normal=[self normalCommentPanelHeight];
+ const CGFloat room=CGRectGetHeight(_workScene.bounds)-self.view.safeAreaInsets.top-64;
+ const CGFloat target=MAX(normal,MIN(_replyPanelHeight,room));
+ if(fabs(target-CGRectGetHeight(_commentHost.bounds))<=1)return;
+ const CGFloat media=CGRectGetHeight(_workScene.bounds)-target;
+ const NSTimeInterval duration=.24;
+ [self syncCommentVideoAtOffset:0];
+ [self animateCommentPanelFor:duration changes:^{
+  [self layoutCommentPanelAtHeight:target];
+  for(DGFeedCell *cell in self->_collection.visibleCells)
+   [cell mediaHeight:media animationDuration:duration alongsidePanel:YES];
+ } completion:nil];
+}
 - (void)syncCommentVideoAtOffset:(CGFloat)offset {
+ [self syncCommentVideoAtOffset:offset panelHeight:CGRectGetHeight(_commentHost.bounds)];
+}
+- (void)syncCommentVideoAtOffset:(CGFloat)offset panelHeight:(CGFloat)height {
  if(!_commentHost)return;
- const CGFloat height=_commentHost.bounds.size.height;
  const CGFloat media=CGRectGetHeight(_workScene.bounds)-height;
  const CGFloat progress=1-std::clamp(offset/MAX(1,height+10),0.,1.);
  for(DGFeedCell *cell in _collection.visibleCells)[cell syncCommentVideoToHeight:media progress:progress];
 }
 - (void)tickCommentVideo:(CADisplayLink *)clock {
  CALayer *presentation=_commentHost.layer.presentationLayer;
- if(presentation)[self syncCommentVideoAtOffset:presentation.transform.m42];
+ if(presentation)[self syncCommentVideoAtOffset:presentation.transform.m42 panelHeight:CGRectGetHeight(presentation.bounds)];
 }
 - (void)animateCommentPanelFor:(NSTimeInterval)duration changes:(dispatch_block_t)changes completion:(dispatch_block_t)completion {
  _commentTransition=YES;
@@ -1424,6 +1460,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   [feed syncCommentVideoAtOffset:feed->_commentHost.transform.ty];
   for(DGFeedCell *cell in feed->_collection.visibleCells)[cell finishCommentVideoSync];
   if(completion)completion();
+  [feed updateReplyPanelHeight];
  };
  [_commentVideoClock invalidate];
  _commentVideoClock=[CADisplayLink displayLinkWithTarget:self selector:@selector(tickCommentVideo:)];
@@ -1443,25 +1480,31 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 - (CGFloat)interruptCommentPanel {
  UIView *panel=_commentHost;
  const CALayer *presentation=panel.layer.presentationLayer;
- CGFloat offset=_commentAnimator&&presentation?presentation.transform.m42:panel.transform.ty;
+ const BOOL animating=_commentAnimator&&presentation;
+ const CGFloat offset=animating?presentation.transform.m42:panel.transform.ty;
+ const CGFloat height=CGRectGetHeight(animating?presentation.bounds:panel.bounds);
  ++_commentAnimationRevision;
  if(_commentAnimator.state==UIViewAnimatingStateActive)[_commentAnimator stopAnimation:NO];
  if(_commentAnimator.state==UIViewAnimatingStateStopped)[_commentAnimator finishAnimationAtPosition:UIViewAnimatingPositionCurrent];
  _commentAnimator=nil;
  [_commentVideoClock invalidate];_commentVideoClock=nil;
  _commentTransition=NO;
- [UIView performWithoutAnimation:^{panel.transform=CGAffineTransformMakeTranslation(0,offset);}];
+ [UIView performWithoutAnimation:^{
+  [self layoutCommentPanelAtHeight:height];
+  panel.transform=CGAffineTransformMakeTranslation(0,offset);
+ }];
  [self syncCommentVideoAtOffset:offset];
  return offset;
 }
 - (void)commentDragged:(CGFloat)offset phase:(DGCommentDragPhase)phase {
  if(!_comments||_closingComments)return;
- const CGFloat panelHeight=_commentHost.bounds.size.height;
- const CGFloat media=CGRectGetHeight(_workScene.bounds)-panelHeight;
  if(phase==DGCommentDragBegan||(!_commentDragging&&phase==DGCommentDragChanged)){
-  _commentDragStart=std::clamp([self interruptCommentPanel],(CGFloat)0,panelHeight);
+  const CGFloat currentOffset=[self interruptCommentPanel];
+  _commentDragStart=std::clamp(currentOffset,(CGFloat)0,CGRectGetHeight(_commentHost.bounds));
   _commentDragging=YES;
  }
+ const CGFloat panelHeight=CGRectGetHeight(_commentHost.bounds);
+ const CGFloat media=CGRectGetHeight(_workScene.bounds)-panelHeight;
  if(phase==DGCommentDragChanged||phase==DGCommentDragBegan){
   _commentDragOffset=std::clamp(_commentDragStart+offset,(CGFloat)0,panelHeight);
   _commentHost.transform=CGAffineTransformMakeTranslation(0,_commentDragOffset);
@@ -1507,7 +1550,6 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   [self->_comments.view removeFromSuperview];
   [self->_comments removeFromParentViewController];
   self->_comments=nil;
-  self->_replyPanelHeight=0;
   [panel removeFromSuperview];
   self->_commentHost=nil;
   self->_collection.scrollEnabled=YES;

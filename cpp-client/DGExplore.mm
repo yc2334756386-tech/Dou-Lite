@@ -70,6 +70,8 @@ void DGApplyWorkZoom(UIViewController *page,UIView *(^source)(UIViewController *
     __weak UIViewController *weak=page;
     options.interactiveDismissShouldBegin=^BOOL(UIZoomTransitionInteractionContext *context){
         UIViewController *player=weak;
+        UIViewController *top=[player isKindOfClass:UINavigationController.class]?[(UINavigationController *)player topViewController]:player;
+        if([top conformsToProtocol:@protocol(DGInPageBack)]&&[(id<DGInPageBack>)top dgHasPreviousPage])return NO;
         return player&&DGWorkAllowsReturnGesture(player)&&DGIsZoomBackSwipe(context,player.viewIfLoaded);
     };
     page.preferredTransition=[UIViewControllerTransition zoomWithOptions:options sourceViewProvider:^UIView *(UIZoomTransitionSourceViewProviderContext *context){
@@ -3021,7 +3023,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
  NSDictionary *cached=DGHistoryPhotoCount(selected)?DGCachedGallerySources(DGValue(selected[@"id"])):nil;
  NSDictionary *ready=cached?DGMergeGalleryMotion(selected,cached):selected;
  if(ready!=selected){NSMutableArray *updated=[works mutableCopy];updated[index]=ready;works=updated;}
- CFTimeInterval preparing=CACurrentMediaTime();UIViewController *player=live?DGMakeLiveRoom(selected):DGMakeWorkPlayer(works,index,_bridge);DGDiagnostic(@"explore.work_prepared",[NSString stringWithFormat:@"records=%lu selected=%ld ms=%.1f lazy=1",(unsigned long)works.count,(long)index,(CACurrentMediaTime()-preparing)*1000]);
+ CFTimeInterval preparing=CACurrentMediaTime();UIViewController *player=live?DGMakeLiveRoom(selected,_bridge):DGMakeWorkPlayer(works,index,_bridge);DGDiagnostic(@"explore.work_prepared",[NSString stringWithFormat:@"records=%lu selected=%ld ms=%.1f lazy=1",(unsigned long)works.count,(long)index,(CACurrentMediaTime()-preparing)*1000]);
  if(!player){DGToast(self,@"直播间入口暂不可用");return;}
  if(!live)[self continuePlayerFromWorks:works player:player];
  if(!navigation){

@@ -94,7 +94,8 @@
     return {id:'live_'+(roomID||webID),isLive:true,roomURL:hasWebID?'https://live.douyin.com/'+webID:'',caption:room.title||'直播中',
       author:owner.nickname||ownerHint.nickname||'主播',authorID:owner.sec_uid||ownerHint.sec_uid||'',authorUID:id(owner.id_str||owner.uid||owner.id||ownerHint.uid),
       avatar:first(owner.avatar_thumb)||first(ownerHint.avatar_thumb),cover:first(room.cover),play,
-      online:Number(room.stats?.total_user||room.room_view_stats?.display_value||0),onlineText:room.user_count_str||'',
+      online:room.room_view_stats?.is_hidden?0:Number(room.room_view_stats?.display_value||room.user_count||0),
+      onlineText:room.room_view_stats?.is_hidden?'':room.room_view_stats?.display_short||room.user_count_str||room.stats?.user_count_str||'',
       alternate:first(hls.HD1)||first(hls.SD1)||first(hls.FULL_HD1),images:[]};
   };
   const user=value=>{

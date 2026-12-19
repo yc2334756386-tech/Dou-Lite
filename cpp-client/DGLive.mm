@@ -13,6 +13,8 @@ NSString *const LiveHost=@"live.douyin.com";
 NSString *const LiveIndex=@"https://live.douyin.com/hot_live";
 NSArray<NSDictionary *> *FeaturedRooms;
 NSArray<NSDictionary *> *LiveCategories;
+NSArray<NSArray<NSString *> *> *FollowedAuthors;
+NSString *FollowedScope;
 CFTimeInterval FeaturedAt;
 NSMutableArray<DGResult> *RoomWaiters;
 NSMutableDictionary<NSString *,NSDictionary *> *AuthorRooms;
@@ -27,6 +29,12 @@ NSString *LiveID(id value) {
     return text;
 }
 NSDictionary *Dictionary(id value){return [value isKindOfClass:NSDictionary.class]?value:@{};}
+UIColor *LiveActionColor(void) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits){
+        return traits.userInterfaceStyle==UIUserInterfaceStyleDark?[UIColor colorWithRed:.55 green:.79 blue:.96 alpha:1]:
+            [UIColor colorWithRed:.15 green:.38 blue:.53 alpha:1];
+    }];
+}
 NSString *MediaURL(id value) {
     if([value isKindOfClass:NSDictionary.class])value=Array(value[@"url_list"]).firstObject;
     if(![value isKindOfClass:NSString.class])return @"";
@@ -56,9 +64,13 @@ NSDictionary *ReadRoom(NSDictionary *entry) {
     if(!cover.length)cover=MediaURL(room[@"cover"]);
     NSString *avatar=MediaURL(entry[@"avatar"]);
     if(!avatar.length)avatar=MediaURL(owner[@"avatar_thumb"]);
+    NSDictionary *viewers=Dictionary(room[@"room_view_stats"]),*stats=Dictionary(room[@"stats"]);
+    const BOOL showCount=![viewers[@"is_hidden"] boolValue];
+    NSString *online=showCount?Text(String(viewers[@"display_short"])):@"";
+    if(showCount&&!online.length)online=Text(String(room[@"user_count_str"]?:stats[@"user_count_str"]));
     return @{@"id":[@"live_" stringByAppendingString:identifier],@"roomURL":[@"https://live.douyin.com/" stringByAppendingString:webID],
-        @"isLive":@YES,@"online":@(MAX(Number(Dictionary(room[@"room_view_stats"])[@"display_value"]),Number(Dictionary(room[@"stats"])[@"total_user"]))),
-        @"onlineText":Text(String(room[@"user_count_str"])),@"play":play,@"alternate":[backup isEqualToString:play]?@"":backup,
+        @"isLive":@YES,@"online":@(showCount?Number(viewers[@"display_value"]):0),@"onlineText":online,
+        @"play":play,@"alternate":[backup isEqualToString:play]?@"":backup,
         @"caption":Text(String(room[@"title"])),@"author":Text(String(owner[@"nickname"])),
         @"authorID":Text(String(owner[@"sec_uid"])),@"authorUID":LiveID(owner[@"id_str"]),@"avatar":avatar,@"cover":cover};
 }
@@ -258,50 +270,93 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
 }
 @end
 
-@interface DGLiveRoomPage : UIViewController <WKNavigationDelegate>
+@interface DGLiveRoomPage : UIViewController <WKNavigationDelegate,DGInPageBack>
 @property(nonatomic,copy) NSDictionary *room;
+@property(nonatomic,strong) DGBridge *bridge;
 @end
 @implementation DGLiveRoomPage {
     DGVideoPlayer *_player;
     DGVideoLayer *_video;
     DGImage *_poster;
     DGImage *_hostAvatar;
-    UILabel *_caption,*_status,*_viewerCount,*_hostName;
-    UIButton *_closeButton,*_chatFallback;
+    UILabel *_caption,*_status,*_viewerCount,*_hostName,*_platform;
+    UIView *_videoSurface,*_headerLine,*_tabsLine,*_tabUnderline;
+    UIButton *_closeButton,*_chatFallback,*_followButton,*_actionsButton;
+    NSArray<UIButton *> *_tabs;
+    UIStackView *_tools,*_following;
+    UIScrollView *_followingScroll;
+    NSArray<NSDictionary *> *_followingPanelRooms;
     WKWebView *_chatWeb;
     UIActivityIndicatorView *_spinner;
-    NSTimer *_monitor;
+    NSTimer *_monitor,*_viewerTimer;
     NSArray<NSString *> *_streams;
-    NSUInteger _streamIndex,_revision;
+    NSUInteger _streamIndex,_revision,_followRevision;
     CFTimeInterval _attemptAt;
-    BOOL _visible,_refreshed,_chatReady,_navWasHidden;
+    NSInteger _selectedPanel;
+    BOOL _visible,_refreshed,_chatReady,_navWasHidden,_followingHost,_followBusy,_muted,_fitFill,_keyboardVisible;
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor=UIColor.blackColor;
-    self.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
-    self.title=Text(String(self.room[@"author"]));
+    DGStyleSurface(self.view,NO,1);
+    self.title=Text(String(self.room[@"caption"]));
     if(!self.title.length)self.title=@"直播间";
+    _videoSurface=[UIView new];_videoSurface.backgroundColor=UIColor.blackColor;_videoSurface.clipsToBounds=YES;
+    [self.view addSubview:_videoSurface];
     _poster=[DGImage new];_poster.clipsToBounds=YES;_poster.contentMode=UIViewContentModeScaleAspectFit;
-    [_poster remote:Text(String(self.room[@"cover"]))];[self.view addSubview:_poster];
+    [_poster remote:Text(String(self.room[@"cover"]))];[_videoSurface addSubview:_poster];
     _video=[DGVideoLayer layer];_video.videoGravity=AVLayerVideoGravityResizeAspect;
-    [self.view.layer insertSublayer:_video above:_poster.layer];
-    _caption=Label(15,UIFontWeightSemibold);_caption.textColor=UIColor.whiteColor;_caption.numberOfLines=2;
-    _caption.text=Text(String(self.room[@"caption"]));_caption.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:.38];
+    [_videoSurface.layer insertSublayer:_video above:_poster.layer];
+    _caption=Label(17,UIFontWeightSemibold);_caption.text=self.title;_caption.textAlignment=NSTextAlignmentCenter;
+    _caption.lineBreakMode=NSLineBreakByTruncatingTail;
     _status=Label(14,UIFontWeightMedium);_status.textColor=UIColor.whiteColor;_status.textAlignment=NSTextAlignmentCenter;_status.numberOfLines=2;
     _status.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:.58];_status.layer.cornerRadius=10;_status.clipsToBounds=YES;
     _spinner=[[UIActivityIndicatorView alloc]initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
     _spinner.hidesWhenStopped=YES;_spinner.color=UIColor.whiteColor;
-    _hostAvatar=[DGImage new];_hostAvatar.contentMode=UIViewContentModeScaleAspectFill;_hostAvatar.layer.cornerRadius=17;_hostAvatar.clipsToBounds=YES;
+    [_videoSurface addSubview:_status];[_videoSurface addSubview:_spinner];
+    _hostAvatar=[DGImage new];_hostAvatar.contentMode=UIViewContentModeScaleAspectFill;_hostAvatar.layer.cornerRadius=23;_hostAvatar.clipsToBounds=YES;
     [_hostAvatar remote:Text(String(self.room[@"avatar"]))];
-    _hostName=Label(16,UIFontWeightSemibold);_hostName.textColor=UIColor.whiteColor;_hostName.text=self.title;
-    _viewerCount=Label(13,UIFontWeightSemibold);_viewerCount.textColor=UIColor.whiteColor;_viewerCount.textAlignment=NSTextAlignmentCenter;
-    _viewerCount.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:.38];_viewerCount.layer.cornerRadius=14;_viewerCount.clipsToBounds=YES;
-    _closeButton=Symbol(@"xmark",self,@selector(close));_closeButton.tintColor=UIColor.whiteColor;_closeButton.accessibilityLabel=@"关闭直播间";
+    _hostName=Label(16,UIFontWeightSemibold);_hostName.text=Text(String(self.room[@"author"]));
+    _platform=Label(12,UIFontWeightMedium);_platform.text=@"抖音直播";_platform.textColor=UIColor.secondaryLabelColor;
+    _viewerCount=Label(13,UIFontWeightSemibold);_viewerCount.textAlignment=NSTextAlignmentRight;
+    _viewerCount.adjustsFontSizeToFitWidth=YES;_viewerCount.minimumScaleFactor=.78;
+    _closeButton=Symbol(@"chevron.left",self,@selector(close));_closeButton.tintColor=UIColor.labelColor;_closeButton.accessibilityLabel=@"返回";
+    _actionsButton=[UIButton buttonWithType:UIButtonTypeSystem];[_actionsButton setImage:[UIImage systemImageNamed:@"ellipsis"] forState:UIControlStateNormal];
+    _actionsButton.tintColor=UIColor.labelColor;_actionsButton.accessibilityLabel=@"更多直播操作";_actionsButton.showsMenuAsPrimaryAction=YES;
+    _followButton=[UIButton buttonWithType:UIButtonTypeSystem];
+    [_followButton addTarget:self action:@selector(toggleFollow) forControlEvents:UIControlEventTouchUpInside];
+    _followButton.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];_followButton.layer.cornerRadius=12;
+    _headerLine=[UIView new];_headerLine.backgroundColor=UIColor.separatorColor;
+    _tabsLine=[UIView new];_tabsLine.backgroundColor=UIColor.separatorColor;
+    _tabUnderline=[UIView new];_tabUnderline.backgroundColor=LiveActionColor();
+    NSMutableArray *tabs=[NSMutableArray array];
+    for(NSString *title in @[@"聊天",@"关注",@"设置"]){
+        UIButton *tab=[UIButton buttonWithType:UIButtonTypeSystem];tab.tag=tabs.count;
+        [tab setTitle:title forState:UIControlStateNormal];tab.titleLabel.font=[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+        [tab addTarget:self action:@selector(showPanel:) forControlEvents:UIControlEventTouchUpInside];
+        [self.view addSubview:tab];[tabs addObject:tab];
+    }
+    _tabs=tabs.copy;
     _chatFallback=[UIButton buttonWithType:UIButtonTypeSystem];
     [_chatFallback setTitle:@"正在连接公屏…" forState:UIControlStateNormal];
-    _chatFallback.tintColor=UIColor.whiteColor;
+    _chatFallback.tintColor=LiveActionColor();_chatFallback.layer.cornerRadius=19;
+    _chatFallback.backgroundColor=UIColor.secondarySystemFillColor;_chatFallback.enabled=NO;
     [_chatFallback addTarget:self action:@selector(openOfficialChat) forControlEvents:UIControlEventTouchUpInside];
+    _followingScroll=[UIScrollView new];_followingScroll.alwaysBounceVertical=YES;
+    _following=[[UIStackView alloc] initWithFrame:CGRectZero];_following.axis=UILayoutConstraintAxisVertical;_following.spacing=8;_following.translatesAutoresizingMaskIntoConstraints=NO;
+    [_followingScroll addSubview:_following];
+    [NSLayoutConstraint activateConstraints:@[
+        [_following.leadingAnchor constraintEqualToAnchor:_followingScroll.contentLayoutGuide.leadingAnchor constant:14],
+        [_following.trailingAnchor constraintEqualToAnchor:_followingScroll.contentLayoutGuide.trailingAnchor constant:-14],
+        [_following.topAnchor constraintEqualToAnchor:_followingScroll.contentLayoutGuide.topAnchor constant:12],
+        [_following.bottomAnchor constraintEqualToAnchor:_followingScroll.contentLayoutGuide.bottomAnchor constant:-12],
+        [_following.widthAnchor constraintEqualToAnchor:_followingScroll.frameLayoutGuide.widthAnchor constant:-28]
+    ]];
+    UIButton *refresh=[self utilityButton:@"刷新直播" icon:@"arrow.clockwise" action:@selector(retry)];
+    UIButton *share=[self utilityButton:@"分享直播间" icon:@"square.and.arrow.up" action:@selector(shareRoom)];
+    UIButton *mute=[self utilityButton:@"静音" icon:@"speaker.slash" action:@selector(toggleMute:)];
+    UIButton *fit=[self utilityButton:@"撑满画面" icon:@"arrow.up.left.and.arrow.down.right" action:@selector(toggleFit:)];
+    _tools=[[UIStackView alloc]initWithArrangedSubviews:@[refresh,share,mute,fit]];_tools.axis=UILayoutConstraintAxisVertical;
+    _tools.distribution=UIStackViewDistributionFillEqually;
     UIControl *retry=[UIControl new];retry.translatesAutoresizingMaskIntoConstraints=NO;
     [retry addTarget:self action:@selector(retry) forControlEvents:UIControlEventTouchUpInside];
     _status.userInteractionEnabled=YES;[_status addSubview:retry];
@@ -309,66 +364,229 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
         [retry.leadingAnchor constraintEqualToAnchor:_status.leadingAnchor],[retry.trailingAnchor constraintEqualToAnchor:_status.trailingAnchor],
         [retry.topAnchor constraintEqualToAnchor:_status.topAnchor],[retry.bottomAnchor constraintEqualToAnchor:_status.bottomAnchor]
     ]];
-    for(UIView *view in @[_caption,_status,_spinner,_hostAvatar,_hostName,_viewerCount,_closeButton,_chatFallback])[self.view addSubview:view];
-    [self updateViewerCount:self.room];
-    [self connectChat];
+    for(UIView *view in @[_caption,_closeButton,_actionsButton,_hostAvatar,_hostName,_platform,_followButton,_viewerCount,_headerLine,_tabsLine,_tabUnderline,_tools,_followingScroll,_chatFallback])
+        [self.view addSubview:view];
+    [self updateViewerCount:self.room];[self updateFollowButton];[self configureActions];[self updatePanel];
+    [self connectChat];[self readFollowState];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(becameInactive) name:UIApplicationWillResignActiveNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(becameActive) name:UIApplicationDidBecomeActiveNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(playbackEnded:) name:DGVideoDidPlayToEnd object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboardChanged:) name:UIKeyboardWillChangeFrameNotification object:nil];
+}
+- (UIButton *)utilityButton:(NSString *)title icon:(NSString *)icon action:(SEL)action {
+    UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];
+    UIButtonConfiguration *style=[UIButtonConfiguration plainButtonConfiguration];
+    style.title=title;style.image=[UIImage systemImageNamed:icon];style.imagePadding=11;
+    style.baseForegroundColor=LiveActionColor();style.contentInsets=NSDirectionalEdgeInsetsMake(0,16,0,8);
+    button.configuration=style;button.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeft;
+    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];return button;
 }
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGRect bounds=self.view.bounds;
     const CGFloat width=CGRectGetWidth(bounds),height=CGRectGetHeight(bounds);
     const CGFloat top=self.view.safeAreaInsets.top,left=self.view.safeAreaInsets.left,right=self.view.safeAreaInsets.right;
-    CGSize size=_player.presentationSize;
-    BOOL landscape=size.width>=size.height;
-    CGFloat videoY=top+61;
-    CGFloat landscapeHeight=MIN(height*.44,width*(size.width>0?size.height/size.width:9./16.));
-    CGRect video=landscape?CGRectMake(0,videoY,width,MAX(0,landscapeHeight)):bounds;
-    _poster.frame=video;_video.frame=video;
-    CGFloat middle=CGRectGetMidY(video);
-    _spinner.center=CGPointMake(width/2,middle-24);
-    _status.frame=CGRectMake(24,middle,MAX(0,width-48),52);
-    _closeButton.frame=CGRectMake(width-right-46,top+4,38,38);
-    _viewerCount.frame=CGRectMake(width-right-122,top+8,70,30);
-    _hostAvatar.frame=CGRectMake(left+12,top+4,34,34);
-    _hostName.frame=CGRectMake(left+53,top+3,MAX(0,width-left-right-181),21);
-    _caption.frame=CGRectMake(left+53,top+24,MAX(0,width-left-right-181),17);
-    _caption.font=[UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
-    _caption.numberOfLines=1;_caption.backgroundColor=UIColor.clearColor;
-    CGFloat bottom=MIN(height-self.view.safeAreaInsets.bottom,CGRectGetMinY(self.view.keyboardLayoutGuide.layoutFrame));
-    CGFloat chatTop=MAX(top+58,landscape?CGRectGetMaxY(video)+10:height*.55);
-    if(bottom<chatTop+110)chatTop=MAX(top+48,bottom-160);
-    _chatWeb.frame=CGRectMake(0,chatTop,width,MAX(0,bottom-chatTop));
-    _chatFallback.frame=CGRectMake(left+15,MAX(chatTop,bottom-48),MAX(0,width-left-right-30),42);
+    const CGFloat content=MAX(0,width-left-right);
+    _closeButton.frame=CGRectMake(left+8,top+5,40,44);
+    _actionsButton.frame=CGRectMake(width-right-48,top+5,40,44);
+    _caption.frame=CGRectMake(left+55,top+5,MAX(0,content-110),44);
+    const CGFloat keyboardTop=CGRectGetMinY(self.view.keyboardLayoutGuide.layoutFrame);
+    const CGFloat bottom=MIN(height-self.view.safeAreaInsets.bottom,keyboardTop);
+    const BOOL keyboard=keyboardTop<height-self.view.safeAreaInsets.bottom-4;
+    const CGFloat stageHeight=keyboard?MAX(80,MIN(width*9./16.,bottom-top-220)):MIN(width*9./16.,height*.42);
+    _videoSurface.frame=CGRectMake(0,top+52,width,stageHeight);
+    _poster.frame=_videoSurface.bounds;_video.frame=_videoSurface.bounds;
+    _spinner.center=CGPointMake(width/2,stageHeight/2-20);
+    _status.frame=CGRectMake(24,MAX(4,stageHeight/2),MAX(0,width-48),50);
+    const CGFloat profile=CGRectGetMaxY(_videoSurface.frame);
+    _hostAvatar.frame=CGRectMake(left+12,profile+10,46,46);
+    const CGFloat nameX=left+70;
+    CGFloat nameWidth=MIN(MAX(0,content-238),ceil([_hostName sizeThatFits:CGSizeMake(CGFLOAT_MAX,23)].width));
+    _hostName.frame=CGRectMake(nameX,profile+10,nameWidth,23);
+    _followButton.frame=CGRectMake(nameX+nameWidth+8,profile+9,58,24);
+    _platform.frame=CGRectMake(nameX,profile+35,MAX(0,content-160),17);
+    _viewerCount.frame=CGRectMake(width-right-105,profile+19,92,27);
+    _headerLine.frame=CGRectMake(0,profile+65,width,.5);
+    const CGFloat tabsTop=profile+66,tabWidth=content/3;
+    for(NSUInteger i=0;i<_tabs.count;++i)_tabs[i].frame=CGRectMake(left+i*tabWidth,tabsTop,tabWidth,42);
+    _tabsLine.frame=CGRectMake(0,tabsTop+42,width,.5);
+    _tabUnderline.frame=CGRectMake(left+_selectedPanel*tabWidth,tabsTop+41,tabWidth,2);
+    const CGFloat chatTop=tabsTop+44;
+    CGRect panel=CGRectMake(left,chatTop,content,MAX(0,bottom-chatTop));
+    _chatWeb.frame=_followingScroll.frame=panel;
+    _tools.frame=CGRectMake(left,chatTop+5,content,MAX(0,MIN(184,bottom-chatTop-5)));
+    _chatFallback.frame=CGRectMake(left+12,MAX(chatTop,bottom-46),MAX(0,content-24),40);
 }
-- (UIStatusBarStyle)preferredStatusBarStyle{return UIStatusBarStyleLightContent;}
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];_navWasHidden=self.navigationController.navigationBarHidden;
     [self.navigationController setNavigationBarHidden:YES animated:animated];
 }
-- (void)viewDidAppear:(BOOL)animated {[super viewDidAppear:animated];_visible=YES;[self retry];}
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];_visible=YES;[self retry];[self startViewerUpdates];[self.view setNeedsLayout];
+}
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];_visible=NO;[self stop];
+    _keyboardVisible=NO;
+    [_viewerTimer invalidate];_viewerTimer=nil;
     [self.navigationController setNavigationBarHidden:_navWasHidden animated:animated];
 }
-- (void)becameInactive {[self stop];}
-- (void)becameActive {if(_visible)[self retry];}
+- (void)becameInactive {[_viewerTimer invalidate];_viewerTimer=nil;[self stop];}
+- (void)becameActive {if(_visible){[self retry];[self startViewerUpdates];}}
+- (void)keyboardChanged:(NSNotification *)notification {
+    if(!_visible)return;
+    CGRect screenFrame=[notification.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+    UIWindow *window=self.view.window;
+    CGRect frame=[self.view convertRect:[window convertRect:screenFrame fromCoordinateSpace:window.screen.coordinateSpace] fromView:window];
+    _keyboardVisible=CGRectGetMinY(frame)<CGRectGetHeight(self.view.bounds)-self.view.safeAreaInsets.bottom-8&&CGRectIntersectsRect(self.view.bounds,frame);
+    [self.view setNeedsLayout];
+    [self.navigationController.view setNeedsLayout];
+    const double duration=[notification.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
+    [UIView animateWithDuration:duration delay:0 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction
+                     animations:^{[self.view layoutIfNeeded];} completion:nil];
+}
+- (BOOL)dgHasPreviousPage {
+    if(!_visible||_selectedPanel!=0)return NO;
+    return _keyboardVisible||CGRectGetMinY(self.view.keyboardLayoutGuide.layoutFrame)<CGRectGetHeight(self.view.bounds)-self.view.safeAreaInsets.bottom-8;
+}
+- (BOOL)dgHandleBackGesture {
+    if(![self dgHasPreviousPage])return NO;
+    [self.view endEditing:YES];
+    return YES;
+}
 - (void)playbackEnded:(NSNotification *)note {
     if(note.object!=_player||!_visible)return;
     _poster.hidden=NO;_status.hidden=NO;_status.text=@"正在重新连接直播…";[_spinner startAnimating];
     [self tryNextStream];
 }
 - (void)close {
+    if([self dgHandleBackGesture])return;
     if(self.navigationController.viewControllers.firstObject!=self)[self.navigationController popViewControllerAnimated:YES];
     else [self dismissViewControllerAnimated:YES completion:nil];
 }
 - (void)updateViewerCount:(NSDictionary *)room {
     NSString *value=Text(String(room[@"onlineText"]));
     if(!value.length&&Number(room[@"online"])>0)value=Text(douglass::compact(Number(room[@"online"])));
-    _viewerCount.text=value.length?value:@"—";
+    _viewerCount.text=value.length?[value stringByAppendingString:@" 人"]:@"—";
     _viewerCount.accessibilityLabel=value.length?[@"观看人数 " stringByAppendingString:value]:@"暂无观看人数";
+}
+- (void)startViewerUpdates {
+    [_viewerTimer invalidate];_viewerTimer=nil;
+    if(!RoomURL(self.room))return;
+    [self refreshViewerCount];
+    __weak DGLiveRoomPage *weak=self;
+    _viewerTimer=[NSTimer scheduledTimerWithTimeInterval:30 repeats:YES block:^(NSTimer *timer){[weak refreshViewerCount];}];
+}
+- (void)refreshViewerCount {
+    if(!_visible)return;
+    NSURL *url=RoomURL(self.room);
+    __weak DGLiveRoomPage *weak=self;
+    DGReadLiveRoomForPreview(self.room,^(NSDictionary *room,NSString *error){
+        DGLiveRoomPage *page=weak;
+        if(page&&page->_visible&&room&&[RoomURL(page.room) isEqual:url])[page updateViewerCount:room];
+    });
+}
+- (void)showPanel:(UIButton *)tab {
+    if(_selectedPanel==tab.tag)return;
+    [self.view endEditing:YES];_selectedPanel=tab.tag;[self updatePanel];
+    if(_selectedPanel==1)[self showFollowingRooms];
+}
+- (void)updatePanel {
+    const BOOL chat=_selectedPanel==0;
+    _chatWeb.hidden=!chat;_chatFallback.hidden=!chat||_chatReady;
+    _followingScroll.hidden=_selectedPanel!=1;_tools.hidden=_selectedPanel!=2;
+    for(UIButton *tab in _tabs){
+        const BOOL selected=tab.tag==_selectedPanel;
+        [tab setTitleColor:selected?LiveActionColor():UIColor.secondaryLabelColor forState:UIControlStateNormal];
+        tab.accessibilityTraits=UIAccessibilityTraitButton|(selected?UIAccessibilityTraitSelected:0);
+    }
+    [self.view setNeedsLayout];
+}
+- (void)showFollowingRooms {
+    NSMutableArray *rooms=[NSMutableArray array];
+    if([FollowedScope isEqualToString:DGCurrentFeedScope()]){
+        for(NSArray *author in FollowedAuthors){
+            NSDictionary *room=DGLiveRoomForAuthor(author[0],author[1]);
+            if(room)[rooms addObject:room];
+        }
+    }
+    _followingPanelRooms=rooms.copy;
+    for(UIView *row in _following.arrangedSubviews.copy){[_following removeArrangedSubview:row];[row removeFromSuperview];}
+    if(!_followingPanelRooms.count){
+        UILabel *empty=Label(13,UIFontWeightRegular);empty.textColor=UIColor.secondaryLabelColor;
+        empty.text=@"当前没有可显示的关注直播";[_following addArrangedSubview:empty];return;
+    }
+    for(NSUInteger index=0;index<_followingPanelRooms.count;++index){
+        NSDictionary *room=_followingPanelRooms[index];
+        UIButton *entry=[self utilityButton:Text(String(room[@"author"])) icon:@"dot.radiowaves.left.and.right" action:@selector(openFollowedRoom:)];
+        entry.tag=index;[entry.heightAnchor constraintEqualToConstant:38].active=YES;[_following addArrangedSubview:entry];
+    }
+}
+- (void)openFollowedRoom:(UIButton *)button {
+    if(button.tag>=(NSInteger)_followingPanelRooms.count||self.navigationController.topViewController!=self)return;
+    UIViewController *page=DGMakeLiveRoom(_followingPanelRooms[button.tag],self.bridge);
+    if(!page)return;
+    __weak UIView *anchor=button;
+    DGApplyWorkZoom(page,^UIView *(UIViewController *controller){return anchor.window?anchor:nil;});
+    [self.navigationController pushViewController:page animated:YES];
+}
+- (void)updateFollowButton {
+    [_followButton setTitle:_followingHost?@"已关注":@"关注" forState:UIControlStateNormal];
+    [_followButton setTitleColor:LiveActionColor() forState:UIControlStateNormal];
+    _followButton.backgroundColor=[LiveActionColor() colorWithAlphaComponent:.12];
+    NSString *sec=Text(String(self.room[@"authorID"])),*uid=Text(String(self.room[@"authorUID"]));
+    _followButton.enabled=self.bridge&&!_followBusy&&(sec.length||uid.length);
+}
+- (void)readFollowState {
+    NSString *sec=Text(String(self.room[@"authorID"]));
+    if(!sec.length||!DGSessionMayBeSignedIn())return;
+    const NSUInteger revision=_followRevision;
+    __weak DGLiveRoomPage *weak=self;
+    [self.bridge request:@"userLocation" parameters:@{@"sec":sec,@"_backgroundSearch":@YES} completion:^(NSDictionary *result,NSString *error){
+        DGLiveRoomPage *page=weak;
+        if(!page||error||revision!=page->_followRevision||![result[@"followStatusKnown"] boolValue])return;
+        page->_followingHost=douglass::isFollowing(Number(result[@"followStatus"]));
+        [page updateFollowButton];
+    }];
+}
+- (void)toggleFollow {
+    NSString *sec=Text(String(self.room[@"authorID"])),*uid=Text(String(self.room[@"authorUID"]));
+    if(!DGSessionMayBeSignedIn()){DGToast(self,@"请先登录抖音账号");return;}
+    if(_followBusy||!uid.length){DGToast(self,@"该直播暂未提供关注所需的账号标识");return;}
+    _followBusy=YES;const NSUInteger revision=++_followRevision;[self updateFollowButton];
+    const BOOL add=!_followingHost;
+    __weak DGLiveRoomPage *weak=self;
+    [self.bridge request:@"follow" parameters:@{@"uid":uid,@"sec":sec,@"add":@(add),@"_backgroundSearch":@YES} completion:^(NSDictionary *result,NSString *error){
+        DGLiveRoomPage *page=weak;if(!page||revision!=page->_followRevision)return;
+        page->_followBusy=NO;
+        if(!error&&[result[@"ok"] boolValue]){
+            page->_followingHost=add;
+            [NSNotificationCenter.defaultCenter postNotificationName:@"DGRelationshipChanged" object:nil
+                userInfo:@{@"sec":sec,@"uid":uid,@"followStatus":result[@"followStatus"]?:@(add)}];
+        }else DGToast(page,error?:@"平台未确认关注操作");
+        [page updateFollowButton];
+    }];
+}
+- (void)configureActions {
+    __weak DGLiveRoomPage *weak=self;
+    _actionsButton.menu=[UIMenu menuWithTitle:@"" children:@[
+        [UIAction actionWithTitle:@"刷新直播" image:[UIImage systemImageNamed:@"arrow.clockwise"] identifier:nil handler:^(__kindof UIAction *action){[weak retry];[weak refreshViewerCount];}],
+        [UIAction actionWithTitle:@"分享直播间" image:[UIImage systemImageNamed:@"square.and.arrow.up"] identifier:nil handler:^(__kindof UIAction *action){[weak shareRoom];}],
+        [UIAction actionWithTitle:@"打开官方直播间" image:[UIImage systemImageNamed:@"safari"] identifier:nil handler:^(__kindof UIAction *action){[weak openOfficialChat];}]
+    ]];
+}
+- (void)shareRoom {
+    NSURL *url=RoomURL(self.room);if(!url){DGToast(self,@"暂时没有可分享的直播地址");return;}
+    UIActivityViewController *share=[[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
+    share.popoverPresentationController.sourceView=_actionsButton;share.popoverPresentationController.sourceRect=_actionsButton.bounds;
+    [self presentViewController:share animated:YES completion:nil];
+}
+- (void)toggleMute:(UIButton *)button {
+    _muted=!_muted;_player.muted=_muted;
+    UIButtonConfiguration *style=button.configuration;style.title=_muted?@"恢复声音":@"静音";button.configuration=style;
+}
+- (void)toggleFit:(UIButton *)button {
+    _fitFill=!_fitFill;_video.videoGravity=_fitFill?AVLayerVideoGravityResizeAspectFill:AVLayerVideoGravityResizeAspect;
+    UIButtonConfiguration *style=button.configuration;style.title=_fitFill?@"恢复画面比例":@"撑满画面";button.configuration=style;
 }
 - (void)connectChat {
     NSURL *url=RoomURL(self.room);
@@ -383,7 +601,7 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     __weak DGLiveRoomPage *weak=self;
     handler.ready=^{
         DGLiveRoomPage *page=weak;if(!page)return;
-        page->_chatReady=YES;page->_chatWeb.alpha=1;page->_chatWeb.userInteractionEnabled=YES;page->_chatFallback.hidden=YES;
+        page->_chatReady=YES;page->_chatWeb.alpha=1;page->_chatWeb.userInteractionEnabled=YES;[page updatePanel];
     };
     [config.userContentController addScriptMessageHandler:handler contentWorld:world name:@"liveChatReady"];
     _chatWeb=[[WKWebView alloc]initWithFrame:CGRectZero configuration:config];
@@ -393,6 +611,7 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     _chatWeb.alpha=.01;_chatWeb.userInteractionEnabled=NO;
     [self.view insertSubview:_chatWeb belowSubview:_chatFallback];
     DGSessionPrepare(_chatWeb,NO,^{[weak loadOfficialChat:url];});
+    [self updatePanel];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,12*NSEC_PER_SEC),dispatch_get_main_queue(),^{
         DGLiveRoomPage *page=weak;if(page&&!page->_chatReady)[page chatUnavailable];
     });
@@ -401,7 +620,7 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     [_chatWeb loadRequest:[NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadRevalidatingCacheData timeoutInterval:12]];
 }
 - (void)chatUnavailable {
-    _chatReady=NO;_chatWeb.alpha=.01;_chatWeb.userInteractionEnabled=NO;_chatFallback.hidden=NO;
+    _chatReady=NO;_chatWeb.alpha=.01;_chatWeb.userInteractionEnabled=NO;_chatFallback.enabled=YES;[self updatePanel];
     [_chatFallback setTitle:@"公屏暂不可用 · 打开官方直播间" forState:UIControlStateNormal];
 }
 - (void)openOfficialChat {
@@ -424,7 +643,7 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     [_player close];_player=nil;
 }
 - (void)dealloc {
-    [_monitor invalidate];[_player close];
+    [_monitor invalidate];[_viewerTimer invalidate];[_player close];
     [NSNotificationCenter.defaultCenter removeObserver:self];
 }
 - (void)retry {
@@ -462,6 +681,7 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     NSString *source=_streams[_streamIndex++];
     DGConfigureVideoAudioSession();
     _player=[[DGVideoPlayer alloc]initWithAsset:Asset(source)];
+    _player.muted=_muted;
     _video.player=_player;
     __weak DGLiveRoomPage *layoutOwner=self;
     _video.presentationSizeChanged=^{[layoutOwner.view setNeedsLayout];};
@@ -485,9 +705,9 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
 }
 @end
 
-UIViewController *DGMakeLiveRoom(NSDictionary *room) {
+UIViewController *DGMakeLiveRoom(NSDictionary *room,DGBridge *bridge) {
     if(!RoomURL(room)&&!MediaURL(room[@"play"]).length)return nil;
-    DGLiveRoomPage *page=[DGLiveRoomPage new];page.room=room;return page;
+    DGLiveRoomPage *page=[DGLiveRoomPage new];page.room=room;page.bridge=bridge;return page;
 }
 BOOL DGIsLiveRoomPage(UIViewController *page) {return [page isKindOfClass:DGLiveRoomPage.class];}
 
@@ -716,6 +936,7 @@ BOOL DGIsLiveRoomPage(UIViewController *page) {return [page isKindOfClass:DGLive
         for(NSDictionary *room in Array(result[@"liveRooms"]))DGRememberLiveRoom(room);
         for(NSDictionary *person in Array(result[@"items"]))
             [page->_followedPeople addObject:@[Text(String(person[@"sec"])),Text(String(person[@"uid"]))]];
+        FollowedAuthors=page->_followedPeople.array;FollowedScope=scope;
         [page refreshFollowedStrip];
         NSString *next=Text(String(result[@"cursor"]));
         if(remaining>1&&next.length&&![next isEqualToString:cursor]&&[result[@"more"] boolValue])

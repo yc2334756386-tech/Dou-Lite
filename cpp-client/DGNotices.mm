@@ -7,24 +7,24 @@
 @property(nonatomic) NSInteger initialGroup;
 - (void)replyToNotice:(NSDictionary *)notice;
 @end
-@implementation DGNotices{UITableView *_table;UISegmentedControl *_filter;NSMutableArray *_items;douglass::CursorPage _page;UILabel *_empty;UIButton *_footer;BOOL _loading,_opening,_refreshTop;NSUInteger _generation;NSInteger _loadedGroup;}
+@implementation DGNotices{UITableView *_table;UISegmentedControl *_filter;NSMutableArray *_items;douglass::CursorPage _page;UILabel *_empty;UIButton *_footer;BOOL _loading,_opening;NSUInteger _generation;NSInteger _loadedGroup;}
 - (void)viewDidLoad{[super viewDidLoad];self.title=@"互动消息";DGStyleSurface(self.view,NO,1);_items=[NSMutableArray array];_filter=[[UISegmentedControl alloc]initWithItems:@[@"全部",@"评论",@"赞",@"@我",@"粉丝"]];_filter.selectedSegmentIndex=self.initialGroup;[_filter addTarget:self action:@selector(refresh) forControlEvents:UIControlEventValueChanged];[self.view addSubview:_filter];_table=[[UITableView alloc]initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];_table.backgroundColor=UIColor.clearColor;_table.dataSource=self;_table.delegate=self;_table.rowHeight=UITableViewAutomaticDimension;_table.estimatedRowHeight=104;[self.view addSubview:_table];_empty=Label(14,UIFontWeightRegular);_empty.textAlignment=NSTextAlignmentCenter;_empty.textColor=UIColor.secondaryLabelColor;_empty.numberOfLines=0;_table.backgroundView=_empty;_footer=[UIButton buttonWithType:UIButtonTypeSystem];_footer.frame=CGRectMake(0,0,320,60);[_footer addTarget:self action:@selector(load) forControlEvents:UIControlEventTouchUpInside];_table.tableFooterView=_footer;self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc]initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh target:self action:@selector(refresh)];[self restoreCache];[self load];}
 - (void)viewDidLayoutSubviews{[super viewDidLayoutSubviews];CGFloat top=self.view.safeAreaInsets.top;_filter.frame=CGRectMake(16,top+10,self.view.bounds.size.width-32,34);_table.frame=CGRectMake(0,top+52,self.view.bounds.size.width,self.view.bounds.size.height-top-52);}
 - (NSString *)cacheKey{return [NSString stringWithFormat:@"notices:%ld",(long)_filter.selectedSegmentIndex];}
 - (void)restoreCache{
- _loadedGroup=_filter.selectedSegmentIndex;_items=[DGMergeInboxRows(@[],Array(DGReadInboxCache([self cacheKey])[@"items"]),YES,300)mutableCopy];_refreshTop=YES;_page.reset();_empty.text=_items.count?@"":@"正在同步互动消息…";[_table reloadData];
+ _loadedGroup=_filter.selectedSegmentIndex;NSString *key=[self cacheKey];NSArray *previous=Array(DGReadInboxCache(key)[@"items"]);_items=[DGMergeNoticeRows(@[],previous,300) mutableCopy];if(![previous isEqual:_items])DGWriteInboxCache(key,@{@"items":_items.copy});_page.reset();_empty.text=_items.count?@"":@"正在同步互动消息…";[_table reloadData];
 }
-- (void)refresh{++_generation;_loading=NO;_page.reset();_refreshTop=YES;if(_loadedGroup!=_filter.selectedSegmentIndex)[self restoreCache];[self load];}
+- (void)refresh{++_generation;_loading=NO;_page.reset();if(_loadedGroup!=_filter.selectedSegmentIndex)[self restoreCache];[self load];}
 - (void)load{
  if(_loading||!_page.hasMore())return;_loading=YES;_footer.enabled=NO;[_footer setTitle:_items.count?@"正在检查新消息…":@"正在读取…" forState:UIControlStateNormal];
- NSUInteger generation=_generation;NSString *cursor=Text(_page.cursor()),*scope=DGCurrentFeedScope();BOOL refreshTop=_refreshTop;NSNumber *group=@[@700,@2,@3,@6,@401][_filter.selectedSegmentIndex];__weak DGNotices *weak=self;
+ NSUInteger generation=_generation;NSString *cursor=Text(_page.cursor()),*scope=DGCurrentFeedScope();NSNumber *group=@[@700,@2,@3,@6,@401][_filter.selectedSegmentIndex];__weak DGNotices *weak=self;
  [_bridge request:@"notices" parameters:@{@"group":group,@"cursor":cursor,@"markRead":@YES} completion:^(NSDictionary *result,NSString *error){
   DGNotices *self=weak;if(!self||generation!=self->_generation)return;self->_loading=NO;self->_footer.enabled=YES;if(![scope isEqual:DGCurrentFeedScope()])return;
   if(error){if(!self->_items.count)self->_empty.text=error;[self->_footer setTitle:@"更新失败，点此重试" forState:UIControlStateNormal];return;}
   DGInboxMarkNoticesRead(group.integerValue);
   NSArray *previous=self->_items.copy,*incoming=Array(result[@"items"]);
-  NSArray *merged=DGMergeInboxRows(previous,incoming,refreshTop,NSUIntegerMax);self->_items=merged.mutableCopy;
-  self->_refreshTop=NO;self->_page.accept(String(result[@"cursor"]),[result[@"more"] boolValue]);self->_empty.text=merged.count?@"":@"暂时没有互动消息";
+  NSArray *merged=DGMergeNoticeRows(previous,incoming,NSUIntegerMax);self->_items=merged.mutableCopy;
+  self->_page.accept(String(result[@"cursor"]),[result[@"more"] boolValue]);self->_empty.text=merged.count?@"":@"暂时没有互动消息";
   [self->_footer setTitle:self->_page.hasMore()?@"继续加载":@"已显示当前可读取的互动消息" forState:UIControlStateNormal];
   if(![previous isEqual:merged]){NSArray *cached=[merged subarrayWithRange:NSMakeRange(0,MIN((NSUInteger)300,merged.count))];DGWriteInboxCache([self cacheKey],@{@"items":cached});DGReloadInboxRows(self->_table,previous,merged);}
  }];

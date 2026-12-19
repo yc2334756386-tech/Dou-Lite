@@ -37,6 +37,29 @@ NSArray<NSDictionary *> *DGMergeInboxRows(NSArray *previous,NSArray *incoming,BO
  for(const auto &row:selected)[result addObject:(row.incoming?incoming:previous)[row.index]];
  return result;
 }
+NSArray<NSDictionary *> *DGMergeNoticeRows(NSArray *previous,NSArray *incoming,NSUInteger limit){
+ NSArray<NSDictionary *> *rows=DGMergeInboxRows(previous,incoming,YES,NSUIntegerMax);
+ rows=[rows sortedArrayWithOptions:NSSortStable usingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){
+  return [@(Number(b[@"time"])) compare:@(Number(a[@"time"]))];
+ }];
+ NSMutableSet *reactions=[NSMutableSet set];
+ NSMutableArray *result=[NSMutableArray array];
+ for(NSDictionary *row in rows){
+  if(result.count>=limit)break;
+  NSString *actor=Text(String(row[@"authorID"])),*comment=Text(String(row[@"commentID"])),*work=Text(String(row[@"workID"]));
+  NSString *uid=Text(String(row[@"actorUID"]));
+  if(!actor.length)actor=uid;
+  if(Number(row[@"type"])==41&&actor.length&&(comment.length||work.length)){
+   NSString *detail=comment.length?@"":Text(String(row[@"detail"]));
+   // Likes can arrive under a new notification ID after repeated sync.
+   NSArray *key=@[actor,work,comment,detail];
+   if([reactions containsObject:key])continue;
+   [reactions addObject:key];
+  }
+  [result addObject:row];
+ }
+ return result.copy;
+}
 void DGReloadInboxRows(UITableView *table,NSArray *previous,NSArray *next){
  if(previous.count!=next.count||[table numberOfRowsInSection:0]!=(NSInteger)previous.count){[table reloadData];return;}
  NSMutableArray *changed=[NSMutableArray array];

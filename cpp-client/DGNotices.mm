@@ -2,14 +2,51 @@
 #import "DGInboxCache.h"
 #import "DGFeedCache.h"
 #include "ListPolicy.hpp"
+@interface DGNoticeCell : UITableViewCell
+@property(nonatomic,readonly) DGImage *workCover;
+@property(nonatomic,readonly) UILabel *heading,*details;
+@property(nonatomic,copy) NSString *workID;
+- (void)setHasWork:(BOOL)hasWork;
+@end
+@implementation DGNoticeCell {
+ UIStackView *_row;
+}
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)identifier {
+ if((self=[super initWithStyle:style reuseIdentifier:identifier])){
+  DGStyleSurface(self,YES,1);
+  _workCover=[DGImage new];_workCover.maximumPixelSize=180;_workCover.contentMode=UIViewContentModeScaleAspectFill;
+  _workCover.backgroundColor=UIColor.tertiarySystemFillColor;_workCover.layer.cornerRadius=7;_workCover.clipsToBounds=YES;
+  _workCover.placeholderImage=[UIImage systemImageNamed:@"photo"];
+  NSLayoutConstraint *width=[_workCover.widthAnchor constraintEqualToConstant:42];width.priority=999;width.active=YES;
+  [_workCover.heightAnchor constraintEqualToConstant:56].active=YES;
+  _heading=Label(15,UIFontWeightSemibold);_heading.numberOfLines=2;
+  _details=Label(13,UIFontWeightRegular);_details.numberOfLines=0;_details.textColor=UIColor.secondaryLabelColor;
+  UIStackView *text=[[UIStackView alloc] initWithArrangedSubviews:@[_heading,_details]];
+  text.axis=UILayoutConstraintAxisVertical;text.spacing=3;
+  _row=[[UIStackView alloc] initWithArrangedSubviews:@[_workCover,text]];
+  _row.spacing=12;_row.alignment=UIStackViewAlignmentCenter;_row.translatesAutoresizingMaskIntoConstraints=NO;
+  [self.contentView addSubview:_row];
+  UILayoutGuide *margin=self.contentView.layoutMarginsGuide;
+  [NSLayoutConstraint activateConstraints:@[
+   [_row.leadingAnchor constraintEqualToAnchor:margin.leadingAnchor],
+   [_row.trailingAnchor constraintEqualToAnchor:margin.trailingAnchor],
+   [_row.topAnchor constraintEqualToAnchor:margin.topAnchor],
+   [_row.bottomAnchor constraintEqualToAnchor:margin.bottomAnchor]
+  ]];
+ }
+ return self;
+}
+- (void)setHasWork:(BOOL)hasWork {_workCover.hidden=!hasWork;}
+@end
 @interface DGNotices:UIViewController<UITableViewDataSource,UITableViewDelegate>
 @property(nonatomic,strong) DGBridge *bridge;
 @property(nonatomic) NSInteger initialGroup;
 - (void)replyToNotice:(NSDictionary *)notice;
 @end
-@implementation DGNotices{UITableView *_table;UISegmentedControl *_filter;NSMutableArray *_items;douglass::CursorPage _page;UILabel *_empty;UIButton *_footer;BOOL _loading,_opening;NSUInteger _generation;NSInteger _loadedGroup;}
+@implementation DGNotices{UITableView *_table;UISegmentedControl *_filter;NSMutableArray *_items;douglass::CursorPage _page;UILabel *_empty;UIButton *_footer;BOOL _loading,_opening;NSUInteger _generation;NSInteger _loadedGroup;NSMutableDictionary *_covers;NSMutableSet *_pendingCovers;NSMutableOrderedSet *_coverQueue;}
 - (void)viewDidLoad{[super viewDidLoad];self.title=@"互动消息";DGStyleSurface(self.view,NO,1);_items=[NSMutableArray array];_filter=[[UISegmentedControl alloc]initWithItems:@[@"全部",@"评论",@"赞",@"@我",@"粉丝"]];_filter.selectedSegmentIndex=self.initialGroup;[_filter addTarget:self action:@selector(refresh) forControlEvents:UIControlEventValueChanged];[self.view addSubview:_filter];_table=[[UITableView alloc]initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];_table.backgroundColor=UIColor.clearColor;_table.dataSource=self;_table.delegate=self;_table.rowHeight=UITableViewAutomaticDimension;_table.estimatedRowHeight=104;[self.view addSubview:_table];_empty=Label(14,UIFontWeightRegular);_empty.textAlignment=NSTextAlignmentCenter;_empty.textColor=UIColor.secondaryLabelColor;_empty.numberOfLines=0;_table.backgroundView=_empty;_footer=[UIButton buttonWithType:UIButtonTypeSystem];_footer.frame=CGRectMake(0,0,320,60);[_footer addTarget:self action:@selector(load) forControlEvents:UIControlEventTouchUpInside];_table.tableFooterView=_footer;self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc]initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh target:self action:@selector(refresh)];[self restoreCache];[self load];}
 - (void)viewDidLayoutSubviews{[super viewDidLayoutSubviews];CGFloat top=self.view.safeAreaInsets.top;_filter.frame=CGRectMake(16,top+10,self.view.bounds.size.width-32,34);_table.frame=CGRectMake(0,top+52,self.view.bounds.size.width,self.view.bounds.size.height-top-52);}
+- (void)viewDidAppear:(BOOL)animated {[super viewDidAppear:animated];[self loadNoticeCovers];}
 - (NSString *)cacheKey{return [NSString stringWithFormat:@"notices:%ld",(long)_filter.selectedSegmentIndex];}
 - (void)restoreCache{
  _loadedGroup=_filter.selectedSegmentIndex;NSString *key=[self cacheKey];NSArray *previous=Array(DGReadInboxCache(key)[@"items"]);_items=[DGMergeNoticeRows(@[],previous,300) mutableCopy];if(![previous isEqual:_items])DGWriteInboxCache(key,@{@"items":_items.copy});_page.reset();_empty.text=_items.count?@"":@"正在同步互动消息…";[_table reloadData];
@@ -32,21 +69,24 @@
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section{return _items.count;}
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
  NSDictionary *item=_items[path.row];
- UITableViewCell *cell=[[UITableViewCell alloc]initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
- DGStyleSurface(cell,YES,1);
- cell.textLabel.numberOfLines=2;cell.textLabel.font=[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
- cell.detailTextLabel.numberOfLines=0;cell.detailTextLabel.font=[UIFont systemFontOfSize:13];
- cell.detailTextLabel.textColor=UIColor.secondaryLabelColor;
- cell.textLabel.text=[NSString stringWithFormat:@"%@ · %@",Text(String(item[@"name"])),Text(String(item[@"action"]))];
+ DGNoticeCell *cell=[table dequeueReusableCellWithIdentifier:@"notice"]?:[[DGNoticeCell alloc]initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"notice"];
+ cell.accessoryView=nil;cell.accessoryType=UITableViewCellAccessoryNone;
+ cell.workID=Text(String(item[@"workID"]));[cell setHasWork:cell.workID.length>0];
+ NSString *cover=Text(String(item[@"cover"]));
+ if(!cover.length&&cell.workID.length)cover=Text(String(_covers[cell.workID]));
+ [cell.workCover remote:cover];
  static NSDateFormatter *format;
  static dispatch_once_t once;
  dispatch_once(&once,^{format=[NSDateFormatter new];format.dateFormat=@"yyyy-MM-dd HH:mm";});
  NSMutableArray *lines=[NSMutableArray array];
  NSString *detail=Text(String(item[@"detail"])),*quote=Text(String(item[@"quote"]));
- if(detail.length)[lines addObject:detail];
+ NSString *action=Text(String(item[@"action"]));
+ if([action isEqualToString:@"赞了你的作品"]&&[detail containsString:@"赞了你的弹幕"])action=@"赞了你的弹幕";
+ cell.heading.text=[NSString stringWithFormat:@"%@ · %@",Text(String(item[@"name"])),action];
+ if(detail.length&&![detail isEqualToString:action])[lines addObject:detail];
  if(quote.length)[lines addObject:[NSString stringWithFormat:@"原评论  %@",quote]];
  if(Number(item[@"time"])>0)[lines addObject:[format stringFromDate:[NSDate dateWithTimeIntervalSince1970:Number(item[@"time"])]]];
- cell.detailTextLabel.text=[lines componentsJoinedByString:@"\n"];
+ cell.details.text=[lines componentsJoinedByString:@"\n"];
  if(Number(item[@"type"])==31&&String(item[@"workID"]).size()&&String(item[@"commentID"]).size()){
   UIButton *reply=[UIButton buttonWithType:UIButtonTypeSystem];
   [reply setTitle:@"回复" forState:UIControlStateNormal];[reply sizeToFit];
@@ -55,6 +95,27 @@
   cell.accessoryView=reply;
  }else cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;
  return cell;
+}
+- (void)loadNoticeCovers {
+ if(_pendingCovers.count>=2||!_coverQueue.count||!self.viewIfLoaded.window)return;
+ NSString *work=_coverQueue.firstObject;[_coverQueue removeObjectAtIndex:0];
+ [_pendingCovers addObject:work];
+ NSString *scope=DGCurrentFeedScope();
+ __weak DGNotices *weak=self;
+ [_bridge request:@"detail" parameters:@{@"id":work,@"_backgroundSearch":@YES} completion:^(NSDictionary *result,NSString *error){
+  DGNotices *page=weak;if(!page)return;
+  [page->_pendingCovers removeObject:work];
+  if([scope isEqualToString:DGCurrentFeedScope()]){
+   NSDictionary *record=Array(result[@"items"]).firstObject;
+   NSString *cover=Text(String(record[@"cover"]));
+   if(!cover.length)cover=Text(String(Array(record[@"images"]).firstObject));
+   page->_covers[work]=cover;
+   if(cover.length){
+    for(DGNoticeCell *cell in page->_table.visibleCells)if([cell.workID isEqualToString:work])[cell.workCover remote:cover];
+   }
+  }
+  [page loadNoticeCovers];
+ }];
 }
 - (void)replyToNotice:(NSDictionary *)notice { [self replyToNotice:notice draft:@""]; }
 - (void)replyToNotice:(NSDictionary *)notice draft:(NSString *)draft {
@@ -104,7 +165,16 @@
   [self.navigationController pushViewController:player animated:YES];
  }];
 }
-- (void)tableView:(UITableView *)table willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)path{if(path.row+3>=(NSInteger)_items.count&&_page.hasMore()&&!_loading)[self load];}
+- (void)tableView:(UITableView *)table willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)path {
+ if(path.row>=(NSInteger)_items.count)return;
+ NSDictionary *item=_items[path.row];
+ NSString *work=Text(String(item[@"workID"]));
+ if(work.length&&!String(item[@"cover"]).size()&&!_covers[work]&&![_pendingCovers containsObject:work]){
+  if(!_covers){_covers=[NSMutableDictionary dictionary];_pendingCovers=[NSMutableSet set];_coverQueue=[NSMutableOrderedSet orderedSet];}
+  [_coverQueue addObject:work];[self loadNoticeCovers];
+ }
+ if(path.row+3>=(NSInteger)_items.count&&_page.hasMore()&&!_loading)[self load];
+}
 @end
 UIViewController *DGMakeNotices(DGBridge *bridge){DGNotices *view=[DGNotices new];view.bridge=bridge;return view;}
 

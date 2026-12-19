@@ -32,6 +32,27 @@ if [ ! -f "$TZ_SOURCE/TZImagePickerController.m" ]; then
   shasum -a 256 -c <(printf 'b46632f7cc2efbc6b618d2d84be91185314d4b554c19b3b3f8689295e5717d2c  %s\n' "$TZ_ARCHIVE")
   tar -xzf "$TZ_ARCHIVE" -C "$OUTPUT"
 fi
+# Position the grid once its final layout is available, before showing the cells.
+python3 - "$TZ_SOURCE/TZPhotoPickerController.m" <<'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+source = path.read_text(encoding="utf-8")
+start = source.index("- (void)prepareScrollCollectionViewToBottom {")
+end = source.index("- (void)scrollCollectionViewToBottom {", start)
+source = source[:start] + """- (void)prepareScrollCollectionViewToBottom {
+    if (_shouldScrollToBottom && _models.count > 0) {
+        [self.view setNeedsLayout];
+        [self.view layoutIfNeeded];
+        [_collectionView layoutIfNeeded];
+        [self scrollCollectionViewToBottom];
+    } else {
+        _collectionView.hidden = NO;
+    }
+}
+
+""" + source[end:]
+path.write_text(source, encoding="utf-8")
+PY
 ditto "$TZ_ROOT/TZImagePickerController/Resources/TZImagePickerController.bundle" "$APP/TZImagePickerController.bundle"
 cp "$TZ_ROOT/LICENSE" "$APP/TZImagePickerController-LICENSE.txt"
 cp "$TZ_ROOT/TZImagePickerControllerFramework/PrivacyInfo.xcprivacy" "$APP/TZImagePickerController.bundle/PrivacyInfo.xcprivacy"
@@ -67,6 +88,7 @@ cp "$CLIENT/current-changelog.md" "$APP/current-changelog.md"
 cp "$CLIENT/Assets/IconOriginal.png" "$APP/DouLitePreview.png"
 cp "$CLIENT/bridge.js" "$APP/bridge.js"
 cp "$CLIENT/messages.js" "$APP/messages.js"
+cp "$CLIENT/live-chat.js" "$APP/live-chat.js"
 cp "$CLIENT/music-page.js" "$APP/music-page.js"
 cp "$CLIENT/search-page.js" "$APP/search-page.js"
 rm -f "$APP/verification-watch.js"

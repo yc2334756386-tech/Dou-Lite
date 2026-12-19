@@ -56,6 +56,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     UIVisualEffectView *_recommendRefreshGlass;
     UIRefreshControl *_pull;
     DGComments *_comments,*_retainedComments;NSString *_retainedCommentWorkID;
+    CGFloat _replyPanelHeight;
     UITapGestureRecognizer *_outsideCommentTap;
     UIScreenEdgePanGestureRecognizer *_commentLeftBack;
     UIView *_commentHost;CADisplayLink *_commentVideoClock;CGFloat _commentDragOffset,_commentDragStart;BOOL _layingOutCommentOpen,_commentDragging;
@@ -281,7 +282,10 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  _workScene.center=CGPointMake(CGRectGetMidX(self.view.bounds),CGRectGetMidY(self.view.bounds));
  if(!CGSizeEqualToSize(_collection.bounds.size,size)){_relayout=YES;_collection.bounds=(CGRect){_collection.bounds.origin,size};_collection.center=CGPointMake(size.width/2,size.height/2);[_collection.collectionViewLayout invalidateLayout];[_collection layoutIfNeeded];[_collection setContentOffset:CGPointMake(0,MAX(0,_current)*size.height) animated:NO];_relayout=NO;}
  if(_showingMessages)_messageChannel.view.frame=CGRectMake(0,top+62,size.width,MAX(0,size.height-top-62));_messageRefreshGlass.frame=CGRectMake(size.width-54,top+12,40,40);
- CGFloat panel=_comments?MAX(0,MIN(size.height*.64,size.height-top-150)):0;CGFloat media=size.height-panel;
+ const CGFloat normalPanel=MAX(0,MIN(size.height*.64,size.height-top-150));
+ const CGFloat replyPanel=MIN(_replyPanelHeight,MAX(0,size.height-top-64));
+ const CGFloat panel=_comments?MAX(normalPanel,replyPanel):0;
+ CGFloat media=size.height-panel;
  _commentHost.bounds=CGRectMake(0,0,size.width,MAX(0,panel));_commentHost.center=CGPointMake(size.width/2,media+MAX(0,panel)/2);
  _comments.view.bounds=_commentHost.bounds;
  _comments.view.center=CGPointMake(size.width/2,MAX(0,panel)/2);
@@ -1296,6 +1300,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 - (void)showComments:(NSString *)workID {
  if(_comments){[self closeComments];return;}
  _closingComments=NO;
+ _replyPanelHeight=0;
  if(!_outsideCommentTap){
   _outsideCommentTap=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(tapAboveComments)];
   _outsideCommentTap.delegate=self;
@@ -1327,6 +1332,12 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  }
  __weak DGFeed *weak=self;
  _comments.closeAction=^{[weak closeComments];};
+ _comments.replyHeightChanged=^(CGFloat height){
+  DGFeed *feed=weak;
+  if(!feed||feed->_closingComments||!feed->_comments)return;
+  feed->_replyPanelHeight=height;
+  [feed.view setNeedsLayout];
+ };
  _comments.dragAction=^(CGFloat offset,DGCommentDragPhase phase){[weak commentDragged:offset phase:phase];};
  _comments.profileAction=^(NSString *sec,NSString *name,UIView *source){
   DGFeed *self=weak;if(!self)return;
@@ -1470,6 +1481,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   [self->_comments.view removeFromSuperview];
   [self->_comments removeFromParentViewController];
   self->_comments=nil;
+  self->_replyPanelHeight=0;
   [panel removeFromSuperview];
   self->_commentHost=nil;
   self->_collection.scrollEnabled=YES;

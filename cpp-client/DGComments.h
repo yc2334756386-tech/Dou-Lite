@@ -3,8 +3,7 @@
 typedef NS_ENUM(NSInteger,DGCommentDragPhase) {
     DGCommentDragBegan, DGCommentDragChanged, DGCommentDragDismissed, DGCommentDragCancelled
 };
-// Fixed-height child panel. The owner supplies its frame and close action;
-// opening comments does not alter playback or introduce sheet detents.
+// The feed owns the panel frame and can make more room for the reply target.
 @interface DGComments : UIViewController
 @property(nonatomic,copy) NSString *coverURL;
 @property(nonatomic) NSInteger expectedCount;
@@ -12,6 +11,7 @@ typedef NS_ENUM(NSInteger,DGCommentDragPhase) {
 @property(nonatomic,copy) void (^closeAction)(void);
 @property(nonatomic,copy) void (^profileAction)(NSString *sec,NSString *name,UIView *source);
 @property(nonatomic,copy) void (^dragAction)(CGFloat offset,DGCommentDragPhase phase);
+@property(nonatomic,copy) void (^replyHeightChanged)(CGFloat height);
 - (instancetype)initWithBridge:(DGBridge *)bridge work:(NSString *)work parent:(NSString *)parent;
 - (void)setWorkAuthorID:(NSString *)sec uid:(NSString *)uid;
 - (void)focusComment:(NSString *)identifier parent:(NSString *)parent;

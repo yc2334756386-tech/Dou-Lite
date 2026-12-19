@@ -661,11 +661,12 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     NSMutableArray *sizes=[NSMutableArray array];
     for(NSNumber *size in @[@14,@17,@21]){
         NSString *title=size.integerValue==14?@"小字号":size.integerValue==17?@"标准字号":@"大字号";
-        [sizes addObject:[UIAction actionWithTitle:title image:nil identifier:nil discoverabilityTitle:nil attributes:0
-            state:_danmakuSize==size.doubleValue?UIMenuElementStateOn:UIMenuElementStateOff handler:^(__kindof UIAction *action){
-                DGLiveRoomPage *page=weak;if(!page)return;
-                page->_danmakuSize=size.doubleValue;[page configurePlaybackControls];
-            }]];
+        UIAction *option=[UIAction actionWithTitle:title image:nil identifier:nil handler:^(__kindof UIAction *action){
+            DGLiveRoomPage *page=weak;if(!page)return;
+            page->_danmakuSize=size.doubleValue;[page configurePlaybackControls];
+        }];
+        option.state=_danmakuSize==size.doubleValue?UIMenuElementStateOn:UIMenuElementStateOff;
+        [sizes addObject:option];
     }
     _danmakuOptions.menu=[UIMenu menuWithTitle:@"弹幕字号" children:sizes];
 }

@@ -1,25 +1,38 @@
-<p align="center"><img src="docs/brand/icon.png" width="80" alt="抖音极简版图标"></p>
+<p align="center"><img src="docs/brand/icon.png" width="88" alt="Dou Lite 图标"></p>
 
-<h1 align="center">抖音极简版 · DouGlass</h1>
+<h1 align="center">Dou Lite</h1>
 
 <p align="center">在 iPhone 和 iPad 上刷视频、同屏读评论，也能搜回以前收藏的作品。</p>
 
-<p align="center"><a href="https://github.com/yc2334756386-tech/DouGlass/releases/download/v0.22.5/DouGlass-0.22.5-unsigned.ipa"><strong>下载 0.22.5 未签名 IPA</strong></a> · <a href="https://github.com/yc2334756386-tech/DouGlass/releases/tag/v0.22.5">发行说明与校验文件</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="PRIVACY.md">隐私说明</a></p>
+<p align="center"><a href="https://github.com/yc2334756386-tech/DouGlass/releases/download/v0.23.8/DouGlass-0.23.8-unsigned.ipa"><strong>下载 0.23.8 未签名 IPA</strong></a> · <a href="https://yuyunapi.online/downloads/v0.23.8/DouGlass-0.23.8-unsigned.ipa">镜像下载</a> · <a href="https://github.com/yc2334756386-tech/DouGlass/releases/tag/v0.23.8">发行说明与校验文件</a> · <a href="CHANGELOG.md">完整更新日志</a> · <a href="PRIVACY.md">隐私说明</a></p>
 
-DouGlass 是基于 [DouDuo](https://github.com/81199000/DouDuo) 独立维护的 iOS 和 iPadOS 客户端，保留推荐、关注、搜索、点赞和收藏。安装需要 iOS 或 iPadOS 18 及以上，系统液态玻璃需要 26 及以上。
+Dou Lite 是基于 [DouDuo](https://github.com/81199000/DouDuo) 独立维护的 iOS 和 iPadOS 客户端，保留推荐、关注、搜索、点赞和收藏。安装需要 iOS 或 iPadOS 18 及以上，系统液态玻璃需要 26 及以上。
 
-## 0.22.5 更新
+## 0.23.8 更新日志
+
+- 优化作品缓存逻辑，提前准备后续作品，减少连续浏览时的等待。
+- 新增发表评论、回复、评论点赞和发送弹幕等互动功能。
+- 评论和回复正文支持自定义字体、字号和颜色。
+- 提高搜索结果页首屏的用户匹配准确度。
+- 「更多设置」新增右侧侧滑返回。
+- **私信**修复退出后再次打开同一会话偶尔失败的问题。
+
+## 0.22.6 更新日志
+
+### 播放与画质
 
 - **修复变速卡顿。** 作品播放由 iOS 原生播放器切换到 **SGPlayer**，解决长按加速、调整倍速和松手恢复时的音画顿挫。
 - **上滑无级变速。** 长按后上滑，倍速随手指移动线性变化，松手恢复原速。
 - **改善画质与音质。** 实际试用中，可感受到换用 SGPlayer 后画面细节和声音表现的改善。
 - 更多设置已移除画中画。
 
+### 推荐与交互
+
 - 优化首页推荐排序，推荐结果更接近官方客户端的体验。
 - 优化页面过渡和作品切换动画，提升整体流畅度与稳定性。
 - 公告与版本状态自动同步。「更多设置」的关于区可查看当前版本的更新日志。
 
-[0.22.5 发行说明与下载](https://github.com/yc2334756386-tech/DouGlass/releases/tag/v0.22.5)
+- **修复推荐页持续加载和补货逻辑。** 提前请求下一批作品，遇到空批次或网络波动时自动重试，减少刷到底后的等待。
 
 ## 界面预览
 
@@ -44,7 +57,7 @@ DouGlass 是基于 [DouDuo](https://github.com/81199000/DouDuo) 独立维护的 
 
 打开评论时，视频或图文缩到上方，保持原来的播放或暂停状态。点「展开回复」可在原评论下阅读后续对话，收起再打开会回到上次的阅读位置。
 
-可以查看回复对象，点可识别的 @ 名字进入用户主页。评论里的图片、表情包和 GIF 可在应用内预览或保存。评论区背景可选纯色或毛玻璃。
+可以查看回复对象，点可识别的 @ 名字进入用户主页。评论里的图片和 GIF 可预览或保存。点表情可回复，长按可保存。评论区背景可选纯色或毛玻璃。
 
 ## 搜索、收藏与图文实况
 
@@ -60,12 +73,12 @@ DouGlass 是基于 [DouDuo](https://github.com/81199000/DouDuo) 独立维护的 
 
 ## 下载与安装
 
-1. 下载 `DouGlass-0.22.5-unsigned.ipa`，可用同页的 `SHA256.txt` 校验文件。 [0.22.5 发行页](https://github.com/yc2334756386-tech/DouGlass/releases/tag/v0.22.5)
+1. 下载 `DouGlass-0.23.8-unsigned.ipa`，可用同页的 `SHA256.txt` 校验文件。 [0.23.8 发行页](https://github.com/yc2334756386-tech/DouGlass/releases/tag/v0.23.8)
 2. 使用适合自己设备的签名方式安装。IPA 为 arm64 未签名包。
 3. 需要账号的功能请在应用内打开的抖音官方页面完成登录和验证。
 
 ## 源码与许可
 
-项目使用 C++20 实现播放策略、搜索索引和交互逻辑，并通过 Objective-C++ 接入 iOS 系统框架。 [0.22.5 源码](https://github.com/yc2334756386-tech/DouGlass/tree/v0.22.5)
+项目使用 C++20 实现播放策略、搜索索引和交互逻辑，并通过 Objective-C++ 接入 iOS 系统框架。 [0.23.8 源码](https://github.com/yc2334756386-tech/DouGlass/tree/v0.23.8)
 
-DouGlass 基于 DouDuo 的 MIT 版本独立维护，与抖音无隶属关系。 [上游项目](https://github.com/81199000/DouDuo) · [LICENSE](LICENSE) · [NOTICE](NOTICE.md)
+Dou Lite 基于 DouDuo 的 MIT 版本独立维护，与抖音无隶属关系。 [上游项目](https://github.com/81199000/DouDuo) · [LICENSE](LICENSE) · [NOTICE](NOTICE.md)

@@ -262,15 +262,17 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
 }
 
 @interface DGLiveChatHandler : NSObject <WKScriptMessageHandler>
-@property(nonatomic,copy) dispatch_block_t ready;
+@property(nonatomic,copy) void (^message)(NSDictionary *);
 @end
 @implementation DGLiveChatHandler
 - (void)userContentController:(WKUserContentController *)userContentController didReceiveScriptMessage:(WKScriptMessage *)message {
-    if(message.frameInfo.mainFrame&&[message.frameInfo.securityOrigin.host isEqualToString:LiveHost]&&self.ready)self.ready();
+    if(message.frameInfo.mainFrame&&[message.frameInfo.securityOrigin.protocol isEqualToString:@"https"]&&
+       [message.frameInfo.securityOrigin.host isEqualToString:LiveHost]&&self.message)
+        self.message(Dictionary(message.body));
 }
 @end
 
-@interface DGLiveRoomPage : UIViewController <WKNavigationDelegate,DGInPageBack>
+@interface DGLiveRoomPage : UIViewController <WKNavigationDelegate,DGInPageBack,UITableViewDataSource,UITableViewDelegate>
 @property(nonatomic,copy) NSDictionary *room;
 @property(nonatomic,strong) DGBridge *bridge;
 @end
@@ -280,12 +282,19 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     DGImage *_poster;
     DGImage *_hostAvatar;
     UILabel *_caption,*_status,*_viewerCount,*_hostName,*_platform;
-    UIView *_videoSurface,*_headerLine,*_tabsLine,*_tabUnderline;
+    UIView *_videoSurface,*_headerLine,*_tabsLine,*_tabUnderline,*_videoChrome,*_danmakuOverlay;
+    CAGradientLayer *_controlsGradient;
     UIButton *_closeButton,*_chatFallback,*_followButton,*_actionsButton;
+    UIButton *_pauseButton,*_fullscreenButton,*_danmakuButton,*_danmakuOptions;
     NSArray<UIButton *> *_tabs;
     UIStackView *_tools,*_following;
     UIScrollView *_followingScroll;
     NSArray<NSDictionary *> *_followingPanelRooms;
+    UITableView *_chatList;
+    UILabel *_chatState;
+    NSMutableArray<NSDictionary *> *_chatRows;
+    CFTimeInterval _lastDanmakuAt;
+    NSUInteger _danmakuLane;
     WKWebView *_chatWeb;
     UIActivityIndicatorView *_spinner;
     NSTimer *_monitor,*_viewerTimer;
@@ -293,7 +302,10 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     NSUInteger _streamIndex,_revision,_followRevision;
     CFTimeInterval _attemptAt;
     NSInteger _selectedPanel;
-    BOOL _visible,_refreshed,_chatReady,_navWasHidden,_followingHost,_followBusy,_muted,_fitFill,_keyboardVisible;
+    BOOL _visible,_refreshed,_chatReady,_chatComposer,_navWasHidden,_followingHost,_followBusy,_muted,_fitFill,_keyboardVisible;
+    BOOL _paused,_fullscreen,_showDanmaku,_returnedFromLandscape;
+    UIInterfaceOrientation _roomOrientation;
+    CGFloat _danmakuSize;
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -306,6 +318,24 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     [_poster remote:Text(String(self.room[@"cover"]))];[_videoSurface addSubview:_poster];
     _video=[DGVideoLayer layer];_video.videoGravity=AVLayerVideoGravityResizeAspect;
     [_videoSurface.layer insertSublayer:_video above:_poster.layer];
+    _danmakuOverlay=[UIView new];_danmakuOverlay.userInteractionEnabled=NO;_danmakuOverlay.clipsToBounds=YES;
+    [_videoSurface addSubview:_danmakuOverlay];
+    _showDanmaku=YES;_danmakuSize=17;
+    _videoChrome=[UIView new];
+    _controlsGradient=[CAGradientLayer layer];
+    _controlsGradient.colors=@[(id)UIColor.clearColor.CGColor,(id)[UIColor colorWithWhite:0 alpha:.62].CGColor];
+    [_videoChrome.layer addSublayer:_controlsGradient];
+    _danmakuButton=Symbol(@"text.bubble",self,@selector(toggleDanmaku));
+    _danmakuOptions=[UIButton buttonWithType:UIButtonTypeSystem];
+    [_danmakuOptions setImage:[UIImage systemImageNamed:@"slider.horizontal.3"] forState:UIControlStateNormal];
+    _danmakuOptions.showsMenuAsPrimaryAction=YES;_danmakuOptions.accessibilityLabel=@"弹幕设置";
+    _pauseButton=Symbol(@"pause.fill",self,@selector(togglePause));
+    _fullscreenButton=Symbol(@"arrow.up.left.and.arrow.down.right",self,@selector(toggleFullscreen));
+    for(UIButton *button in @[_danmakuButton,_danmakuOptions,_pauseButton,_fullscreenButton]){
+        button.tintColor=UIColor.whiteColor;[_videoChrome addSubview:button];
+    }
+    [_videoSurface addSubview:_videoChrome];
+    [self configurePlaybackControls];
     _caption=Label(17,UIFontWeightSemibold);_caption.text=self.title;_caption.textAlignment=NSTextAlignmentCenter;
     _caption.lineBreakMode=NSLineBreakByTruncatingTail;
     _status=Label(14,UIFontWeightMedium);_status.textColor=UIColor.whiteColor;_status.textAlignment=NSTextAlignmentCenter;_status.numberOfLines=2;
@@ -336,6 +366,15 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
         [self.view addSubview:tab];[tabs addObject:tab];
     }
     _tabs=tabs.copy;
+    _chatRows=[NSMutableArray array];
+    _chatList=[[UITableView alloc]initWithFrame:CGRectZero style:UITableViewStylePlain];_chatList.backgroundColor=UIColor.clearColor;
+    _chatList.separatorStyle=UITableViewCellSeparatorStyleNone;_chatList.rowHeight=UITableViewAutomaticDimension;
+    _chatList.estimatedRowHeight=29;_chatList.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
+    _chatList.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;_chatList.dataSource=self;_chatList.delegate=self;
+    _chatList.allowsSelection=NO;_chatList.showsVerticalScrollIndicator=NO;
+    [_chatList registerClass:UITableViewCell.class forCellReuseIdentifier:@"live-message"];
+    _chatState=Label(13,UIFontWeightRegular);_chatState.textAlignment=NSTextAlignmentCenter;_chatState.textColor=UIColor.secondaryLabelColor;
+    _chatState.text=@"正在连接公屏…";_chatList.backgroundView=_chatState;
     _chatFallback=[UIButton buttonWithType:UIButtonTypeSystem];
     [_chatFallback setTitle:@"正在连接公屏…" forState:UIControlStateNormal];
     _chatFallback.tintColor=LiveActionColor();_chatFallback.layer.cornerRadius=19;
@@ -364,7 +403,7 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
         [retry.leadingAnchor constraintEqualToAnchor:_status.leadingAnchor],[retry.trailingAnchor constraintEqualToAnchor:_status.trailingAnchor],
         [retry.topAnchor constraintEqualToAnchor:_status.topAnchor],[retry.bottomAnchor constraintEqualToAnchor:_status.bottomAnchor]
     ]];
-    for(UIView *view in @[_caption,_closeButton,_actionsButton,_hostAvatar,_hostName,_platform,_followButton,_viewerCount,_headerLine,_tabsLine,_tabUnderline,_tools,_followingScroll,_chatFallback])
+    for(UIView *view in @[_caption,_closeButton,_actionsButton,_hostAvatar,_hostName,_platform,_followButton,_viewerCount,_headerLine,_tabsLine,_tabUnderline,_tools,_followingScroll,_chatList,_chatFallback])
         [self.view addSubview:view];
     [self updateViewerCount:self.room];[self updateFollowButton];[self configureActions];[self updatePanel];
     [self connectChat];[self readFollowState];
@@ -387,6 +426,11 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     const CGFloat width=CGRectGetWidth(bounds),height=CGRectGetHeight(bounds);
     const CGFloat top=self.view.safeAreaInsets.top,left=self.view.safeAreaInsets.left,right=self.view.safeAreaInsets.right;
     const CGFloat content=MAX(0,width-left-right);
+    if(_fullscreen){
+        _videoSurface.frame=bounds;
+        [self layoutPlaybackSurface];
+        return;
+    }
     _closeButton.frame=CGRectMake(left+8,top+5,40,44);
     _actionsButton.frame=CGRectMake(width-right-48,top+5,40,44);
     _caption.frame=CGRectMake(left+55,top+5,MAX(0,content-110),44);
@@ -395,9 +439,7 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     const BOOL keyboard=keyboardTop<height-self.view.safeAreaInsets.bottom-4;
     const CGFloat stageHeight=keyboard?MAX(80,MIN(width*9./16.,bottom-top-220)):MIN(width*9./16.,height*.42);
     _videoSurface.frame=CGRectMake(0,top+52,width,stageHeight);
-    _poster.frame=_videoSurface.bounds;_video.frame=_videoSurface.bounds;
-    _spinner.center=CGPointMake(width/2,stageHeight/2-20);
-    _status.frame=CGRectMake(24,MAX(4,stageHeight/2),MAX(0,width-48),50);
+    [self layoutPlaybackSurface];
     const CGFloat profile=CGRectGetMaxY(_videoSurface.frame);
     _hostAvatar.frame=CGRectMake(left+12,profile+10,46,46);
     const CGFloat nameX=left+70;
@@ -413,9 +455,26 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     _tabUnderline.frame=CGRectMake(left+_selectedPanel*tabWidth,tabsTop+41,tabWidth,2);
     const CGFloat chatTop=tabsTop+44;
     CGRect panel=CGRectMake(left,chatTop,content,MAX(0,bottom-chatTop));
-    _chatWeb.frame=_followingScroll.frame=panel;
+    _followingScroll.frame=panel;
+    const CGFloat composerY=MAX(chatTop,bottom-45);
+    _chatList.frame=CGRectMake(left,chatTop,content,MAX(0,composerY-chatTop));
+    _chatWeb.frame=CGRectMake(left+12,composerY,MAX(0,content-24),43);
     _tools.frame=CGRectMake(left,chatTop+5,content,MAX(0,MIN(184,bottom-chatTop-5)));
     _chatFallback.frame=CGRectMake(left+12,MAX(chatTop,bottom-46),MAX(0,content-24),40);
+}
+- (void)layoutPlaybackSurface {
+    const CGRect stage=_videoSurface.bounds;
+    const CGFloat width=CGRectGetWidth(stage),height=CGRectGetHeight(stage);
+    _poster.frame=stage;_video.frame=stage;_danmakuOverlay.frame=stage;
+    _spinner.center=CGPointMake(width/2,height/2-20);
+    _status.frame=CGRectMake(24,MAX(4,height/2),MAX(0,width-48),50);
+    const UIEdgeInsets safe=_fullscreen?self.view.safeAreaInsets:UIEdgeInsetsZero;
+    _videoChrome.frame=CGRectMake(0,MAX(0,height-52-safe.bottom),width,52+safe.bottom);
+    _controlsGradient.frame=_videoChrome.bounds;
+    _danmakuButton.frame=CGRectMake(safe.left+5,7,40,40);
+    _danmakuOptions.frame=CGRectMake(safe.left+48,7,40,40);
+    _pauseButton.frame=CGRectMake(width/2-20,7,40,40);
+    _fullscreenButton.frame=CGRectMake(width-safe.right-46,7,40,40);
 }
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];_navWasHidden=self.navigationController.navigationBarHidden;
@@ -428,6 +487,7 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     [super viewWillDisappear:animated];_visible=NO;[self stop];
     _keyboardVisible=NO;
     [_viewerTimer invalidate];_viewerTimer=nil;
+    if(_fullscreen&&(self.isMovingFromParentViewController||self.navigationController.isBeingDismissed))[self leaveFullscreen];
     [self.navigationController setNavigationBarHidden:_navWasHidden animated:animated];
 }
 - (void)becameInactive {[_viewerTimer invalidate];_viewerTimer=nil;[self stop];}
@@ -445,10 +505,12 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
                      animations:^{[self.view layoutIfNeeded];} completion:nil];
 }
 - (BOOL)dgHasPreviousPage {
+    if(_fullscreen)return YES;
     if(!_visible||_selectedPanel!=0)return NO;
     return _keyboardVisible||CGRectGetMinY(self.view.keyboardLayoutGuide.layoutFrame)<CGRectGetHeight(self.view.bounds)-self.view.safeAreaInsets.bottom-8;
 }
 - (BOOL)dgHandleBackGesture {
+    if(_fullscreen){[self leaveFullscreen];return YES;}
     if(![self dgHasPreviousPage])return NO;
     [self.view endEditing:YES];
     return YES;
@@ -492,7 +554,7 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
 }
 - (void)updatePanel {
     const BOOL chat=_selectedPanel==0;
-    _chatWeb.hidden=!chat;_chatFallback.hidden=!chat||_chatReady;
+    _chatList.hidden=!chat;_chatWeb.hidden=!chat;_chatFallback.hidden=!chat||_chatComposer;
     _followingScroll.hidden=_selectedPanel!=1;_tools.hidden=_selectedPanel!=2;
     for(UIButton *tab in _tabs){
         const BOOL selected=tab.tag==_selectedPanel;
@@ -588,6 +650,128 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     _fitFill=!_fitFill;_video.videoGravity=_fitFill?AVLayerVideoGravityResizeAspectFill:AVLayerVideoGravityResizeAspect;
     UIButtonConfiguration *style=button.configuration;style.title=_fitFill?@"恢复画面比例":@"撑满画面";button.configuration=style;
 }
+- (void)configurePlaybackControls {
+    [_pauseButton setImage:[UIImage systemImageNamed:_paused?@"play.fill":@"pause.fill"] forState:UIControlStateNormal];
+    _pauseButton.accessibilityLabel=_paused?@"继续播放":@"暂停直播";
+    [_fullscreenButton setImage:[UIImage systemImageNamed:_fullscreen?@"arrow.down.right.and.arrow.up.left":@"arrow.up.left.and.arrow.down.right"] forState:UIControlStateNormal];
+    _fullscreenButton.accessibilityLabel=_fullscreen?@"退出横屏":@"横屏全屏";
+    [_danmakuButton setImage:[UIImage systemImageNamed:_showDanmaku?@"text.bubble.fill":@"text.bubble"] forState:UIControlStateNormal];
+    _danmakuButton.accessibilityLabel=_showDanmaku?@"关闭画面弹幕":@"开启画面弹幕";
+    __weak DGLiveRoomPage *weak=self;
+    NSMutableArray *sizes=[NSMutableArray array];
+    for(NSNumber *size in @[@14,@17,@21]){
+        NSString *title=size.integerValue==14?@"小字号":size.integerValue==17?@"标准字号":@"大字号";
+        [sizes addObject:[UIAction actionWithTitle:title image:nil identifier:nil discoverabilityTitle:nil attributes:0
+            state:_danmakuSize==size.doubleValue?UIMenuElementStateOn:UIMenuElementStateOff handler:^(__kindof UIAction *action){
+                DGLiveRoomPage *page=weak;if(!page)return;
+                page->_danmakuSize=size.doubleValue;[page configurePlaybackControls];
+            }]];
+    }
+    _danmakuOptions.menu=[UIMenu menuWithTitle:@"弹幕字号" children:sizes];
+}
+- (void)togglePause {
+    _paused=!_paused;
+    if(_paused){[_player pause];[_danmakuOverlay.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];}
+    else {
+        if(_player.status==AVPlayerItemStatusFailed||!_player)[self retry];
+        else [_player playImmediatelyAtRate:1];
+        _attemptAt=CACurrentMediaTime();
+    }
+    [self configurePlaybackControls];
+}
+- (void)toggleDanmaku {
+    _showDanmaku=!_showDanmaku;
+    if(!_showDanmaku)[_danmakuOverlay.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
+    [self configurePlaybackControls];
+}
+- (void)requestRoomOrientation:(UIInterfaceOrientationMask)orientation {
+    UIWindowScene *scene=self.view.window.windowScene;
+    if(!scene)return;
+    [self setNeedsUpdateOfSupportedInterfaceOrientations];
+    [self.navigationController setNeedsUpdateOfSupportedInterfaceOrientations];
+    UIWindowSceneGeometryPreferencesIOS *target=[[UIWindowSceneGeometryPreferencesIOS alloc]initWithInterfaceOrientations:orientation];
+    [scene requestGeometryUpdateWithPreferences:target errorHandler:^(NSError *error){
+        DGDiagnostic(@"live.orientation",error.localizedDescription);
+    }];
+}
+- (void)toggleFullscreen {
+    if(_fullscreen){[self leaveFullscreen];return;}
+    [self.view endEditing:YES];
+    _roomOrientation=self.view.window.windowScene.interfaceOrientation;
+    _returnedFromLandscape=!UIInterfaceOrientationIsLandscape(_roomOrientation);
+    _fullscreen=YES;[self configurePlaybackControls];
+    [self.view bringSubviewToFront:_videoSurface];[self.view setNeedsLayout];
+    [self setNeedsStatusBarAppearanceUpdate];
+    if(_returnedFromLandscape)[self requestRoomOrientation:UIInterfaceOrientationMaskLandscapeRight];
+}
+- (void)leaveFullscreen {
+    _fullscreen=NO;[self configurePlaybackControls];
+    [self.view sendSubviewToBack:_videoSurface];[self.view setNeedsLayout];
+    [self setNeedsStatusBarAppearanceUpdate];
+    if(_returnedFromLandscape)
+        [self requestRoomOrientation:(_roomOrientation==UIInterfaceOrientationPortraitUpsideDown?UIInterfaceOrientationMaskPortraitUpsideDown:UIInterfaceOrientationMaskPortrait)];
+    _returnedFromLandscape=NO;
+}
+- (BOOL)prefersStatusBarHidden {return _fullscreen;}
+- (void)appendLiveChat:(NSArray *)rows {
+    if(!rows.count)return;
+    const CGFloat distance=_chatList.contentSize.height-CGRectGetHeight(_chatList.bounds)-_chatList.contentOffset.y;
+    const BOOL followTail=distance<64&&!_chatList.dragging&&!_chatList.decelerating;
+    NSMutableArray *incoming=[NSMutableArray arrayWithCapacity:MIN(rows.count,48)];
+    for(id raw in rows){
+        NSDictionary *row=Dictionary(raw);
+        NSString *name=[row[@"author"] isKindOfClass:NSString.class]?row[@"author"]:@"";
+        NSString *text=[row[@"text"] isKindOfClass:NSString.class]?row[@"text"]:@"";
+        if(!name.length||name.length>50||!text.length||text.length>400)continue;
+        [incoming addObject:@{@"author":name,@"text":text}];
+        if(incoming.count>=48)break;
+    }
+    if(!incoming.count)return;
+    if(!followTail&&_chatRows.count>=450)return;
+    [_chatRows addObjectsFromArray:incoming];
+    if(followTail&&_chatRows.count>240)[_chatRows removeObjectsInRange:NSMakeRange(0,_chatRows.count-240)];
+    _chatState.text=@"";
+    [_chatList reloadData];
+    if(followTail&&!_chatList.hidden&&_chatRows.count){
+        [_chatList layoutIfNeeded];
+        [_chatList scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:_chatRows.count-1 inSection:0] atScrollPosition:UITableViewScrollPositionBottom animated:NO];
+    }
+    [self showDanmaku:incoming.lastObject[@"text"]];
+}
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {return _chatRows.count;}
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
+    UITableViewCell *cell=[tableView dequeueReusableCellWithIdentifier:@"live-message" forIndexPath:path];
+    cell.backgroundColor=UIColor.clearColor;cell.selectionStyle=UITableViewCellSelectionStyleNone;
+    NSDictionary *row=_chatRows[path.row];
+    NSMutableAttributedString *text=[[NSMutableAttributedString alloc]initWithString:[row[@"author"] stringByAppendingString:@"："]
+        attributes:@{NSForegroundColorAttributeName:UIColor.secondaryLabelColor,NSFontAttributeName:[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold]}];
+    [text appendAttributedString:[[NSAttributedString alloc]initWithString:row[@"text"]
+        attributes:@{NSForegroundColorAttributeName:UIColor.labelColor,NSFontAttributeName:[UIFont systemFontOfSize:15 weight:UIFontWeightMedium]}]];
+    UIListContentConfiguration *content=[UIListContentConfiguration cellConfiguration];content.attributedText=text;
+    content.textProperties.numberOfLines=0;content.directionalLayoutMargins=NSDirectionalEdgeInsetsMake(4,12,4,12);
+    cell.contentConfiguration=content;return cell;
+}
+- (void)showDanmaku:(NSString *)text {
+    const CFTimeInterval now=CACurrentMediaTime();
+    if(!_visible||_paused||!_showDanmaku||!_video.readyForDisplay||now-_lastDanmakuAt<.18||
+       _danmakuOverlay.subviews.count>=18||!text.length)return;
+    _lastDanmakuAt=now;
+    const CGRect area=_danmakuOverlay.bounds;
+    if(CGRectGetWidth(area)<1||CGRectGetHeight(area)<1)return;
+    UIFont *font=[UIFont systemFontOfSize:_danmakuSize weight:UIFontWeightSemibold];
+    UILabel *view=[UILabel new];
+    view.attributedText=[[NSAttributedString alloc]initWithString:text attributes:@{
+        NSFontAttributeName:font,NSForegroundColorAttributeName:UIColor.whiteColor,
+        NSStrokeColorAttributeName:UIColor.blackColor,NSStrokeWidthAttributeName:@(-3.5)
+    }];
+    CGSize size=[view sizeThatFits:CGSizeMake(CGRectGetWidth(area)*2,font.lineHeight+8)];
+    const NSUInteger lanes=MAX(1,MIN(5,(NSUInteger)floor(CGRectGetHeight(area)*.32/(font.lineHeight+7))));
+    view.frame=CGRectMake(CGRectGetWidth(area),8+(_danmakuLane++%lanes)*(font.lineHeight+7),size.width+10,font.lineHeight+7);
+    [_danmakuOverlay addSubview:view];
+    [UIView animateWithDuration:MIN(8,MAX(4,(CGRectGetWidth(area)+size.width)/97)) delay:0 options:UIViewAnimationOptionCurveLinear|UIViewAnimationOptionAllowUserInteraction
+        animations:^{view.center=CGPointMake(-view.bounds.size.width/2,view.center.y);}
+        completion:^(BOOL finished){[view removeFromSuperview];}];
+}
 - (void)connectChat {
     NSURL *url=RoomURL(self.room);
     if(!url){[_chatFallback setTitle:@"直播间暂未提供公屏入口" forState:UIControlStateNormal];_chatFallback.enabled=NO;return;}
@@ -599,9 +783,16 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:source injectionTime:WKUserScriptInjectionTimeAtDocumentEnd forMainFrameOnly:YES inContentWorld:world]];
     DGLiveChatHandler *handler=[DGLiveChatHandler new];
     __weak DGLiveRoomPage *weak=self;
-    handler.ready=^{
+    handler.message=^(NSDictionary *message){
         DGLiveRoomPage *page=weak;if(!page)return;
-        page->_chatReady=YES;page->_chatWeb.alpha=1;page->_chatWeb.userInteractionEnabled=YES;[page updatePanel];
+        if([message[@"kind"] isEqual:@"state"]){
+            page->_chatReady=[message[@"ready"] boolValue];
+            page->_chatComposer=[message[@"composer"] boolValue];
+            if(!page->_chatRows.count)page->_chatState.text=page->_chatReady?@"等待公屏消息…":@"正在连接公屏…";
+            page->_chatWeb.alpha=page->_chatComposer?1:.01;
+            page->_chatWeb.userInteractionEnabled=page->_chatComposer;
+            [page updatePanel];
+        }else if([message[@"kind"] isEqual:@"rows"])[page appendLiveChat:Array(message[@"rows"])];
     };
     [config.userContentController addScriptMessageHandler:handler contentWorld:world name:@"liveChatReady"];
     _chatWeb=[[WKWebView alloc]initWithFrame:CGRectZero configuration:config];
@@ -620,7 +811,8 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     [_chatWeb loadRequest:[NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadRevalidatingCacheData timeoutInterval:12]];
 }
 - (void)chatUnavailable {
-    _chatReady=NO;_chatWeb.alpha=.01;_chatWeb.userInteractionEnabled=NO;_chatFallback.enabled=YES;[self updatePanel];
+    _chatReady=NO;_chatComposer=NO;_chatWeb.alpha=.01;_chatWeb.userInteractionEnabled=NO;_chatFallback.enabled=YES;[self updatePanel];
+    if(!_chatRows.count)_chatState.text=@"暂时无法读取公屏";
     [_chatFallback setTitle:@"公屏暂不可用 · 打开官方直播间" forState:UIControlStateNormal];
 }
 - (void)openOfficialChat {
@@ -640,6 +832,7 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     ++_revision;
     [_monitor invalidate];_monitor=nil;
     _video.player=nil;
+    [_danmakuOverlay.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
     [_player close];_player=nil;
 }
 - (void)dealloc {
@@ -686,11 +879,12 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     __weak DGLiveRoomPage *layoutOwner=self;
     _video.presentationSizeChanged=^{[layoutOwner.view setNeedsLayout];};
     _attemptAt=CACurrentMediaTime();
-    [_player playImmediatelyAtRate:1];
+    if(!_paused)[_player playImmediatelyAtRate:1];
     __weak DGLiveRoomPage *weak=self;
     _monitor=[NSTimer scheduledTimerWithTimeInterval:.3 repeats:YES block:^(NSTimer *timer){[weak checkPlayback];}];
 }
 - (void)checkPlayback {
+    if(_paused)return;
     if(_video.readyForDisplay){
         [_spinner stopAnimating];_status.hidden=YES;_poster.hidden=YES;
     }

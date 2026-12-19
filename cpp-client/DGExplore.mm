@@ -604,6 +604,7 @@ static UIButton *DGSearchIcon(NSString *symbol, NSString *label) {
 @property(nonatomic) BOOL followBusy;
 - (void)showPerson:(NSDictionary *)person;
 - (void)showWorks:(NSArray<NSDictionary *> *)works;
+- (UIView *)sourceForWorkIdentifier:(NSString *)identifier;
 - (CGFloat)heightForWidth:(CGFloat)width;
 @end
 @implementation DGSearchCreatorCard {
@@ -695,6 +696,17 @@ static UIButton *DGSearchIcon(NSString *symbol, NSString *label) {
     [self setNeedsLayout];
 }
 - (void)workPressed:(UIControl *)sender { if(self.pickWork)self.pickWork(sender.tag); }
+- (UIView *)sourceForWorkIdentifier:(NSString *)identifier {
+    if(self.hidden||_carousel.hidden||!identifier.length)return nil;
+    for(DGGridTile *tile in _previews){
+        if(![tile.identifier isEqualToString:identifier])continue;
+        [self layoutIfNeeded];
+        if(!CGRectIntersectsRect(_carousel.bounds,tile.frame))
+            [_carousel scrollRectToVisible:tile.frame animated:NO];
+        return tile;
+    }
+    return nil;
+}
 - (CGFloat)tileWidth:(CGFloat)width { return MIN(280,floor(width*.523)); }
 - (CGFloat)heightForWidth:(CGFloat)width { return _previews.count?157+[self tileWidth:width]*1.6:136; }
 - (void)layoutSubviews {
@@ -725,6 +737,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 - (void)reloadListForWorkReturn:(BOOL)returning;
 - (UIView *)sourceForReturningWork:(NSString *)identifier;
 - (UIView *)sourceForReturningPlayer:(UIViewController *)player fallback:(NSString *)fallback;
+- (void)openWork:(NSInteger)index inRecords:(NSArray *)works fromCreatorCard:(BOOL)fromCreatorCard;
 - (UIView *)searchTransitionBar;
 - (void)prepareAvatarTransitionFrom:(UIView *)source;
 @property(nonatomic,copy) NSString *sec;
@@ -807,6 +820,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     dispatch_block_t _workPageFinished;
     NSUInteger _workPageCount;
     BOOL _locateKeywordResult,_aligningReturnSource,_workCountsChanged;NSArray<NSDictionary *> *_filteredWorks;__weak UIViewController *_zoomPlayer;__weak UIView *_returnSource;NSString *_returnSourceID;
+    NSMapTable<UIViewController *,NSString *> *_creatorPlayerSources;
     NSArray<NSDictionary *> *_displayRecords;BOOL _displayPeople,_displayMusic,_pageQueued;NSMutableArray<NSDictionary *> *_records;NSMutableSet<NSString *> *_ids,*_detailRequested;
     NSDictionary *_person;NSString *_query;douglass::CursorPage _page;BOOL _own,_loading,_failed,_locateFound,_profileLoading;
     NSString *_lastQueueID;BOOL _lastQueuePlaying,_restoreListPosition;NSUInteger _generation,_seekPages;NSInteger _selectedTab;
@@ -1637,11 +1651,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     [self.navigationController pushViewController:page animated:YES];
 }
 - (void)openSearchCreatorWork:(NSUInteger)index {
-    if(index>=_visibleCreatorWorks.count||self.navigationController.transitionCoordinator)return;
-    DGMusicStop();
-    UIViewController *player=DGMakeWorkPlayer(_visibleCreatorWorks,index,_bridge);
-    [self continuePlayerFromWorks:_visibleCreatorWorks player:player];
-    [self.navigationController pushViewController:player animated:YES];
+    [self openWork:index inRecords:_visibleCreatorWorks fromCreatorCard:YES];
 }
 - (void)followSearchCreator {
     if(_creatorFollowBusy||!_searchCreator)return;
@@ -2828,7 +2838,10 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
  __weak DGExplore *weak=self;cell.selectWork=^(NSInteger index){[weak openWork:index];};return cell;
 }
 - (void)openWork:(NSInteger)index {
- NSArray *works=_displayRecords?:@[];if(index<0||index>=(NSInteger)works.count)return;
+ [self openWork:index inRecords:_displayRecords fromCreatorCard:NO];
+}
+- (void)openWork:(NSInteger)index inRecords:(NSArray *)works fromCreatorCard:(BOOL)fromCreatorCard {
+ if(index<0||index>=(NSInteger)works.count)return;
  UINavigationController *navigation=self.navigationController;
  if(navigation.transitionCoordinator.isInteractive||[self.transitionCoordinator isInteractive])return;
  if(navigation&&navigation.topViewController!=self){
@@ -2845,6 +2858,10 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
  [self continuePlayerFromWorks:works player:player];
  if(!navigation){player.modalPresentationStyle=UIModalPresentationFullScreen;[self presentViewController:player animated:YES completion:nil];return;}
  NSString *identifier=DGValue(works[index][@"id"]);__weak DGExplore *weak=self;
+ if(fromCreatorCard&&identifier.length){
+  if(!_creatorPlayerSources)_creatorPlayerSources=[NSMapTable weakToStrongObjectsMapTable];
+  [_creatorPlayerSources setObject:identifier forKey:player];
+ }
  if(!UIAccessibilityIsReduceMotionEnabled()){
   UIZoomTransitionOptions *options=[UIZoomTransitionOptions new];
   options.dimmingVisualEffect=[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
@@ -2889,6 +2906,12 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 }
 - (UIView *)sourceForReturningPlayer:(UIViewController *)player fallback:(NSString *)fallback {
  NSString *identifier=DGCurrentWorkID(player);
+ NSString *creatorSource=[_creatorPlayerSources objectForKey:player];
+ if(creatorSource.length){
+  UIView *tile=[_creatorCard sourceForWorkIdentifier:identifier.length?identifier:creatorSource];
+  if(tile)return tile;
+  if(!_displayList.find(String(identifier)))return [_creatorCard sourceForWorkIdentifier:creatorSource];
+ }
  if(!identifier.length)return [self sourceForReturningWork:fallback];
  if(!_displayList.find(String(identifier))&&!_displayPeople&&!_displayMusic){
   NSDictionary *record=DGCurrentWorkRecord(player);

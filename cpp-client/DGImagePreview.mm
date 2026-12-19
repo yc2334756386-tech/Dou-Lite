@@ -516,7 +516,7 @@ static const void *DGInlinePreviewKey=&DGInlinePreviewKey;
 - (void)closeFromGesture:(BOOL)fromGesture{
  if(_closing)return;
  [self stopMotion];_image.animationPaused=YES;
- if([self.reader respondsToSelector:@selector(dgPreviewWillClose)])[self.reader performSelector:@selector(dgPreviewWillClose)];
+ if(!self.localDraft&&[self.reader respondsToSelector:@selector(dgPreviewWillClose)])[self.reader performSelector:@selector(dgPreviewWillClose)];
  if(self.inlinePreview){
   _closing=YES;((DGInlinePreviewView *)self.view).closing=YES;
   UIImage *closingImage=_image.image;

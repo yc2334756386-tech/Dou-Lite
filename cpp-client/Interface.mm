@@ -25,6 +25,19 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 @implementation DGSwipeClock
 - (void)tick:(CADisplayLink *)link{if(self.sample)self.sample(link);else [link invalidate];}
 @end
+@interface DGComposerOutsideButton : UIButton
+@property(nonatomic,weak) DGComments *comments;
+@property(nonatomic,weak) UIView *commentHost;
+@end
+@implementation DGComposerOutsideButton
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+ if(![self.comments isComposerExpanded]||![super pointInside:point withEvent:event])return NO;
+ UIView *host=self.commentHost;
+ CALayer *panel=host.layer.presentationLayer?:host.layer;
+ CGRect frame=[host.superview convertRect:panel.frame toView:self];
+ return point.y<CGRectGetMinY(frame);
+}
+@end
 @interface DGFeed : UIViewController <UICollectionViewDataSource,UICollectionViewDelegateFlowLayout,UIGestureRecognizerDelegate,DGPageResume>
 - (instancetype)initWithRecords:(NSArray *)records selected:(NSInteger)selected bridge:(DGBridge *)bridge;
 - (void)prepareNoticeFocus:(NSString *)comment parent:(NSString *)parent;
@@ -58,6 +71,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     DGComments *_comments,*_retainedComments;NSString *_retainedCommentWorkID;
     CGFloat _replyPanelHeight;
     UITapGestureRecognizer *_outsideCommentTap;
+    DGComposerOutsideButton *_outsideComposerButton;
     UIScreenEdgePanGestureRecognizer *_commentLeftBack;
     UIView *_commentHost;CADisplayLink *_commentVideoClock;CGFloat _commentDragOffset,_commentDragStart;BOOL _layingOutCommentOpen,_commentDragging;
     UIViewPropertyAnimator *_commentAnimator;
@@ -515,7 +529,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
  if(gesture==_commentLeftBack)return [self canSwipeBackFromComments];
  if(gesture==_outsideCommentTap){
-  if(!_comments||_closingComments||!_commentHost||self.presentedViewController||DGHasInlineImagePreview(self))return NO;
+  if(!_comments||[_comments isComposerExpanded]||_closingComments||!_commentHost||self.presentedViewController||DGHasInlineImagePreview(self))return NO;
   CALayer *panel=_commentHost.layer.presentationLayer?:_commentHost.layer;
   return [touch locationInView:_workScene].y<CGRectGetMinY(panel.frame);
  }
@@ -1345,6 +1359,13 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   [self presentPage:DGMakeProfile(self->_bridge,sec,name,@"") zoomSource:source];
  };
  [self addChildViewController:_comments];_commentHost=[UIView new];_commentHost.clipsToBounds=YES;[_workScene addSubview:_commentHost];[_commentHost addSubview:_comments.view];[_comments didMoveToParentViewController:self];_collection.scrollEnabled=NO;
+ _outsideComposerButton=[[DGComposerOutsideButton alloc]initWithFrame:self.view.bounds];
+ _outsideComposerButton.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+ _outsideComposerButton.comments=_comments;
+ _outsideComposerButton.commentHost=_commentHost;
+ [_outsideComposerButton addTarget:self action:@selector(dismissComposerAboveComments) forControlEvents:UIControlEventTouchUpInside];
+ _outsideComposerButton.isAccessibilityElement=NO;
+ [self.view addSubview:_outsideComposerButton];
  [self syncCleanScreen];
  [UIView performWithoutAnimation:^{
   self->_layingOutCommentOpen=YES;
@@ -1460,9 +1481,14 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 - (void)tapAboveComments {
  if(_comments&&![_comments dismissComposerInput])[self closeComments];
 }
+- (void)dismissComposerAboveComments {
+ [_comments dismissComposerInput];
+}
 - (void)closeComments {
  if(!_comments||_closingComments)return;
  [_comments dismissComposerInput];
+ [_outsideComposerButton removeFromSuperview];
+ _outsideComposerButton=nil;
  [self interruptCommentPanel];
  [_comments rememberPosition];
  _closingComments=YES;

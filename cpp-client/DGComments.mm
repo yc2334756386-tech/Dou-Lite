@@ -847,11 +847,10 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     UIVisualEffectView *_composer;
     UIVisualEffectView *_composerBlur;
     UIView *_composerBlurMask,*_composerShade;
-    UIButton *_dismissComposerOverSort;
+    UIButton *_dismissComposerArea;
     UITextView *_commentInput;
     UILabel *_commentPlaceholder;
     UIButton *_commentSend,*_commentPhoto,*_commentEmoji;
-    UITapGestureRecognizer *_dismissComposerTap;
     UICollectionView *_emojiTray;
     NSArray<NSDictionary *> *_emojis;
     NSLayoutConstraint *_emojiHeight;
@@ -1002,14 +1001,6 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     }
 }
 - (void)installComposer {
-    _dismissComposerTap=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(tapOutsideComposer)];
-    _dismissComposerTap.delegate=self;
-    [self.view addGestureRecognizer:_dismissComposerTap];
-    _dismissComposerOverSort=[UIButton buttonWithType:UIButtonTypeCustom];
-    _dismissComposerOverSort.accessibilityLabel=@"收起评论输入框";
-    _dismissComposerOverSort.hidden=YES;
-    [_dismissComposerOverSort addTarget:self action:@selector(tapOutsideComposer) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:_dismissComposerOverSort];
     _composer=Glass(22);
     DGUnstyleGlass(_composer);
     _composer.contentView.backgroundColor=UIColor.clearColor;
@@ -1028,7 +1019,17 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     _composerShade.backgroundColor=[UIColor colorWithWhite:0 alpha:.13];
     _composerShade.alpha=0;
     _composerShade.userInteractionEnabled=NO;
-    [self.view insertSubview:_composerShade aboveSubview:_table];
+    [self.view addSubview:_composerShade];
+    _dismissComposerArea=[UIButton buttonWithType:UIButtonTypeCustom];
+    _dismissComposerArea.frame=self.view.bounds;
+    _dismissComposerArea.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    _dismissComposerArea.accessibilityLabel=@"收起评论输入框";
+    _dismissComposerArea.hidden=YES;
+    [_dismissComposerArea addTarget:self action:@selector(tapOutsideComposer) forControlEvents:UIControlEventTouchUpInside];
+    UIPanGestureRecognizer *dismissDrag=[[UIPanGestureRecognizer alloc]initWithTarget:self action:@selector(dragHandle:)];
+    dismissDrag.delegate=self;
+    [_dismissComposerArea addGestureRecognizer:dismissDrag];
+    [self.view addSubview:_dismissComposerArea];
     _composerBlur=[[UIVisualEffectView alloc]initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
     _composerBlur.userInteractionEnabled=NO;
     _composerBlurMask=[UIView new];
@@ -1054,7 +1055,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     [self.view addSubview:_emojiTray];
     _composer.translatesAutoresizingMaskIntoConstraints=NO;
     [self.view addSubview:_composer];
-    _commentInput=[[UITextView alloc]initUsingTextLayoutManager:NO];
+    _commentInput=[UITextView textViewUsingTextLayoutManager:NO];
     _commentInput.backgroundColor=UIColor.clearColor;
     _commentInput.font=[UIFont systemFontOfSize:14];
     _commentInput.textColor=UIColor.labelColor;
@@ -1235,14 +1236,17 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
         [panel->_commentInput.layoutManager invalidateDisplayForCharacterRange:range];
     });
 }
+- (BOOL)isComposerExpanded {
+    return _commentInput.isFirstResponder||_wantsEmojis;
+}
 - (void)updateComposerShade {
-    const BOOL expanded=_commentInput.isFirstResponder||_wantsEmojis;
-    _dismissComposerOverSort.hidden=!expanded||_sort.hidden;
+    const BOOL expanded=[self isComposerExpanded];
+    _dismissComposerArea.hidden=!expanded;
     [UIView animateWithDuration:.2 delay:0 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction
         animations:^{self->_composerShade.alpha=expanded?1:0;} completion:nil];
 }
 - (BOOL)dismissComposerInput {
-    const BOOL focused=_commentInput.isFirstResponder||_wantsEmojis||_composeParent.length>0;
+    const BOOL focused=[self isComposerExpanded]||_composeParent.length>0;
     [self suspendComposerInput];
     [self clearComposeReplyRestoringPosition:YES];
     return focused;
@@ -1475,11 +1479,10 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     _commentPlaceholder.text=@"写评论";
     _commentInput.accessibilityLabel=_commentPlaceholder.text;
     _replyAlignedY=-1;
-    [self requestReplyPanelHeight:0];
-    if(!origin.valid())return;
     _composeScrollPadding=0;
+    [self requestReplyPanelHeight:0];
     [self.view setNeedsLayout];
-    if(!restore)return;
+    if(!restore||!origin.valid())return;
     __weak DGComments *weak=self;
     dispatch_async(dispatch_get_main_queue(),^{
         DGComments *panel=weak;
@@ -1585,32 +1588,34 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
             panel->_duplicateCommentPages=0;
             panel->_empty.text=@"";
             [panel->_table reloadData];
+            [panel->_table setContentOffset:CGPointMake(0,-panel->_table.adjustedContentInset.top) animated:NO];
             [panel updateCommentFooter];
         }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,330*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-            [weak centerPublishedComment:identifier parent:parent];
+            [weak showPublishedComment:identifier parent:parent];
         });
         DGToast(panel,@"已发送");
     }];
 }
-- (void)centerPublishedComment:(NSString *)identifier parent:(NSString *)parent {
-    if(!self.viewIfLoaded.window||_table.dragging||_table.decelerating)return;
-    NSInteger section=[self indexOfComment:identifier],row=0;
-    if(parent.length&&!_parent.length){
-        section=[self indexOfComment:parent];
-        const auto thread=_replyStates.find(String(parent));
-        if(thread==_replyStates.end()||!thread->second.expanded)return;
-        const auto index=thread->second.rowOf(String(identifier));
-        if(!index)return;
-        row=*index;
-    }
-    if(section==NSNotFound||row>=[_table numberOfRowsInSection:section])return;
+- (void)showPublishedComment:(NSString *)identifier parent:(NSString *)parent {
+    if(!self.viewIfLoaded.window||[self isComposerExpanded]||_table.dragging||_table.decelerating)return;
+    NSIndexPath *path=[self pathForComment:identifier inThread:parent];
+    if(!path||path.section>=_table.numberOfSections||path.row>=[_table numberOfRowsInSection:path.section])return;
     [self.view layoutIfNeeded];
-    NSIndexPath *path=[NSIndexPath indexPathForRow:row inSection:section];
-    CGFloat midpoint=CGRectGetMidY([_table rectForRowAtIndexPath:path]);
-    const CGFloat half=MAX(0,CGRectGetMinY(_composer.frame)-CGRectGetMinY(_table.frame))/2;
-    _table.contentInset=UIEdgeInsetsMake(MAX(0,half-midpoint),0,_composerCoveredHeight,0);
-    [self locateComment:identifier atPath:path animated:!UIAccessibilityIsReduceMotionEnabled()];
+    const UIEdgeInsets insets=_table.adjustedContentInset;
+    const CGFloat minimum=-insets.top;
+    const CGFloat maximum=MAX(minimum,_table.contentSize.height-CGRectGetHeight(_table.bounds)+insets.bottom);
+    const CGFloat visibleHeight=MAX(0,CGRectGetHeight(_table.bounds)-insets.top-insets.bottom);
+    const CGFloat centered=CGRectGetMidY([_table rectForRowAtIndexPath:path])-insets.top-visibleHeight/2;
+    const NSInteger rows=[_table numberOfRowsInSection:path.section];
+    const BOOL first=path.section==0&&path.row==0;
+    const BOOL last=path.section==_table.numberOfSections-1&&path.row==MAX(0,rows-2);
+    CGFloat offset=std::clamp(centered,minimum,maximum);
+    if(first)offset=minimum;
+    else if(last)offset=maximum;
+    const BOOL animated=!UIAccessibilityIsReduceMotionEnabled()&&fabs(offset-_table.contentOffset.y)>.5;
+    [_table setContentOffset:CGPointMake(0,offset) animated:animated];
+    [self highlightLocatedComment:identifier animated:animated];
     [self scheduleMoreCommentsIfNeeded];
 }
 - (void)updateDeleteForCell:(DGCommentCell *)cell at:(NSIndexPath *)path {
@@ -1703,7 +1708,6 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     _handleHit.frame=CGRectMake((width-140)/2,0,140,26);
     _modeLabel.frame=CGRectMake(20,35,40,18); _closeBackground.frame=CGRectMake(MAX(0,width-54),26,32,32); _close.frame=_closeBackground.bounds;
     CGFloat header=_parent.length?77:111;_sort.frame=CGRectMake(18,68,130,30);_sortHint.frame=CGRectMake(160,73,MAX(0,width-178),20);
-    _dismissComposerOverSort.frame=_sort.frame;
     _webRead.frame=CGRectMake(152,68,MIN(132,MAX(0,width-168)),30);
     _separator.frame=CGRectMake(20,header-4,MAX(0,width-40),.5);
     const CGFloat composerY=CGRectGetMinY(_composer.frame);
@@ -1777,14 +1781,15 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     if(![self dismissComposerInput]&&self.closeAction)self.closeAction();
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
-    if(gesture!=_dismissComposerTap)return YES;
-    if(!_commentInput.isFirstResponder&&!_wantsEmojis)return NO;
-    UIView *target=touch.view;
-    return ![target isDescendantOfView:_composer]&&![target isDescendantOfView:_emojiTray]&&
-        ![target isDescendantOfView:_closeBackground]&&![target isDescendantOfView:_dismissComposerOverSort];
+    if(gesture.view!=_dismissComposerArea)return YES;
+    return CGRectContainsPoint(_handleHit.frame,[touch locationInView:self.view]);
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture{if(![gesture isKindOfClass:UIPanGestureRecognizer.class])return YES;CGPoint velocity=[(UIPanGestureRecognizer *)gesture velocityInView:self.view];return velocity.y>0&&velocity.y>fabs(velocity.x);}
 - (void)dragHandle:(UIPanGestureRecognizer *)gesture {
+    if(gesture.view==_dismissComposerArea){
+        if(gesture.state==UIGestureRecognizerStateEnded)[self dismissComposerInput];
+        return;
+    }
     if(!self.dragAction)return;
     UIView *scene=self.view.superview.superview;
     CGFloat distance=MAX(0,[gesture translationInView:scene].y);
@@ -1950,9 +1955,12 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
 }
 - (void)locateComment:(NSString *)identifier atPath:(NSIndexPath *)path animated:(BOOL)animated {
  if(path.section>=_table.numberOfSections||path.row>=[_table numberOfRowsInSection:path.section])return;
+ [_table scrollToRowAtIndexPath:path atScrollPosition:UITableViewScrollPositionMiddle animated:animated];
+ [self highlightLocatedComment:identifier animated:animated];
+}
+- (void)highlightLocatedComment:(NSString *)identifier animated:(BOOL)animated {
  for(UITableViewCell *row in _table.visibleCells)[row.contentView.layer removeAnimationForKey:@"comment-focus"];
  _highlightID=identifier;
- [_table scrollToRowAtIndexPath:path atScrollPosition:UITableViewScrollPositionMiddle animated:animated];
  if(!animated){
   [_table layoutIfNeeded];
   [self flashLocatedComment];
@@ -2305,7 +2313,10 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
 - (CGFloat)tableView:(UITableView *)tableView estimatedHeightForRowAtIndexPath:(NSIndexPath *)path{NSString *key=[self heightKey:path];NSNumber *height=key?_rowHeights[key]:nil;return height?height.doubleValue:112;}
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if(section<0||(std::size_t)section>=_comments.size())return 0; auto found=_replyStates.find(_comments[section].id);
-    return found!=_replyStates.end()&&found->second.expanded&&(!found->second.loading||found->second.loaded)?(NSInteger)found->second.rows.size()+2:1;
+    if(found==_replyStates.end()||!found->second.expanded)return 1;
+    const auto &thread=found->second;
+    if(thread.loading&&!thread.loaded&&thread.rows.empty())return 1;
+    return (NSInteger)thread.rows.size()+2;
 }
 - (void)showMentionProfile:(NSString *)sec name:(NSString *)name source:(UIView *)source {
     if(!self.profileAction)return;

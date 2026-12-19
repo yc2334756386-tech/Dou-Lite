@@ -1,4 +1,6 @@
 #import "DGCommon.h"
+#import "DGLive.h"
+#import "DGVideoPlayer.h"
 #import <CoreImage/CoreImage.h>
 #include "ListPolicy.hpp"
 #include "SearchIndex.hpp"
@@ -149,11 +151,16 @@ static CGFloat DGWorkTileWidth(CGFloat width, NSUInteger columns) {
 @property(nonatomic,copy) NSString *identifier;
 - (void)record:(NSDictionary *)record recent:(BOOL)recent;
 - (void)refreshLiveBadge;
+- (void)setLivePreviewVisible:(BOOL)visible;
 @end
 @implementation DGGridTile {
     DGImage *_poster,*_authorAvatar;
     UILabel *_caption,*_author,*_date,*_badge,*_recent,*_newBadge,*_pinnedBadge,*_likes,*_followedBadge;
     UILabel *_liveBadge;
+    UILabel *_broadcastBadge;
+    DGVideoLayer *_broadcastLayer;
+    DGVideoPlayer *_broadcastPlayer;
+    NSString *_broadcastSource;
     UIImageView *_playBadge;
     BOOL _recordHasLivePhoto;
     CGPoint _touchOrigin;
@@ -206,6 +213,8 @@ static CGFloat DGWorkTileWidth(CGFloat width, NSUInteger columns) {
     if(!_followedBadge.hidden&&_followedBadge)nextBadgeY+=22;
     _liveBadge.frame=CGRectMake(4,nextBadgeY,45,19);
     _playBadge.frame=CGRectMake(w-28,8,20,20);
+    _broadcastLayer.frame=_poster.bounds;
+    _broadcastBadge.frame=CGRectMake(5,6,48,20);
     if(self.featured){
         _caption.frame=CGRectMake(8,posterHeight-captionHeight-35,MAX(0,w-16),captionHeight);
         _likes.frame=CGRectMake(8,posterHeight-28,MAX(0,w-16),20);
@@ -237,6 +246,19 @@ static CGFloat DGWorkTileWidth(CGFloat width, NSUInteger columns) {
 }
 - (void)record:(NSDictionary *)record recent:(BOOL)recent {
     self.identifier=DGValue(record[@"id"]);
+    const BOOL broadcasting=[record[@"isLive"] boolValue];
+    NSString *source=broadcasting?DGValue(record[@"play"]):@"";
+    if(![_broadcastSource isEqualToString:source]){
+        [self setLivePreviewVisible:NO];
+        _broadcastSource=source;
+    }
+    if(broadcasting&&!_broadcastBadge){
+        _broadcastBadge=Label(10,UIFontWeightSemibold);_broadcastBadge.text=@"直播中";
+        _broadcastBadge.textAlignment=NSTextAlignmentCenter;_broadcastBadge.textColor=UIColor.whiteColor;
+        _broadcastBadge.backgroundColor=UIColor.systemPinkColor;_broadcastBadge.layer.cornerRadius=5;
+        _broadcastBadge.clipsToBounds=YES;[_poster addSubview:_broadcastBadge];
+    }
+    _broadcastBadge.hidden=!broadcasting;
     NSUInteger imageCount=DGHistoryPhotoCount(record);
     if((self.searchResult||self.featured)&&!_playBadge){
         _playBadge=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"play.fill"]];
@@ -247,7 +269,7 @@ static CGFloat DGWorkTileWidth(CGFloat width, NSUInteger columns) {
         _playBadge.clipsToBounds=YES;
         [_poster addSubview:_playBadge];
     }
-    _playBadge.hidden=imageCount>0||[record[@"newInBatch"] boolValue];
+    _playBadge.hidden=broadcasting||imageCount>0||[record[@"newInBatch"] boolValue];
     if(self.featured){
         _author.hidden=YES;_authorAvatar.hidden=YES;_date.hidden=YES;
         _caption.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
@@ -270,9 +292,10 @@ static CGFloat DGWorkTileWidth(CGFloat width, NSUInteger columns) {
     [likes addAttribute:NSForegroundColorAttributeName value:liked?UIColor.systemRedColor:UIColor.whiteColor range:NSMakeRange(0,likes.length)];
     [likes appendAttributedString:[[NSAttributedString alloc] initWithString:count attributes:@{NSForegroundColorAttributeName:UIColor.whiteColor}]];
     _likes.attributedText=likes;
+    _likes.hidden=broadcasting;
     _likes.accessibilityLabel=[NSString stringWithFormat:@"%@，点赞数 %@",liked?@"已点赞":@"未点赞",count];
     NSString *date=DGPublicationDateText(Number(record[@"publishedAt"]));
-    _date.text=date.length?date:@"日期未知";
+    _date.text=broadcasting?@"":date.length?date:@"日期未知";
     _badge.hidden=!imageCount;
     _badge.text=[NSString stringWithFormat:@"%lu图",(unsigned long)imageCount];
     _recent.hidden=!recent;
@@ -293,14 +316,35 @@ static CGFloat DGWorkTileWidth(CGFloat width, NSUInteger columns) {
     _poster.layer.borderColor=[UIColor colorWithRed:.4 green:.9 blue:.85 alpha:1].CGColor;
     [self setNeedsLayout];
 }
+- (void)setLivePreviewVisible:(BOOL)visible {
+    if(!visible||!_broadcastSource.length){
+        _broadcastLayer.player=nil;[_broadcastLayer removeFromSuperlayer];_broadcastLayer=nil;
+        [_broadcastPlayer close];_broadcastPlayer=nil;
+        return;
+    }
+    if(_broadcastPlayer||!self.window||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+    _broadcastPlayer=[[DGVideoPlayer alloc] initWithAsset:Asset(_broadcastSource)];
+    _broadcastPlayer.muted=YES;
+    _broadcastLayer=[DGVideoLayer layer];
+    _broadcastLayer.videoGravity=AVLayerVideoGravityResizeAspectFill;
+    _broadcastLayer.frame=_poster.bounds;
+    [_poster.layer insertSublayer:_broadcastLayer atIndex:0];
+    _broadcastLayer.player=_broadcastPlayer;
+    [_broadcastPlayer playImmediatelyAtRate:1];
+}
+- (void)didMoveToWindow {[super didMoveToWindow];if(!self.window)[self setLivePreviewVisible:NO];}
 @end
 @interface DGExploreGridRow:UITableViewCell
 @property(nonatomic,copy) void (^selectWork)(NSInteger index);
 - (void)records:(NSArray *)records base:(NSInteger)base recent:(NSString *)recent;
 - (UIView *)sourceForWork:(NSInteger)index;
 - (void)refreshLiveBadges;
+- (void)setLivePreviewsVisible:(BOOL)visible;
 @end
 @implementation DGExploreGridRow{NSArray<DGGridTile *> *_tiles;}
+- (void)setLivePreviewsVisible:(BOOL)visible {
+    for(DGGridTile *tile in _tiles)[tile setLivePreviewVisible:visible&&!tile.hidden];
+}
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)identifier {
     if((self=[super initWithStyle:style reuseIdentifier:identifier])){
         self.backgroundColor=UIColor.clearColor;
@@ -822,7 +866,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     BOOL _locateKeywordResult,_aligningReturnSource,_workCountsChanged;NSArray<NSDictionary *> *_filteredWorks;__weak UIViewController *_zoomPlayer;__weak UIView *_returnSource;NSString *_returnSourceID;
     NSMapTable<UIViewController *,NSString *> *_creatorPlayerSources;
     NSArray<NSDictionary *> *_displayRecords;BOOL _displayPeople,_displayMusic,_pageQueued;NSMutableArray<NSDictionary *> *_records;NSMutableSet<NSString *> *_ids,*_detailRequested;
-    NSDictionary *_person;NSString *_query;douglass::CursorPage _page;BOOL _own,_loading,_failed,_locateFound,_profileLoading;
+    NSDictionary *_person,*_profileBroadcast;NSString *_query;douglass::CursorPage _page;BOOL _own,_loading,_failed,_locateFound,_profileLoading;
     NSString *_lastQueueID;BOOL _lastQueuePlaying,_restoreListPosition;NSUInteger _generation,_seekPages;NSInteger _selectedTab;
     douglass::SearchIndex _listIndex;douglass::SearchIndexChanges _indexChanges;DGHistoryStore *_history;BOOL _historyQueued;
     douglass::ListPresentation _displayList;NSUInteger _libraryRequest;BOOL _listReloadDeferred;
@@ -1423,6 +1467,8 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 }
 - (void)viewWillDisappear:(BOOL)animated {
  [super viewWillDisappear:animated];
+ for(UITableViewCell *cell in _table.visibleCells)
+  if([cell isKindOfClass:DGExploreGridRow.class])[(DGExploreGridRow *)cell setLivePreviewsVisible:NO];
  [self cancelAvatarSnap];
  [self finishAvatarOpening];
  if(animated)[self animateProfileBackground:NO];
@@ -1912,8 +1958,24 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
             [self->_footer setTitle:@"重新读取个人资料" forState:UIControlStateNormal];self->_footer.enabled=YES;return;
         }
         self->_person=result;[self showProfile:result];
+        [self updateProfileBroadcast];
         if(!self.resumeData||!self->_records.count)[self resetList];
     }];
+}
+- (void)updateProfileBroadcast {
+    NSDictionary *room=_person[@"liveRoom"];
+    if([room isKindOfClass:NSDictionary.class])DGRememberLiveRoom(room);
+    _profileBroadcast=DGLiveRoomForAuthor(self.sec,self.uid);
+    _filteredWorks=nil;
+    __weak DGExplore *weak=self;
+    DGReadLiveRooms(NO,^(NSDictionary *result,NSString *error){
+        DGExplore *view=weak;if(!view)return;
+        NSDictionary *live=DGLiveRoomForAuthor(view.sec,view.uid);
+        if(live==view->_profileBroadcast||[live isEqual:view->_profileBroadcast])return;
+        view->_profileBroadcast=live;
+        view->_filteredWorks=nil;
+        [view reloadList];
+    });
 }
 - (void)loadFollowingIdentity {
     __weak DGExplore *weakSelf=self;
@@ -2052,7 +2114,8 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
  }
  const BOOL sortingProfile=_profileSort&&_selectedTab==0;
  const BOOL filtering=_libraryQuery.length&&[self showsLibrarySearch];
- if(!sortingProfile&&!filtering)return _records;
+ const BOOL broadcast=_mode==DGExploreProfile&&_selectedTab==0&&!filtering&&_profileBroadcast;
+ if(!sortingProfile&&!filtering&&!broadcast)return _records;
  if(_filteredWorks)return _filteredWorks;
  NSArray<NSDictionary *> *works=_records;
  if(filtering){
@@ -2079,6 +2142,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
    return dateA>dateB?NSOrderedAscending:dateA<dateB?NSOrderedDescending:NSOrderedSame;
   }];
  }
+ if(broadcast)works=[@[_profileBroadcast] arrayByAddingObjectsFromArray:works];
  _filteredWorks=works.copy;
  return _filteredWorks;
 }
@@ -2851,6 +2915,12 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
  }
  DGDiagnosticMemory(@"explore.open_work");[self dismissLibraryEntry];DGMusicStop();
  NSDictionary *selected=works[index];
+ if([selected[@"isLive"] boolValue]){
+  UIViewController *room=DGMakeLiveRoom(selected);
+  if(room&&navigation)[navigation pushViewController:room animated:YES];
+  else if(!room)DGToast(self,@"直播间入口暂不可用");
+  return;
+ }
  NSDictionary *cached=DGHistoryPhotoCount(selected)?DGCachedGallerySources(DGValue(selected[@"id"])):nil;
  NSDictionary *ready=cached?DGMergeGalleryMotion(selected,cached):selected;
  if(ready!=selected){NSMutableArray *updated=[works mutableCopy];updated[index]=ready;works=updated;}
@@ -2966,6 +3036,14 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
  [self.navigationController pushViewController:music animated:YES];
 }
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath{
+ if(_mode==DGExploreProfile&&[cell isKindOfClass:DGExploreGridRow.class]){
+  __weak DGExplore *weak=self;
+  __weak DGExploreGridRow *row=(DGExploreGridRow *)cell;
+  dispatch_async(dispatch_get_main_queue(),^{
+   DGExplore *view=weak;
+   if(view&&view.navigationController.topViewController==view&&[view->_table.visibleCells containsObject:row])[row setLivePreviewsVisible:YES];
+  });
+ }
  [self scheduleHistoryWindow];
  if(_restoreListPosition||_aligningReturnSource||_pageQueued||self.navigationController.topViewController!=self)return;NSInteger scale=_displayPeople||_displayMusic?1:[self workColumns];
  if(_mode==DGExploreMusic){NSUInteger first=indexPath.row*3;for(NSUInteger i=first;i<MIN(first+3,(_displayRecords?:@[]).count);i++)[self resolveWorkAtIndex:i];}
@@ -2973,6 +3051,9 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
  const BOOL more=discovery?_moreDiscovery:_page.hasMore();
  if(_failed||!more||_loading||(indexPath.row+4)*scale<(NSInteger)_displayRecords.count)return;
  _pageQueued=YES;NSUInteger generation=_generation;__weak DGExplore *weak=self;dispatch_async(dispatch_get_main_queue(),^{DGExplore *self=weak;if(!self)return;self->_pageQueued=NO;if(generation!=self->_generation||self.navigationController.topViewController!=self||self.navigationController.transitionCoordinator)return;[self loadPage];});
+}
+- (void)tableView:(UITableView *)tableView didEndDisplayingCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
+ if([cell isKindOfClass:DGExploreGridRow.class])[(DGExploreGridRow *)cell setLivePreviewsVisible:NO];
 }
 
 @end

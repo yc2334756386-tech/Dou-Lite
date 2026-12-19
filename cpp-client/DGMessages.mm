@@ -2,8 +2,9 @@
 #import "DGInboxCache.h"
 #import "DGFeedCache.h"
 #import "DGDiagnostics.h"
+#import "DGChatAttachments.h"
 #import <QuartzCore/QuartzCore.h>
-@interface DGChatService:NSObject<WKNavigationDelegate>
+@interface DGChatService:NSObject<WKNavigationDelegate,WKUIDelegate>
 @property(nonatomic,strong) WKWebView *web;
 @property(nonatomic,strong) UIView *mount;
 @property(nonatomic) BOOL ready,loading;
@@ -18,7 +19,9 @@
 - (void)reload;
 - (void)call:(NSString *)action parameters:(NSDictionary *)parameters completion:(DGResult)completion;
 @end
-@implementation DGChatService
+@implementation DGChatService {
+ DGChatAttachments *_attachments;
+}
 - (instancetype)init{if((self=[super init])){WKWebViewConfiguration *config=[WKWebViewConfiguration new];DGSessionConfigure(config);config.allowsInlineMediaPlayback=YES;config.mediaTypesRequiringUserActionForPlayback=WKAudiovisualMediaTypeAll;NSString *script=[NSString stringWithContentsOfFile:[NSBundle.mainBundle pathForResource:@"messages" ofType:@"js"] encoding:NSUTF8StringEncoding error:nil]?:@"";[config.userContentController addUserScript:[[WKUserScript alloc]initWithSource:script injectionTime:WKUserScriptInjectionTimeAtDocumentEnd forMainFrameOnly:YES]];_web=[[WKWebView alloc]initWithFrame:CGRectMake(0,0,1280,900) configuration:config];_web.customUserAgent=DGUserAgent();_web.navigationDelegate=self;_web.userInteractionEnabled=NO;_mount=[[UIView alloc]initWithFrame:CGRectMake(0,0,1,1)];_mount.clipsToBounds=YES;_mount.alpha=.01;_mount.userInteractionEnabled=NO;_mount.accessibilityElementsHidden=YES;[_mount addSubview:_web];}return self;}
 - (void)attach:(UIView *)host {
  UIView *target=_syncHost?:host;
@@ -32,11 +35,14 @@
  _web.frame=host.bounds;
  _web.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
  _web.userInteractionEnabled=YES;
+ _web.UIDelegate=self;
  [host addSubview:_web];
  [_web evaluateJavaScript:@"window.dispatchEvent(new Event('resize'));true" completionHandler:nil];
 }
 - (void)closeThreadIn:(UIView *)host {
  if(host!=_threadHost)return;
+ [_attachments cancel];
+ _web.UIDelegate=nil;
  _threadHost=nil;
  [_web endEditing:YES];
  [_web evaluateJavaScript:@"window.DGChat?.close();true" completionHandler:nil];
@@ -66,6 +72,16 @@
  });
 }
 - (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)navigation{_ready=YES;_loading=NO;_failure=nil;}
+- (void)webView:(WKWebView *)web runOpenPanelWithParameters:(WKOpenPanelParameters *)parameters
+    initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(NSArray<NSURL *> *))completion API_AVAILABLE(ios(18.4)) {
+ if(web!=_web||!_threadHost.window||!frame.mainFrame||
+    ![frame.securityOrigin.protocol isEqualToString:@"https"]||
+    ![frame.securityOrigin.host isEqualToString:@"www.douyin.com"]){completion(nil);return;}
+ UIResponder *owner=_threadHost;
+ while(owner&&![owner isKindOfClass:UIViewController.class])owner=owner.nextResponder;
+ if(!_attachments)_attachments=[DGChatAttachments new];
+ [_attachments chooseFrom:(UIViewController *)owner multiple:parameters.allowsMultipleSelection completion:completion];
+}
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)web {
  ++_pageRevision;
  _ready=NO;_loading=NO;_failure=nil;
@@ -301,7 +317,7 @@
    DGMessages *self=weak;
    if(!self||error||![scope isEqualToString:DGCurrentFeedScope()])return;
    NSArray *cached=Array(DGReadInboxCache(key)[@"items"]);
-   NSArray *next=DGMergeInboxRows(cached,Array(result[@"items"]),YES,300);
+   NSArray *next=DGMergeNoticeRows(cached,Array(result[@"items"]),300);
    if(![cached isEqual:next])DGWriteInboxCache(key,@{@"items":next});
   }];
  }

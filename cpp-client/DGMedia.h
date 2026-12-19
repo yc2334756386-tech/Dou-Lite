@@ -3,6 +3,7 @@
 @interface DGFeedCell : UICollectionViewCell
 @property(nonatomic,copy) void (^commentsAction)(void);
 @property(nonatomic,copy) void (^profileAction)(void);
+@property(nonatomic,copy) dispatch_block_t liveRoomAction;
 @property(nonatomic,copy) void (^musicAction)(void);
 @property(nonatomic,copy) void (^moreAction)(void);
 @property(nonatomic,copy) void (^cleanScreenAction)(void);
@@ -16,6 +17,7 @@
 @property(nonatomic,strong) DGBridge *bridge;
 @property(nonatomic,weak) UIViewController *presenter;
 - (void)display:(const Work &)work;
+- (void)setAuthorBroadcasting:(BOOL)broadcasting;
 - (void)applyPlaybackQuality;
 - (NSString *)workIdentifier;
 - (void)displayPendingRecord:(NSDictionary *)record;

@@ -1395,7 +1395,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     picker.allowTakePicture=NO;
     picker.allowTakeVideo=NO;
     picker.allowPickingOriginalPhoto=NO;
-    picker.sortAscendingByModificationDate=NO;
+    picker.sortAscendingByModificationDate=YES;
     picker.onlyReturnAsset=YES;
     picker.showSelectBtn=YES;
     picker.showSelectedIndex=YES;

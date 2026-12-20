@@ -7,7 +7,7 @@
 #import "DGCommentUpload.h"
 #import "DGImagePipeline.h"
 #import "DGFeedCache.h"
-#import "TZImagePickerController.h"
+#import "DGPhotoPicker.h"
 #import <objc/runtime.h>
 #include <unordered_map>
 #include "InteractionState.hpp"
@@ -1410,7 +1410,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     if(!_composeParent.length)[self restoreUnaddressedCommentDraft];
     if(_sendingComment||_loadingPhoto||_photoDrafts.count>=9||self.presentedViewController)return;
     [self suspendComposerInput];
-    TZImagePickerController *picker=[[TZImagePickerController alloc]initWithMaxImagesCount:9-_photoDrafts.count delegate:nil];
+    DGPhotoPicker *picker=[[DGPhotoPicker alloc]initWithMaxImagesCount:9-_photoDrafts.count delegate:nil];
     picker.allowPickingVideo=NO;
     picker.allowPickingGif=YES;
     // TZ uses this flag to enable mixing GIFs and still photos in one selection.

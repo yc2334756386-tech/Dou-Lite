@@ -25,7 +25,7 @@ struct Work {
     bool originalQualityRequested = false;
     double duration = 0;
     bool photo() const noexcept { return !images.empty() || (!materialized&&photoSource); }
-    bool playable() const noexcept { return !id.empty() && (photo() || !play.empty() || (!materialized&&videoSource)); }
+    bool playable() const noexcept { return !isLive && !id.starts_with("live_") && !id.empty() && (photo() || !play.empty() || (!materialized&&videoSource)); }
 };
 Work workSummary(Work work);
 std::size_t workStorageBytes(const Work &work) noexcept;
@@ -99,7 +99,6 @@ public:
     std::vector<Work> works;
     bool more = true;
     std::size_t append(std::vector<Work> incoming, bool hasMore, bool replace);
-    bool insert(std::size_t index, Work work);
     bool materialize(std::size_t index,Work work);
     std::size_t retainModels(std::span<const std::size_t> retained);
     std::optional<std::size_t> indexOf(const std::string &identifier) const;

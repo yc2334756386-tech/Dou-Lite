@@ -1,6 +1,6 @@
 #import "DGChatAttachments.h"
 #import "DGCommon.h"
-#import "TZImagePickerController.h"
+#import "DGPhotoPicker.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 @interface DGChatAttachments () <UIImagePickerControllerDelegate,UINavigationControllerDelegate,UIDocumentPickerDelegate,UIAdaptivePresentationControllerDelegate>
@@ -71,7 +71,7 @@
     if(controller.presentedViewController==_picker)[self cancel];
 }
 - (void)showLibrary {
-    TZImagePickerController *picker=[[TZImagePickerController alloc]initWithMaxImagesCount:_multiple?9:1 delegate:nil];
+    DGPhotoPicker *picker=[[DGPhotoPicker alloc]initWithMaxImagesCount:_multiple?9:1 delegate:nil];
     picker.allowPickingVideo=YES;
     picker.allowPickingGif=YES;
     picker.allowPickingMultipleVideo=YES;

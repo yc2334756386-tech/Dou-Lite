@@ -218,6 +218,7 @@ WebWorkPage readWebWorkCards(WebValue payload,WebValue regions,bool ownList,bool
         if(!seen.insert(value.value).second)return;++page.visited;
         if(value.kind()==WebKind::array){for(std::size_t i=0;i<value.size()&&page.visited<5000;++i)visit(value.at(i),depth+1);return;}
         auto target=any(value,{"aweme_info","aweme","awemeInfo"});if(!target)target=value;
+        if(target["cell_room"]||target["aweme_type"].number()==101){++page.rejected;return;}
         if(any(target,{"aweme_id","awemeId"})&&(target["video"]||imageRows(target)||any(target,{"image_post_info","imagePostInfo"}))){
             auto id=stableID(any(target,{"aweme_id","awemeId"}));if(id.empty()||ids.contains(id))return;
             auto work=project(target,regions,ownList||flag(target["__ownList"]));

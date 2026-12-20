@@ -327,11 +327,6 @@ static void SaveDanmakuReceipt(NSString *identifier,BOOL own){
  BOOL _sendingDanmaku;
  DGAmbient *_ambient;UIPanGestureRecognizer *_railShield,*_moreShield;NSCache *_frameCache;
  UIActivityIndicatorView *_loadingSpinner;UILabel *_elapsed,*_totalTime;UIButton *_expandCaption;BOOL _captionExpanded;BOOL _backgroundSoundState;UITapGestureRecognizer *_danmakuTap;NSString *_tappedDanmaku;
- UILabel *_liveAuthorBadge,*_liveCaption,*_liveHostName;
- DGImage *_liveHostAvatar;
- UIButton *_liveAuthor,*_enterLive;
- CAShapeLayer *_liveAvatarRing,*_liveAvatarPulse;
- BOOL _authorBroadcasting;
  DGPhotoNavigator *_photoNavigator;Work _work;DGImage *_cover,*_avatar,*_musicAvatar;UIImageView *_photoBrowse;UIScrollView *_photos;NSMutableArray<DGImage*> *_images;
  UIView *_musicAvatarAnchor;
  UIPinchGestureRecognizer *_workPinch;
@@ -408,31 +403,6 @@ static void SaveDanmakuReceipt(NSString *identifier,BOOL own){
  _sendDanmakuButton.tintColor=UIColor.whiteColor;
  _sendDanmakuButton.accessibilityLabel=@"发弹幕";
  [self.contentView addSubview:_sendDanmakuButton];
- _liveCaption=Label(18,UIFontWeightSemibold);_liveCaption.textColor=UIColor.whiteColor;_liveCaption.numberOfLines=2;
- _liveCaption.layer.shadowColor=UIColor.blackColor.CGColor;_liveCaption.layer.shadowOpacity=.9;_liveCaption.layer.shadowRadius=4;
- _liveAuthor=[UIButton buttonWithType:UIButtonTypeSystem];_liveAuthor.tintColor=UIColor.whiteColor;
- _liveAuthor.accessibilityLabel=@"主播主页";
- _liveHostAvatar=[DGImage new];_liveHostAvatar.frame=CGRectMake(0,0,32,32);_liveHostAvatar.layer.cornerRadius=16;
- _liveHostAvatar.clipsToBounds=YES;_liveHostAvatar.contentMode=UIViewContentModeScaleAspectFill;_liveHostAvatar.userInteractionEnabled=NO;
- [_liveAuthor addSubview:_liveHostAvatar];
- [_liveAuthor addTarget:self action:@selector(profile) forControlEvents:UIControlEventTouchUpInside];
- _liveHostName=Label(14,UIFontWeightSemibold);_liveHostName.textColor=UIColor.whiteColor;
- _enterLive=[UIButton buttonWithType:UIButtonTypeSystem];
- UIButtonConfiguration *enterStyle=[UIButtonConfiguration filledButtonConfiguration];
- enterStyle.title=@"进入直播间";enterStyle.cornerStyle=UIButtonConfigurationCornerStyleCapsule;
- enterStyle.baseBackgroundColor=UIColor.systemPinkColor;enterStyle.baseForegroundColor=UIColor.whiteColor;
- _enterLive.configuration=enterStyle;
- [_enterLive addTarget:self action:@selector(openLiveRoom) forControlEvents:UIControlEventTouchUpInside];
- for(UIView *view in @[_liveCaption,_liveAuthor,_liveHostName,_enterLive]){view.hidden=YES;[self.contentView addSubview:view];}
- _liveAuthorBadge=Label(9,UIFontWeightBold);_liveAuthorBadge.text=@"直播中";_liveAuthorBadge.textColor=UIColor.whiteColor;
- _liveAuthorBadge.textAlignment=NSTextAlignmentCenter;_liveAuthorBadge.backgroundColor=UIColor.systemPinkColor;
- _liveAuthorBadge.layer.cornerRadius=4;_liveAuthorBadge.clipsToBounds=YES;_liveAuthorBadge.hidden=YES;
- _liveAvatarPulse=[CAShapeLayer layer];_liveAvatarRing=[CAShapeLayer layer];
- for(CAShapeLayer *ring in @[_liveAvatarPulse,_liveAvatarRing]){
-  ring.fillColor=nil;ring.strokeColor=UIColor.systemPinkColor.CGColor;ring.lineWidth=2;ring.hidden=YES;
-  [_avatarButton.layer addSublayer:ring];
- }
- [_avatarButton addSubview:_liveAuthorBadge];
  _cleanShortcutHold=[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(holdCleanShortcut:)];
  _cleanShortcutHold.enabled=NO;
  _cleanShortcutHold.delegate=self;
@@ -531,44 +501,7 @@ static void SaveDanmakuReceipt(NSString *identifier,BOOL own){
  _caption.hidden=!hasCaption||_compact||clean;_following.hidden|=clean;_expandCaption.hidden|=clean;_elapsed.hidden|=clean;_totalTime.hidden|=clean;_photoGlass.hidden=clean||!_work.photo();_slider.hidden=clean||_compact||_work.photo();_photoNavigator.hidden=clean||_compact||!_work.photo();_photoNavigator.frame=CGRectMake(24,MAX(top+16,CGRectGetMinY(_author.frame)-40),MAX(80,w-48),30);CGFloat browsingAlpha=_photoNavigator.browsing?0:1;for(UIView *chrome in @[_author,_following,_caption,_metadata,_musicAvatarAnchor,_musicButton,_rail,_moreGlass,_expandCaption,_photoGlass,_pause,_danmaku])chrome.alpha=browsingAlpha;
  _pause.alpha=_zoomActive?0:browsingAlpha;
  [self.contentView bringSubviewToFront:_photoNavigator];if(_compact)_previewGlass.hidden=YES;if(_work.photo())[self loadPhotos];
- _liveAuthorBadge.frame=CGRectMake(5,35,35,15);
- for(CAShapeLayer *ring in @[_liveAvatarPulse,_liveAvatarRing]){
-  ring.frame=_avatarButton.bounds;ring.path=[UIBezierPath bezierPathWithOvalInRect:CGRectInset(_avatarButton.bounds,1,1)].CGPath;
- }
- if(_work.isLive){
-  for(UIView *view in @[_author,_caption,_following,_musicAvatarAnchor,_musicButton,_metadata,_rail,_moreGlass,_pause,_slider,_danmakuViewport,_expandCaption,_photoGlass,_galleryLiveGlass,_elapsed,_totalTime])view.hidden=YES;
-  const CGFloat base=h-MAX(self.safeAreaInsets.bottom,18)-20;
-  _enterLive.frame=CGRectMake(20,base-44,137,44);
-  _liveCaption.frame=CGRectMake(20,base-112,MAX(0,w-40),56);
-  _liveAuthor.frame=CGRectMake(20,base-148,32,32);
-  _liveHostName.frame=CGRectMake(59,base-148,MAX(0,w-79),32);
-  _liveHostName.text=[@"@" stringByAppendingString:Text(_work.author)];
-  _liveCaption.text=Text(_work.caption);
- }
- _liveAuthor.userInteractionEnabled=!_work.authorID.empty();
- _liveHostName.hidden=_liveAuthor.hidden=_liveCaption.hidden=_enterLive.hidden=!_work.isLive;
- _danmakuViewport.hidden=_work.isLive;
- [self updateLiveAvatarAnimation];
 }
-- (void)setAuthorBroadcasting:(BOOL)broadcasting {
- _authorBroadcasting=broadcasting;[self updateLiveAvatarAnimation];
-}
-- (void)updateLiveAvatarAnimation {
- const BOOL show=_authorBroadcasting&&!_work.isLive&&!_cleanScreen&&!_compact;
- _liveAuthorBadge.hidden=_liveAvatarRing.hidden=!show;
- const BOOL animated=show&&_core.state().active&&!UIAccessibilityIsReduceMotionEnabled();
- _liveAvatarPulse.hidden=!animated;
- if(!animated){[_liveAvatarPulse removeAnimationForKey:@"live-pulse"];return;}
- if([_liveAvatarPulse animationForKey:@"live-pulse"])return;
- CABasicAnimation *scale=[CABasicAnimation animationWithKeyPath:@"transform.scale"];
- scale.fromValue=@1;scale.toValue=@1.30;
- CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];
- fade.fromValue=@.7;fade.toValue=@0;
- CAAnimationGroup *pulse=[CAAnimationGroup animation];
- pulse.animations=@[scale,fade];pulse.duration=1.25;pulse.repeatCount=HUGE_VALF;
- [_liveAvatarPulse addAnimation:pulse forKey:@"live-pulse"];
-}
-- (void)openLiveRoom {if(self.liveRoomAction)self.liveRoomAction();}
 - (void)mediaHeight:(CGFloat)value {
  [self mediaHeight:value animationDuration:.30];
 }
@@ -747,7 +680,7 @@ static void SaveDanmakuReceipt(NSString *identifier,BOOL own){
  CGSize size=_player.presentationSize,viewport=_playerLayer.bounds.size;
  NSNumber *saved=[NSUserDefaults.standardUserDefaults objectForKey:@"douglass.fillThreshold"];
  double threshold=douglass::fillCoverageThreshold(saved?saved.doubleValue:72.);
- BOOL fill=!_work.isLive&&douglass::fillsPortrait(_fill,_compact,_work.photo(),size.width,size.height,viewport.width,viewport.height,threshold);
+ BOOL fill=douglass::fillsPortrait(_fill,_compact,_work.photo(),size.width,size.height,viewport.width,viewport.height,threshold);
  NSString *gravity=fill?AVLayerVideoGravityResizeAspectFill:AVLayerVideoGravityResizeAspect;
  const BOOL animate=animated&&self.window&&_playerLayer.readyForDisplay&&!_commentVideoDriven&&
    !_core.state().pagingMotion&&!UIAccessibilityIsReduceMotionEnabled();
@@ -806,7 +739,6 @@ static void SaveDanmakuReceipt(NSString *identifier,BOOL own){
  [_emittedSentDanmaku removeAllObjects];
  self.commentsAction=nil;self.profileAction=nil;self.musicAction=nil;self.moreAction=nil;self.actionMenuAction=nil;self.dismissCommentsAction=nil;self.advanceAction=nil;self.viewedAction=nil;self.checkpointAction=nil;
  self.cleanScreenAction=nil;self.zoomChanged=nil;
- self.liveRoomAction=nil;[self setAuthorBroadcasting:NO];
  self.recommendationWatchAction=nil;
  [_danmaku.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
 }
@@ -944,7 +876,6 @@ static void SaveDanmakuReceipt(NSString *identifier,BOOL own){
  }];
 }
 - (void)labels {
- [_liveHostAvatar remote:_work.isLive?Text(_work.avatar):@""];
  _following.hidden=_compact||_cleanScreen||!douglass::isFollowing(_work.followStatus);_author.text=[@"@" stringByAppendingString:Text(_work.author)];_caption.text=Text(_work.caption);NSMutableArray *meta=[NSMutableArray array];NSString *published=DGPublicationDateText(_work.publishedAt);if(published.length)[meta addObject:published];if(_work.location.empty()||(_work.locationKind!="ip"&&_work.locationKind!="IP属地"))[meta addObject:@"IP属地：未提供"];if(!_work.location.empty())[meta addObject:[NSString stringWithFormat:@"%@%@",(_work.locationKind=="ip"||_work.locationKind=="IP属地")?@"IP属地 ":@"作品发布地 ",Text(_work.location)]];_metadata.text=[meta componentsJoinedByString:@" · "];NSString *music=_work.musicTitle.empty()?@"作品原声":Text(_work.musicTitle),*by=_work.musicAuthor.empty()?Text(_work.author):Text(_work.musicAuthor);[_musicButton setTitle:[NSString stringWithFormat:@"♫ %@ · %@",music,by] forState:UIControlStateNormal];_likeCount.text=Text(douglass::compact(_work.likes));_commentCount.text=Text(douglass::compact(_work.comments));_collectCount.text=Text(douglass::compact(_work.collects));[_likeButton setImage:[UIImage systemImageNamed:_work.liked?@"heart.fill":@"heart" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:21 weight:UIImageSymbolWeightMedium]] forState:UIControlStateNormal];_likeButton.tintColor=_work.liked?[UIColor colorWithRed:1 green:.25 blue:.38 alpha:1]:UIColor.whiteColor;[_collectButton setImage:[UIImage systemImageNamed:_work.collected?@"star.fill":@"star" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:21 weight:UIImageSymbolWeightMedium]] forState:UIControlStateNormal];_collectButton.tintColor=_work.collected?[UIColor colorWithRed:1 green:.83 blue:.32 alpha:1]:UIColor.whiteColor;
 }
 - (void)attach:(DGPrepared*)prepared position:(double)position {
@@ -1308,9 +1239,8 @@ static void SaveDanmakuReceipt(NSString *identifier,BOOL own){
  }
 
 }
-- (void)toggle {if(self.dismissCommentsAction){self.dismissCommentsAction();return;}if(_work.isLive){[self openLiveRoom];return;}if(DGMusicPlayer()){DGMusicStop();_core.pause(NO,CACurrentMediaTime());[_galleryMotion setPlaybackPaused:NO];[self active:YES];return;}if(_player.status==AVPlayerItemStatusFailed||_core.state().watchdogExhausted){_core.resetRecovery();[self recover];return;}_core.pause(!_core.state().paused,CACurrentMediaTime());[_galleryMotion setPlaybackPaused:_core.state().paused];_pause.hidden=!_core.state().paused;if(!_core.state().paused){_core.touchProgress(CACurrentMediaTime());_core.frameClock(_core.state().progressAt);}[self active:_core.state().active];}
+- (void)toggle {if(self.dismissCommentsAction){self.dismissCommentsAction();return;}if(DGMusicPlayer()){DGMusicStop();_core.pause(NO,CACurrentMediaTime());[_galleryMotion setPlaybackPaused:NO];[self active:YES];return;}if(_player.status==AVPlayerItemStatusFailed||_core.state().watchdogExhausted){_core.resetRecovery();[self recover];return;}_core.pause(!_core.state().paused,CACurrentMediaTime());[_galleryMotion setPlaybackPaused:_core.state().paused];_pause.hidden=!_core.state().paused;if(!_core.state().paused){_core.touchProgress(CACurrentMediaTime());_core.frameClock(_core.state().progressAt);}[self active:_core.state().active];}
 - (BOOL)gestureRecognizer:(UIGestureRecognizer*)gesture shouldReceiveTouch:(UITouch*)touch {
- if(_work.isLive&&![gesture isKindOfClass:UITapGestureRecognizer.class])return NO;
  if([touch.view isDescendantOfView:_sendDanmakuButton])return NO;
  if(gesture==_workPan)return _cleanScreen&&!_compact&&!_core.state().pagingMotion&&
     ![touch.view isDescendantOfView:_moreGlass]&&!_photoNavigator.browsing;
@@ -1576,7 +1506,7 @@ static void SaveDanmakuReceipt(NSString *identifier,BOOL own){
  if(url.length&&![_galleryMotion isPreparedForURL:url])[_adjacentGalleryMotion prepareURL:url];
 }
 - (void)comments {if(self.commentsAction)self.commentsAction();}
-- (UIView *)authorTransitionSource {return _work.isLive?_liveHostAvatar:(_avatar.hidden?nil:_avatar);}
+- (UIView *)authorTransitionSource {return _avatar.hidden?nil:_avatar;}
 - (UIView *)musicTransitionSource {return _musicAvatarAnchor;}
 - (BOOL)isWorkZoomed {return _zoomActive;}
 - (void)applyWorkZoom {
@@ -1743,7 +1673,6 @@ static void SaveDanmakuReceipt(NSString *identifier,BOOL own){
 - (void)like {[self write:@"digg" add:!_work.liked];}
 - (void)collect {[self write:@"favorite" add:!_work.collected];}
 - (void)doubleLike:(UITapGestureRecognizer*)g {
- if(_work.isLive){[self openLiveRoom];return;}
  if(_cleanScreen)return;
  if(_cleanScreen)return;CGPoint point=[g locationInView:self.contentView];CGFloat angle=(arc4random_uniform(2)?1:-1)*(.16+arc4random_uniform(25)/100.);UIImageView *heart=[[UIImageView alloc]initWithImage:[UIImage systemImageNamed:@"heart.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:106 weight:UIImageSymbolWeightBold]]];heart.tintColor=[UIColor colorWithRed:1 green:.16 blue:.34 alpha:1];heart.bounds=CGRectMake(0,0,116,116);heart.center=point;heart.userInteractionEnabled=NO;heart.layer.shadowColor=UIColor.blackColor.CGColor;heart.layer.shadowOpacity=.15;heart.layer.shadowRadius=8;heart.transform=CGAffineTransformConcat(CGAffineTransformMakeRotation(angle),CGAffineTransformMakeScale(.25,.25));heart.alpha=0;[self.contentView addSubview:heart];
  DGAnimate(.22,^{heart.alpha=1;heart.transform=CGAffineTransformMakeRotation(angle);},^(BOOL done){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(DGDuration(.15)*NSEC_PER_SEC)),dispatch_get_main_queue(),^{DGAnimate(.42,^{heart.alpha=0;heart.center=CGPointMake(point.x,point.y-75);heart.transform=CGAffineTransformConcat(CGAffineTransformMakeRotation(angle*.6),CGAffineTransformMakeScale(1.4,1.4));},^(BOOL done){[heart removeFromSuperview];});});});
@@ -1915,13 +1844,13 @@ static void SaveDanmakuReceipt(NSString *identifier,BOOL own){
  [self finishScrubAt:std::isfinite(duration)&&duration>0?_slider.value*duration:NAN];
 }
 - (double)videoDuration {
- if(_work.photo()||_work.isLive)return 0;
+ if(_work.photo())return 0;
  const double duration=CMTimeGetSeconds(_player.duration);
  return std::isfinite(duration)&&duration>0?duration:_work.duration;
 }
 - (void)seekToCommentTime:(double)seconds {
  const double duration=[self videoDuration];
- if(!_player||!std::isfinite(duration)||duration<=0||seconds<0||seconds>duration)return;
+ if(!_player||!std::isfinite(seconds)||!std::isfinite(duration)||duration<=0||seconds<0||seconds>duration)return;
  [self seekStart];
  if(!_core.state().dragging)return;
  _danmakuTimeline.clearEmitted();[_danmaku.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];

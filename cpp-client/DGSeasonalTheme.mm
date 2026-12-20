@@ -1,5 +1,7 @@
 #import "DGSeasonalTheme.h"
+#import <ImageIO/ImageIO.h>
 #import <QuartzCore/QuartzCore.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -8,11 +10,132 @@
 NSNotificationName const DGSeasonalThemeChanged = @"DGSeasonalThemeChanged";
 
 namespace {
+constexpr NSUInteger ThemeImageByteLimit = 1024 * 1024;
+
+NSURL *ThemeImageURL(id value) {
+    if (![value isKindOfClass:NSString.class] || [value length] > 1400) return nil;
+    NSURL *url = [NSURL URLWithString:value];
+    if (![url.scheme.lowercaseString isEqualToString:@"https"] || !url.host.length ||
+        url.user || url.password || url.fragment) return nil;
+    return url;
+}
+
+UIImage *DecodeThemePNG(NSData *data) {
+    if (!data.length) return nil;
+    CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, nullptr);
+    if (!source) return nil;
+    UIImage *result = nil;
+    if ([(__bridge NSString *)CGImageSourceGetType(source) isEqualToString:UTTypePNG.identifier]) {
+        NSDictionary *properties = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, nullptr));
+        NSUInteger width = [properties[(__bridge NSString *)kCGImagePropertyPixelWidth] unsignedIntegerValue];
+        NSUInteger height = [properties[(__bridge NSString *)kCGImagePropertyPixelHeight] unsignedIntegerValue];
+        if (width && height && MAX(width, height) <= 2048) {
+            NSDictionary *options = @{
+                (__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+                (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @144,
+                (__bridge NSString *)kCGImageSourceShouldCacheImmediately: @YES
+            };
+            CGImageRef thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
+            if (thumbnail) {
+                result = [UIImage imageWithCGImage:thumbnail];
+                CGImageRelease(thumbnail);
+            }
+        }
+    }
+    CFRelease(source);
+    return result;
+}
+}
+
+@interface DGThemePNGRequest : NSObject <NSURLSessionDataDelegate>
+@property(nonatomic, strong) NSMutableData *data;
+@property(nonatomic, copy) void (^completion)(NSURLSessionTask *, UIImage *);
+@end
+
+@implementation DGThemePNGRequest
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
+    willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request
+    completionHandler:(void (^)(NSURLRequest *))completion {
+    completion(ThemeImageURL(request.URL.absoluteString) ? request : nil);
+}
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task
+    didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))completion {
+    const BOOL allowed = [response isKindOfClass:NSHTTPURLResponse.class] &&
+        ((NSHTTPURLResponse *)response).statusCode == 200 && response.expectedContentLength <= (int64_t)ThemeImageByteLimit;
+    if (allowed) self.data = [NSMutableData data];
+    completion(allowed ? NSURLSessionResponseAllow : NSURLSessionResponseCancel);
+}
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
+    if (data.length > ThemeImageByteLimit - self.data.length) {
+        self.data = nil;
+        [task cancel];
+        return;
+    }
+    [self.data appendData:data];
+}
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
+    UIImage *image = error ? nil : DecodeThemePNG(self.data);
+    dispatch_async(dispatch_get_main_queue(), ^{ self.completion(task, image); });
+}
+@end
+
+@interface DGThemePNG : NSObject
+@property(nonatomic, readonly) UIImage *image;
+- (void)updateURL:(NSURL *)url size:(CGSize)size;
+@end
+
+@implementation DGThemePNG {
+    NSURL *_url;
+    NSURLSessionDataTask *_task;
+    NSTimeInterval _retryAt;
+}
+- (void)updateURL:(NSURL *)url size:(CGSize)size {
+    if (_url != url && ![_url isEqual:url]) {
+        [_task cancel];
+        _task = nil;
+        _image = nil;
+        _url = url;
+        _retryAt = 0;
+    }
+    if (!_url || _task || _image || NSProcessInfo.processInfo.systemUptime < _retryAt) return;
+    NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+    configuration.HTTPShouldSetCookies = NO;
+    configuration.URLCredentialStorage = nil;
+    configuration.timeoutIntervalForResource = 12;
+    DGThemePNGRequest *loader = [DGThemePNGRequest new];
+    __weak DGThemePNG *weak = self;
+    loader.completion = ^(NSURLSessionTask *task, UIImage *image) {
+        DGThemePNG *slot = weak;
+        if (!slot || slot->_task != task) return;
+        slot->_task = nil;
+        if (!image) {
+            slot->_retryAt = NSProcessInfo.processInfo.systemUptime + 120;
+            return;
+        }
+        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
+        slot->_image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+            CGFloat scale = MIN(size.width / image.size.width, size.height / image.size.height);
+            CGSize fitted = CGSizeMake(image.size.width * scale, image.size.height * scale);
+            [image drawInRect:CGRectMake((size.width - fitted.width) * .5, (size.height - fitted.height) * .5,
+                fitted.width, fitted.height)];
+        }];
+        [NSNotificationCenter.defaultCenter postNotificationName:DGSeasonalThemeChanged object:nil];
+    };
+    NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration delegate:loader delegateQueue:nil];
+    _task = [session dataTaskWithURL:_url];
+    _task.priority = NSURLSessionTaskPriorityLow;
+    [_task resume];
+    [session finishTasksAndInvalidate];
+}
+@end
+
+namespace {
 NSString *const ThemeCacheKey = @"douglass.theme.configuration";
 NSTimer *BoundaryTimer;
 douglass::SeasonalTheme CurrentTheme;
 NSString *CurrentBadge, *CurrentParticle;
 UIImage *CurrentBadgeImage, *CurrentParticleImage;
+DGThemePNG *BadgePNG, *ParticlePNG;
 
 douglass::ThemeKind ThemeFromName(NSString *name) {
     if ([name isEqual:@"christmas"]) return douglass::ThemeKind::Christmas;
@@ -44,6 +167,10 @@ NSDictionary *ReadConfiguration(NSDictionary *source) {
     for (NSString *key in @[@"badge", @"particle"]) {
         id value = source[key];
         if ([value isKindOfClass:NSString.class] && [value length] <= 32 && [value length] > 0) result[key] = value;
+    }
+    for (NSString *key in @[@"badgeURL", @"particleURL"]) {
+        NSURL *url = ThemeImageURL(source[key]);
+        if (url) result[key] = url.absoluteString;
     }
     return result.copy;
 }
@@ -131,7 +258,15 @@ void DGRefreshSeasonalTheme(void) {
     }
     const bool badgeChanged = !SameGlyph(CurrentBadge, badge);
     const bool particleChanged = !SameGlyph(CurrentParticle, particle);
-    if (next == CurrentTheme && !badgeChanged && !particleChanged) return;
+    UIImage *previousBadge = BadgePNG.image, *previousParticle = ParticlePNG.image;
+    NSURL *badgeURL = next.hat ? ThemeImageURL(configuration[@"badgeURL"]) : nil;
+    NSURL *particleURL = next.snow ? ThemeImageURL(configuration[@"particleURL"]) : nil;
+    if (badgeURL && !BadgePNG) BadgePNG = [DGThemePNG new];
+    if (particleURL && !ParticlePNG) ParticlePNG = [DGThemePNG new];
+    [BadgePNG updateURL:badgeURL size:CGSizeMake(36, 26)];
+    [ParticlePNG updateURL:particleURL size:CGSizeMake(20, 20)];
+    if (next == CurrentTheme && !badgeChanged && !particleChanged &&
+        previousBadge == BadgePNG.image && previousParticle == ParticlePNG.image) return;
     CurrentTheme = next;
     if (badgeChanged) { CurrentBadge = badge; CurrentBadgeImage = nil; }
     if (particleChanged) { CurrentParticle = particle; CurrentParticleImage = nil; }
@@ -144,8 +279,8 @@ void DGApplySeasonalThemeConfiguration(NSDictionary *configuration) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     if (![parsed isEqual:[defaults dictionaryForKey:ThemeCacheKey]]) {
         [defaults setObject:parsed forKey:ThemeCacheKey];
-        DGRefreshSeasonalTheme();
     }
+    DGRefreshSeasonalTheme();
 }
 
 static UIImage *ChristmasHatImage(void) {
@@ -176,6 +311,7 @@ static UIImage *ChristmasHatImage(void) {
 
 UIImage *DGSeasonalBadgeImage(void) {
     if (!CurrentTheme.hat) return nil;
+    if (BadgePNG.image) return BadgePNG.image;
     if (!CurrentBadge.length) return ChristmasHatImage();
     if (!CurrentBadgeImage) CurrentBadgeImage = GlyphImage(CurrentBadge, CGSizeMake(36, 26));
     return CurrentBadgeImage;
@@ -193,8 +329,11 @@ UIImage *DGSeasonalBadgeImage(void) {
         _flakeImage = nil;
         return;
     }
-    if (CurrentParticle.length && !CurrentParticleImage) CurrentParticleImage = GlyphImage(CurrentParticle, CGSizeMake(20, 20));
-    UIImage *image = CurrentParticleImage ?: SnowflakeImage();
+    UIImage *image = ParticlePNG.image;
+    if (!image) {
+        if (CurrentParticle.length && !CurrentParticleImage) CurrentParticleImage = GlyphImage(CurrentParticle, CGSizeMake(20, 20));
+        image = CurrentParticleImage ?: SnowflakeImage();
+    }
     if (_snow && (_flakeImage != image || _fullScreen != fullScreen)) {
         [_snow removeFromSuperlayer];
         _snow = nil;

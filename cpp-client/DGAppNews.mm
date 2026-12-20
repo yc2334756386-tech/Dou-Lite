@@ -550,7 +550,7 @@ typedef void (^DGReleaseCheck)(BOOL);
     if(self.themeCheckedAt>0&&now-self.themeCheckedAt<30)return;
     self.themeCheckedAt=now;
     [self fetch:[NSURL URLWithString:ThemeURL] accept:@"application/json" reply:^(NSData *data,NSInteger status){
-        if(status==200&&data.length<=4096)DGApplySeasonalThemeConfiguration(JSONObject(data));
+        if(status==200&&data.length<=8192)DGApplySeasonalThemeConfiguration(JSONObject(data));
     }];
 }
 - (void)refreshProjectPrompt {

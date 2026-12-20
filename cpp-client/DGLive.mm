@@ -853,6 +853,9 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
 }
 - (void)chatFallbackTapped {
     if(_chatTimedOut){[self connectChat];return;}
+    [self openOfficialChat];
+}
+- (void)openOfficialChat {
     NSURL *url=RoomURL(self.room);
     if(url)[UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
 }

@@ -618,7 +618,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 - (BOOL)showingLiveDirectory {return _liveDirectory.parentViewController==self;}
 - (void)selectFeedTab:(DGFeedTab)tab {
  _barGroup.accessibilityValue=_navigationLabels[tab].text;
- if(!_draggingNavigation&&fabs(_navigationPosition-tab)>.001)[self settleNavigationAt:tab];
+ if(!_draggingNavigation&&fabs(_navigationPosition-(CGFloat)tab)>.001)[self settleNavigationAt:tab];
  [self.view setNeedsLayout];
 }
 - (void)setLiveTabsExpanded:(BOOL)expanded {
@@ -723,7 +723,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   const CGFloat step=[self navigationStep];
   const CGFloat travel=[gesture translationInView:self.view].x;
   const CGFloat offset=_navigationStart+travel;
-  const CGFloat limit=-DGMessagesTab*step;
+  const CGFloat limit=-(CGFloat)DGMessagesTab*step;
   const CGFloat bounded=std::clamp(offset,limit,(CGFloat)0);
   _navigationPosition=-(bounded+(offset-bounded)*.23)/step;
   const NSInteger notch=std::clamp<NSInteger>(lround(_navigationPosition),DGLiveTab,DGMessagesTab);

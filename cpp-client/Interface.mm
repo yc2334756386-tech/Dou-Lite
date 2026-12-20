@@ -67,7 +67,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     UIVisualEffectView *_liveTabLobe;
     UIViewController *_liveDirectory;
     UIVisualEffectView *_navigationSlider;
-    UIView *_navigationTrack;
+    UIView *_navigationTrack,*_navigationRow;
     NSArray<UILabel *> *_navigationLabels;
     UIPanGestureRecognizer *_navigationDrag;
     UISelectionFeedbackGenerator *_navigationFeedback;
@@ -238,10 +238,12 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     _navigationTrack=[UIView new];_navigationTrack.clipsToBounds=YES;_navigationTrack.userInteractionEnabled=NO;
     _navigationSlider=Glass(17);_navigationSlider.userInteractionEnabled=NO;
     [_navigationTrack addSubview:_navigationSlider];
+    _navigationRow=[UIView new];_navigationRow.userInteractionEnabled=NO;
+    [_navigationTrack addSubview:_navigationRow];
     NSMutableArray *labels=[NSMutableArray array];
     for(NSString *title in titles){
      UILabel *label=Label(15,UIFontWeightSemibold);label.text=title;label.textAlignment=NSTextAlignmentCenter;
-     [_navigationTrack addSubview:label];[labels addObject:label];
+     [_navigationRow addSubview:label];[labels addObject:label];
     }
     _navigationLabels=labels.copy;
     _navigationFeedback=[UISelectionFeedbackGenerator new];
@@ -256,11 +258,14 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
      [feed->_comments handleEdgeBack];
     });
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateVisibleLiveAvatars) name:DGLiveRoomsChanged object:nil];
-    if(_ownsBridge)[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(queueNextLiveTest) name:DGLiveTestRequested object:nil];
+    if(_ownsBridge){
+     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(queueNextLiveTest) name:DGLiveTestRequested object:nil];
+     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(testFollowedLive) name:DGFollowedLiveTestRequested object:nil];
+    }
     if(!_staticFeed){
       _messageDot=[UIView new];_messageDot.backgroundColor=UIColor.systemRedColor;
       _messageDot.layer.cornerRadius=4;_messageDot.userInteractionEnabled=NO;_messageDot.hidden=YES;
-      [_bar.contentView addSubview:_messageDot];
+      [_navigationRow addSubview:_messageDot];
       [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateMessageBadge) name:@"DGInboxUnreadChanged" object:nil];
       [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateMessageBadge) name:@"DGInboxPreferencesChanged" object:nil];
     }
@@ -648,6 +653,8 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  if(_draggingNavigation||_staticFeed||self.presentedViewController)return;
  CGPoint point=[gesture locationInView:_navigationTrack];
  if(!CGRectContainsPoint(_navigationTrack.bounds,point))return;
+ CALayer *visibleRow=_navigationRow.layer.presentationLayer?:_navigationRow.layer;
+ point.x-=CGRectGetMinX(visibleRow.frame);
  for(NSInteger tab=DGLiveTab;tab<=DGMessagesTab;++tab){
   UILabel *label=_navigationLabels[tab];
   CALayer *visible=label.layer.presentationLayer?:label.layer;
@@ -659,17 +666,21 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  }
 }
 - (CGFloat)navigationStep {
- return MAX(41,MIN(68,CGRectGetWidth(_navigationTrack.bounds)/3));
+ const CGFloat compactWidth=MAX(120,MIN(CGRectGetWidth(self.view.bounds)-146,330));
+ return MAX(41,MIN(68,(compactWidth-10)/3));
 }
 - (void)layoutNavigationTrack {
  CGFloat step=[self navigationStep];
  CGFloat center=CGRectGetMidX(_navigationTrack.bounds);
  _navigationSlider.frame=CGRectMake(center-step/2+4,1,step-8,34);
+ _navigationRow.bounds=CGRectMake(0,0,step*_navigationLabels.count,36);
+ _navigationRow.center=CGPointMake(center+step*(_navigationLabels.count-1)/2,18);
+ _navigationRow.transform=CGAffineTransformMakeTranslation(-_navigationPosition*step,0);
  UIColor *ink=[self showingLiveDirectory]||_showingMessages?UIColor.labelColor:UIColor.whiteColor;
  for(NSInteger tab=DGLiveTab;tab<=DGMessagesTab;++tab){
   UILabel *label=_navigationLabels[tab];
   const CGFloat distance=tab-_navigationPosition;
-  label.frame=CGRectMake(center+distance*step-step/2,0,step,36);
+  label.frame=CGRectMake(tab*step,0,step,36);
   const BOOL liveVisible=tab!=DGLiveTab||_liveTabsExpanded||[self showingLiveDirectory]||_draggingNavigation;
   const CGFloat edge=std::clamp((1.42-fabs(distance))/.38,0.,1.);
   label.alpha=liveVisible?edge*(1-.43*MIN(1,fabs(distance))):0;
@@ -677,16 +688,13 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  }
  const CGRect messageFrame=_navigationLabels[DGMessagesTab].frame;
  _messageDot.alpha=_navigationLabels[DGMessagesTab].alpha;
- _messageDot.frame=CGRectMake(CGRectGetMinX(_navigationTrack.frame)+CGRectGetMidX(messageFrame)+13,
-                             CGRectGetMinY(_navigationTrack.frame)+4,8,8);
+ _messageDot.frame=CGRectMake(CGRectGetMidX(messageFrame)+13,4,8,8);
 }
 - (void)interruptNavigationSettle {
  if(!_navigationSettle)return;
- const CALayer *label=_navigationLabels[DGRecommendTab].layer.presentationLayer;
- CGFloat position=_navigationPosition;
- if(label)position=DGRecommendTab+(CGRectGetMidX(_navigationTrack.bounds)-CGRectGetMidX(label.frame))/[self navigationStep];
+ CALayer *row=_navigationRow.layer.presentationLayer;
+ if(row)_navigationPosition=-row.transform.m41/[self navigationStep];
  [_navigationSettle stopAnimation:YES];_navigationSettle=nil;
- _navigationPosition=position;
  [UIView performWithoutAnimation:^{[self layoutNavigationTrack];}];
 }
 - (void)settleNavigationAt:(DGFeedTab)tab {
@@ -706,13 +714,18 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  if(gesture.state==UIGestureRecognizerStateBegan){
   ++_navigationCollapseRevision;
   [self interruptNavigationSettle];
-  _navigationStart=_navigationPosition;_navigationNotch=(NSInteger)lround(_navigationStart);
+  _navigationStart=-_navigationPosition*[self navigationStep];
+  _navigationNotch=std::clamp<NSInteger>(lround(_navigationPosition),DGLiveTab,DGMessagesTab);
   _draggingNavigation=YES;[self setLiveTabsExpanded:YES];
   [_navigationFeedback prepare];
  }
  if(gesture.state==UIGestureRecognizerStateBegan||gesture.state==UIGestureRecognizerStateChanged){
-  const CGFloat position=_navigationStart-[gesture translationInView:_barGroup].x/[self navigationStep];
-  _navigationPosition=position<0?position*.18:position>3?3+(position-3)*.18:position;
+  const CGFloat step=[self navigationStep];
+  const CGFloat travel=[gesture translationInView:self.view].x;
+  const CGFloat offset=_navigationStart+travel;
+  const CGFloat limit=-DGMessagesTab*step;
+  const CGFloat bounded=std::clamp(offset,limit,(CGFloat)0);
+  _navigationPosition=-(bounded+(offset-bounded)*.23)/step;
   const NSInteger notch=std::clamp<NSInteger>(lround(_navigationPosition),DGLiveTab,DGMessagesTab);
   if(notch!=_navigationNotch){_navigationNotch=notch;[_navigationFeedback selectionChanged];}
   [self layoutNavigationTrack];
@@ -721,7 +734,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  if(!_draggingNavigation)return;
  DGFeedTab tab=[self visibleFeedTab];
  if(gesture.state==UIGestureRecognizerStateEnded){
-  const CGFloat speed=[gesture velocityInView:_barGroup].x/[self navigationStep];
+  const CGFloat speed=[gesture velocityInView:self.view].x/[self navigationStep];
   const CGFloat projected=_navigationPosition-std::clamp(speed*.09,(CGFloat)-.6,(CGFloat).6);
   tab=(DGFeedTab)std::clamp<NSInteger>(lround(projected),DGLiveTab,DGMessagesTab);
   if(tab!=[self visibleFeedTab])[self applyFeedTab:tab];
@@ -745,7 +758,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  return YES;
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
- if(gesture==_navigationDrag){CGPoint v=[_navigationDrag velocityInView:_barGroup];return !_staticFeed&&!_comments&&!self.presentedViewController&&fabs(v.x)>fabs(v.y);}
+ if(gesture==_navigationDrag){CGPoint v=[_navigationDrag velocityInView:self.view];return !_staticFeed&&!_comments&&!self.presentedViewController&&fabs(v.x)>fabs(v.y);}
  if(gesture!=_commentLeftBack)return YES;
  const CGPoint velocity=[_commentLeftBack velocityInView:self.view];
  return [self canSwipeBackFromComments]&&velocity.x>fabs(velocity.y)*.7;
@@ -857,6 +870,11 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  [_liveDirectory willMoveToParentViewController:nil];
  [_liveDirectory.view removeFromSuperview];[_liveDirectory removeFromParentViewController];
  [self appearanceChanged];[self updateEmpty:nil];
+}
+- (void)testFollowedLive {
+ if(self.presentedViewController)return;
+ [self liveFeed];
+ DGTestFollowedLiveRooms(_liveDirectory);
 }
 - (void)openLiveRoom:(NSDictionary *)record source:(UIView *)source {
  if(self.presentedViewController)return;

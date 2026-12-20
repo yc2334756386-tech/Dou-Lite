@@ -154,7 +154,7 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
 }
 - (NSArray<NSDictionary *> *)sections {
  if(!_sections)_sections=@[
-  @{@"title":@"推荐过滤",@"rows":@[Switch(@"过滤广告",@"douglass.filter.ads",@"",NO),Switch(@"过滤直播间",@"douglass.filter.live",@"",YES),Action(@"测试下一条直播",@"testLive",@"为推荐页的下一条插入一个正在直播的房间")]},
+  @{@"title":@"推荐过滤",@"rows":@[Switch(@"过滤广告",@"douglass.filter.ads",@"",NO),Switch(@"过滤直播间",@"douglass.filter.live",@"",YES),Action(@"测试下一条直播",@"testLive",@"为推荐页的下一条插入一个正在直播的房间"),Action(@"测试关注的人直播",@"testFollowedLive",@"打开直播页并刷新正在直播的关注账号")]},
   @{@"title":@"弹幕",@"rows":@[Switch(@"显示弹幕",@"douglass.danmaku",@"",YES),Segments(@"弹幕范围",@"douglass.danmaku.range",@[@"小范围",@"中范围",@"大范围"],0,@"最大延伸至横屏视频上方"),Range(@"弹幕大小",@"douglass.danmaku.size",12,28,14,1,@""),Segments(@"弹幕颜色",@"douglass.danmaku.color",@[@"白",@"黄",@"粉",@"蓝",@"绿"],0,@""),Action(@"自定义 RGB 颜色",@"rgb",@"填写 R、G、B，范围 0～255"),Switch(@"弹幕实时变色",@"douglass.danmaku.adaptive",@"较大局部平滑变色，黑字无背景模糊",NO),Switch(@"弹幕阴影",@"douglass.danmaku.shadow",@"",YES),Action(@"字体替换",@"font",@"选择系统字体或导入字体文件")]},
   @{@"title":@"画面",@"rows":@[Switch(@"撑满画面",@"douglass.fillPortrait",@"仅对竖屏视频生效",NO),Range(@"撑满触发门槛",@"douglass.fillThreshold",0,100,72,1,@"原比例画面占播放区域达到此百分比才撑满"),Switch(@"一键清屏",@"douglass.clean.knob",@"显示可拖动的玻璃旋钮，点按清屏或恢复",NO),Segments(@"实时环境光",@"douglass.ambient",@[@"亮",@"中",@"暗",@"很暗",@"关"],1,@""),Segments(@"画质",DGPlaybackQualityKey,@[@"智能",@"高清",@"原画"],0,@"原画优先使用平台提供的作者原画，缺少原画时使用高清"),Switch(@"提高帧率",@"douglass.highFPS",@"优先平台实际提供的高帧率片源",NO)]},
   @{@"title":@"播放",@"rows":@[Switch(@"后台音频播放",@"douglass.backgroundAudio",@"退到后台只播放声音，返回后接续画面",NO),Switch(@"自动上滑",@"douglass.autoScroll",@"视频播完后播放下一条，评论打开时循环当前视频",NO),Range(@"加速到的最高倍速",@"douglass.holdMaximum",2,4,3,.1,@"按住从 1.5× 加速，上滑连续调节，松手恢复")]},
@@ -389,8 +389,9 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
   return;
  }
  if([action isEqualToString:@"projectPage"]){DGOpenProjectPage();return;}
- if([action isEqualToString:@"testLive"]){
-  [self finish:^(UIViewController *host){[NSNotificationCenter.defaultCenter postNotificationName:DGLiveTestRequested object:nil];}];
+ if([action isEqualToString:@"testLive"]||[action isEqualToString:@"testFollowedLive"]){
+  NSNotificationName name=[action isEqualToString:@"testLive"]?DGLiveTestRequested:DGFollowedLiveTestRequested;
+  [self finish:^(UIViewController *host){[NSNotificationCenter.defaultCenter postNotificationName:name object:nil];}];
   return;
  }
  if([action isEqualToString:@"resetCommentText"]){

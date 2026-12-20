@@ -546,6 +546,8 @@ typedef void (^DGReleaseCheck)(BOOL);
     [NSUserDefaults.standardUserDefaults setObject:self.content forKey:CacheKey];
 }
 - (void)refreshSeasonalTheme {
+    const auto date=NSDate.date.timeIntervalSince1970;
+    if(date<douglass::ChristmasStart||date>=douglass::ChristmasEnd)return;
     const NSTimeInterval now=NSProcessInfo.processInfo.systemUptime;
     if(self.themeCheckedAt>0&&now-self.themeCheckedAt<60)return;
     self.themeCheckedAt=now;

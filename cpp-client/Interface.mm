@@ -314,7 +314,6 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 - (void)viewDidLayoutSubviews {
  [super viewDidLayoutSubviews];CGSize size=self.view.bounds.size;CGFloat top=self.view.safeAreaInsets.top;
  _seasonalSnow.frame=self.view.bounds;
- _christmasHat.frame=CGRectMake((CGRectGetWidth(_account.bounds)-36)*.5-4,-6,36,26);
  _workScene.bounds=(CGRect){CGPointZero,size};
  _workScene.center=CGPointMake(CGRectGetMidX(self.view.bounds),CGRectGetMidY(self.view.bounds));
  const BOOL sizeChanged=!CGSizeEqualToSize(_collection.bounds.size,size);
@@ -334,6 +333,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     UIEdgeInsets safe=self.view.safeAreaInsets;
     _search.frame=CGRectMake(safe.left+48,top+9,MAX(44,size.width-safe.left-safe.right-64),44);
  _accountImage.frame=CGRectMake((_account.bounds.size.width-32)/2,8,32,32);_accountSpinner.center=CGPointMake(_account.bounds.size.width/2,_account.bounds.size.height/2);_back.frame=CGRectMake(12,top+4,44,44);_empty.frame=CGRectMake(28,media/2-90,size.width-56,260);_subtitle.preferredMaxLayoutWidth=MIN(size.width-56,420);[self layoutCleanKnob];
+ _christmasHat.frame=CGRectMake(CGRectGetMidX(_accountImage.frame)-22,CGRectGetMinY(_accountImage.frame)-14,36,26);
  _follow.tintColor=[_operation isEqualToString:@"followFeed"]?UIColor.whiteColor:UIColor.secondaryLabelColor;_recommend.tintColor=[_operation isEqualToString:@"feed"]?UIColor.whiteColor:UIColor.secondaryLabelColor;
  if(_staticFeed&&!_positioned&&!_feed.works.empty()){_positioned=YES;_current=MAX(0,MIN(_selected,(NSInteger)_feed.works.size()-1));[_collection setContentOffset:CGPointMake(0,_current*size.height) animated:NO];}
  if(!_layingOutCommentOpen&&!_commentTransition){

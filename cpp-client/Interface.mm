@@ -12,10 +12,8 @@
 #import "DGMusicIndex.h"
 #import "DGPreferences.h"
 #import "DGAppNews.h"
-#import "DGLive.h"
 #include "ChannelState.hpp"
 #include <unordered_map>
-enum DGFeedTab : NSInteger { DGLiveTab, DGFollowTab, DGRecommendTab, DGMessagesTab };
 static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &sec,const std::string &uid,long long status){
  if(!douglass::matchesAuthor(String(record[@"authorID"]),String(record[@"authorUID"]),sec,uid))return record;
  NSMutableDictionary *updated=[record mutableCopy];updated[@"authorFollowStatus"]=@(status);updated[@"authorFollowStatusKnown"]=@YES;return updated;
@@ -62,23 +60,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     DGBridge *_bridge;
     UICollectionView *_collection;
     UIView *_workScene;
-    UIVisualEffectView *_bar;NSMutableSet *_locationRequested;
-    UIView *_barGroup;
-    UIVisualEffectView *_liveTabLobe;
-    UIViewController *_liveDirectory;
-    UIVisualEffectView *_navigationSlider;
-    UIView *_navigationTrack,*_navigationRow;
-    NSArray<UILabel *> *_navigationLabels;
-    UIPanGestureRecognizer *_navigationDrag;
-    UISelectionFeedbackGenerator *_navigationFeedback;
-    UIViewPropertyAnimator *_navigationSettle;
-    CGFloat _navigationStart,_navigationPosition;
-    NSInteger _navigationNotch;
-    BOOL _liveTabsExpanded,_draggingNavigation;
-    NSUInteger _navigationCollapseRevision;
-    BOOL _queueLiveTest,_requestingLiveInsert;
-    CFTimeInterval _nextLiveLookup;
-    NSInteger _lastLiveInsert;
+    UIVisualEffectView *_bar;UISegmentedControl *_navigationTabs;NSMutableSet *_locationRequested;
     UIButton *_settings,*_recommend,*_follow,*_messages,*_account,*_back;
     DGSearchEntry *_search;
     DGImage *_accountImage;UIActivityIndicatorView *_accountSpinner;
@@ -205,10 +187,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     _departingCells=[NSHashTable weakObjectsHashTable];[_collection registerClass:DGFeedCell.class forCellWithReuseIdentifier:@"work"];[_workScene addSubview:_collection];
     if(!_staticFeed){_pull=[UIRefreshControl new];_pull.tintColor=UIColor.whiteColor;[_pull addTarget:self action:@selector(refreshFeed) forControlEvents:UIControlEventValueChanged];_collection.refreshControl=_pull;}
     if(_ownsBridge){_bridge=[DGBridge new];[_bridge mount:self.view];}
-    _bar=Glass(27);_bar.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
-    _liveTabLobe=Glass(6.5);_liveTabLobe.userInteractionEnabled=NO;_liveTabLobe.accessibilityElementsHidden=YES;
-    _barGroup=[UIView new];[_barGroup addSubview:_liveTabLobe];[_barGroup addSubview:_bar];
-    [self.view addSubview:_barGroup];_settings=Symbol(@"gearshape",self,@selector(settings));
+    _bar=Glass(27);_bar.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;[self.view addSubview:_bar];_settings=Symbol(@"gearshape",self,@selector(settings));
     _follow=[UIButton buttonWithType:UIButtonTypeSystem];[_follow setTitle:@"关注" forState:UIControlStateNormal];_follow.titleLabel.font=[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];[_follow addTarget:self action:@selector(followFeed) forControlEvents:UIControlEventTouchUpInside];[_follow addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(followList:)]];
     _recommend=[UIButton buttonWithType:UIButtonTypeSystem];[_recommend setTitle:@"推荐" forState:UIControlStateNormal];_recommend.titleLabel.font=[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];[_recommend addTarget:self action:@selector(recommend) forControlEvents:UIControlEventTouchUpInside];
     _search=[DGSearchEntry new];_search.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
@@ -217,59 +196,22 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     _messages=Symbol(@"bubble.left.and.bubble.right",self,@selector(messages));_account=Symbol(@"person.crop.circle",self,@selector(account));_account.tintColor=UIColor.whiteColor;
     _accountImage=[DGImage new];_accountImage.contentMode=UIViewContentModeScaleAspectFill;_accountImage.layer.cornerRadius=16;_accountImage.clipsToBounds=YES;_accountImage.userInteractionEnabled=NO;[_account addSubview:_accountImage];
     _accountSpinner=[[UIActivityIndicatorView alloc]initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];_accountSpinner.color=UIColor.whiteColor;_accountSpinner.hidesWhenStopped=YES;_accountSpinner.userInteractionEnabled=NO;[_account addSubview:_accountSpinner];
-    _settings.hidden=YES;
-    _navigationPosition=DGRecommendTab;
-    _barGroup.isAccessibilityElement=YES;_barGroup.accessibilityLabel=@"首页导航";
-    __weak DGFeed *accessibilityFeed=self;
-    NSArray *titles=@[@"直播",@"关注",@"推荐",@"信息"];
-    NSMutableArray *actions=[NSMutableArray array];
-    for(NSInteger tab=0;tab<(NSInteger)titles.count;++tab){
-     [actions addObject:[[UIAccessibilityCustomAction alloc]initWithName:titles[tab] actionHandler:^BOOL(UIAccessibilityCustomAction *action){
-      DGFeed *feed=accessibilityFeed;if(!feed)return NO;
-      if(tab==DGLiveTab)[feed setLiveTabsExpanded:YES];
-      [feed applyFeedTab:(DGFeedTab)tab];[feed collapseFeedTabsAfter:.55];return YES;
-     }]];
-    }
-    _barGroup.accessibilityCustomActions=actions;
-    [_barGroup addGestureRecognizer:[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(navigationHold:)]];
-    [_barGroup addGestureRecognizer:[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(tapFeedTabs:)]];
-    _navigationDrag=[[UIPanGestureRecognizer alloc]initWithTarget:self action:@selector(dragFeedTabs:)];
-    _navigationDrag.maximumNumberOfTouches=1;_navigationDrag.delegate=self;[_barGroup addGestureRecognizer:_navigationDrag];
-    _navigationTrack=[UIView new];_navigationTrack.clipsToBounds=YES;_navigationTrack.userInteractionEnabled=NO;
-    _navigationSlider=Glass(17);_navigationSlider.userInteractionEnabled=NO;
-    [_navigationTrack addSubview:_navigationSlider];
-    _navigationRow=[UIView new];_navigationRow.userInteractionEnabled=NO;
-    [_navigationTrack addSubview:_navigationRow];
-    NSMutableArray *labels=[NSMutableArray array];
-    for(NSString *title in titles){
-     UILabel *label=Label(15,UIFontWeightSemibold);label.text=title;label.textAlignment=NSTextAlignmentCenter;
-     [_navigationRow addSubview:label];[labels addObject:label];
-    }
-    _navigationLabels=labels.copy;
-    _navigationFeedback=[UISelectionFeedbackGenerator new];
-    [_bar.contentView addSubview:_navigationTrack];
-    [self selectFeedTab:DGRecommendTab];
-    [self.view addSubview:_account];[self.view addSubview:_search];
+    _settings.hidden=YES;_navigationTabs=[[UISegmentedControl alloc]initWithItems:@[@"关注",@"推荐",@"信息"]];_navigationTabs.selectedSegmentIndex=1;_navigationTabs.backgroundColor=UIColor.clearColor;[_navigationTabs addTarget:self action:@selector(navigationChanged:) forControlEvents:UIControlEventValueChanged];[_navigationTabs addGestureRecognizer:[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(navigationHold:)]];UITapGestureRecognizer *navigationTap=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(navigationTap:)];navigationTap.cancelsTouchesInView=NO;navigationTap.delegate=self;[_navigationTabs addGestureRecognizer:navigationTap];[_bar.contentView addSubview:_navigationTabs];[self.view addSubview:_account];[self.view addSubview:_search];
     __weak DGFeed *edgeOwner=self;
     DGInstallRightEdgeBack(self,self.view,^BOOL{
      return [edgeOwner canSwipeBackFromComments];
     },^{
-     DGFeed *feed=edgeOwner;if(!feed)return;
-     [feed->_comments handleEdgeBack];
+     DGFeed *feed=edgeOwner;
+     if(feed)[feed->_comments handleEdgeBack];
     });
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateVisibleLiveAvatars) name:DGLiveRoomsChanged object:nil];
-    if(_ownsBridge){
-     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(queueNextLiveTest) name:DGLiveTestRequested object:nil];
-     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(testFollowedLive) name:DGFollowedLiveTestRequested object:nil];
-    }
     if(!_staticFeed){
       _messageDot=[UIView new];_messageDot.backgroundColor=UIColor.systemRedColor;
       _messageDot.layer.cornerRadius=4;_messageDot.userInteractionEnabled=NO;_messageDot.hidden=YES;
-      [_navigationRow addSubview:_messageDot];
+      [_bar.contentView addSubview:_messageDot];
       [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateMessageBadge) name:@"DGInboxUnreadChanged" object:nil];
       [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateMessageBadge) name:@"DGInboxPreferencesChanged" object:nil];
     }
-    if(_staticFeed){_barGroup.hidden=YES;_account.hidden=YES;_back=Symbol(@"chevron.left",self,@selector(close));_back.tintColor=UIColor.whiteColor;[self.view addSubview:_back];}
+    if(_staticFeed){_bar.hidden=YES;_account.hidden=YES;_back=Symbol(@"chevron.left",self,@selector(close));_back.tintColor=UIColor.whiteColor;[self.view addSubview:_back];}
     if(!_staticFeed){
       _recommendRefreshGlass=Glass(17);_recommendRefreshGlass.hidden=YES;_recommendRefreshGlass.userInteractionEnabled=NO;
       _recommendRefreshSpinner=[[UIActivityIndicatorView alloc]initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
@@ -310,16 +252,15 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 }
 - (void)dealloc{DGEndAnimationPriority(_pagingPriority);[_pagingClock invalidate];[_commentVideoClock invalidate];[_discoveryPrefetchTimer invalidate];[NSNotificationCenter.defaultCenter removeObserver:self];}
 - (UIStatusBarStyle)preferredStatusBarStyle{
- if((!_showingMessages&&![self showingLiveDirectory])||self.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark)return UIStatusBarStyleLightContent;
+ if(!_showingMessages||self.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark)return UIStatusBarStyleLightContent;
  return UIStatusBarStyleDarkContent;
 }
 - (void)appearanceChanged{
  if(!self.isViewLoaded)return;
- if(_showingMessages||[self showingLiveDirectory])DGStyleSurface(self.view,NO,1);
+ if(_showingMessages)DGStyleSurface(self.view,NO,1);
  else{DGUnstyleSurface(self.view);self.view.backgroundColor=UIColor.blackColor;}
- _workScene.hidden=_showingMessages||[self showingLiveDirectory];
- _bar.overrideUserInterfaceStyle=(_showingMessages||[self showingLiveDirectory])?UIUserInterfaceStyleUnspecified:UIUserInterfaceStyleDark;
- _liveTabLobe.overrideUserInterfaceStyle=_bar.overrideUserInterfaceStyle;
+ _workScene.hidden=_showingMessages;
+ _bar.overrideUserInterfaceStyle=_showingMessages?UIUserInterfaceStyleUnspecified:UIUserInterfaceStyleDark;
  [self setNeedsStatusBarAppearanceUpdate];
 }
 - (void)traitCollectionDidChange:(UITraitCollection *)previous{[super traitCollectionDidChange:previous];if([previous hasDifferentColorAppearanceComparedToTraitCollection:self.traitCollection])[self appearanceChanged];}
@@ -350,7 +291,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  [self activate];
  DGDiagnostic(@"playback.work_entry",nil);
 }
-- (void)viewDidAppear:(BOOL)animated{[super viewDidAppear:animated];_visible=YES;if(_showingMessages)DGSetEmbeddedMessagesVisible(_messageChannel,YES);[self selectFeedTab:_showingMessages?DGMessagesTab:[self showingLiveDirectory]?DGLiveTab:[self activeFeedTab]];__weak DGFeed *weak=self;dispatch_async(dispatch_get_main_queue(),^{DGFeed *page=weak;if(!page||!page->_visible||!page.viewIfLoaded.window||(page.navigationController&&page.navigationController.topViewController!=page)||page.presentedViewController)return;DGMusicStop();[page activate];if(page->_ownsBridge&&DGRestoreNavigationResume(page,page->_bridge))return;DGSaveNavigationResume(page.view.window);if(page->_noticeComment.length&&page->_current<(NSInteger)page->_feed.works.size()&&!page->_comments)[page showComments:Text(page->_feed.works[page->_current].id)];else [page presentAppNews];});}
+- (void)viewDidAppear:(BOOL)animated{[super viewDidAppear:animated];_visible=YES;if(_showingMessages)DGSetEmbeddedMessagesVisible(_messageChannel,YES);_navigationTabs.selectedSegmentIndex=_showingMessages?2:[_operation isEqualToString:@"followFeed"]?0:1;__weak DGFeed *weak=self;dispatch_async(dispatch_get_main_queue(),^{DGFeed *page=weak;if(!page||!page->_visible||!page.viewIfLoaded.window||(page.navigationController&&page.navigationController.topViewController!=page)||page.presentedViewController)return;DGMusicStop();[page activate];if(page->_ownsBridge&&DGRestoreNavigationResume(page,page->_bridge))return;DGSaveNavigationResume(page.view.window);if(page->_noticeComment.length&&page->_current<(NSInteger)page->_feed.works.size()&&!page->_comments)[page showComments:Text(page->_feed.works[page->_current].id)];else [page presentAppNews];});}
 - (void)viewWillDisappear:(BOOL)animated{[super viewWillDisappear:animated];DGCacheSetIdle(NO);if(DGAppNewsIsPresented()||DGOptionsKeepsPlayback(self.presentedViewController?:self.navigationController.presentedViewController))return;if(_staticFeed)[self.navigationController setNavigationBarHidden:NO animated:animated];_visible=NO;[self finishPaging];for(DGFeedCell *cell in _collection.visibleCells)[cell active:NO];}
 - (void)viewDidDisappear:(BOOL)animated {
  [super viewDidDisappear:animated];
@@ -377,19 +318,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   }
  }
  const CGFloat media=size.height-CGRectGetHeight(_commentHost.bounds);
-    const CGFloat w=MAX(120,MIN(size.width-(_liveTabsExpanded?104:146),330));
-    _barGroup.frame=CGRectMake((size.width-w)/2-16,top+7,w+16,48);
-    _bar.frame=CGRectMake(16,0,w,48);
-    _liveTabLobe.bounds=CGRectMake(0,0,13,13);
-    _liveTabLobe.center=CGPointMake(6.5,24);
-    _liveTabLobe.transform=_liveTabsExpanded?CGAffineTransformMakeScale(.45,.45):CGAffineTransformIdentity;
-    _liveTabLobe.alpha=_liveTabsExpanded?0:1;
-    _account.frame=CGRectMake(14,top+7,44,48);
-    _navigationTrack.frame=CGRectMake(5,6,w-10,36);
-    [self layoutNavigationTrack];
-    const CGFloat refreshX=CGRectGetMinX(_barGroup.frame)+16+w/2;
-    _recommendRefreshGlass.frame=CGRectMake(refreshX-17,top+61,34,34);_recommendRefreshSpinner.center=CGPointMake(17,17);
-    if(_liveDirectory.parentViewController==self)_liveDirectory.view.frame=CGRectMake(0,top+63,size.width,MAX(0,size.height-top-63));
+    CGFloat w=MIN(size.width-136,330);_bar.frame=CGRectMake((size.width-w)/2,top+7,w,48);_account.frame=CGRectMake(14,top+7,44,48);_navigationTabs.frame=CGRectMake(5,6,w-10,36);_messageDot.frame=CGRectMake(CGRectGetMaxX(_navigationTabs.frame)-16,CGRectGetMinY(_navigationTabs.frame)+3,8,8);CGFloat refreshX=CGRectGetMinX(_bar.frame)+5+(MAX(0,MIN(1,_navigationTabs.selectedSegmentIndex))+.5)*(w-10)/3;_recommendRefreshGlass.frame=CGRectMake(refreshX-17,top+61,34,34);_recommendRefreshSpinner.center=CGPointMake(17,17);
     UIEdgeInsets safe=self.view.safeAreaInsets;
     _search.frame=CGRectMake(safe.left+48,top+9,MAX(44,size.width-safe.left-safe.right-64),44);
  _accountImage.frame=CGRectMake((_account.bounds.size.width-32)/2,8,32,32);_accountSpinner.center=CGPointMake(_account.bounds.size.width/2,_account.bounds.size.height/2);_back.frame=CGRectMake(12,top+4,44,44);_empty.frame=CGRectMake(28,media/2-90,size.width-56,260);_subtitle.preferredMaxLayoutWidth=MIN(size.width-56,420);[self layoutCleanKnob];
@@ -434,13 +363,12 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  if(selected.isWorkZoomed)_cleanScreen=NO;
  const BOOL clean=_cleanScreen||selected.isWorkZoomed;
  if(_collection.scrollEnabled)_collection.panGestureRecognizer.enabled=!clean;
- const BOOL live=_current>=0&&_current<(NSInteger)_feed.works.size()&&_feed.works[_current].isLive;
- _cleanKnob.hidden=!floating||shortcut||_showingMessages||[self showingLiveDirectory]||_comments||_feed.works.empty()||live;
+ _cleanKnob.hidden=!floating||shortcut||_showingMessages||_comments||_feed.works.empty();
  if(selected.isWorkZoomed)_cleanKnob.hidden=YES;
  _recommendRefreshGlass.hidden=!_manualRecommendationRefresh||clean||_showingMessages;
- _barGroup.hidden=_staticFeed||clean;_back.hidden=clean;
+ _bar.hidden=_staticFeed||clean;_back.hidden=clean;
  _account.hidden=_staticFeed||_showingMessages||clean;
- _search.hidden=_showingMessages||[self showingLiveDirectory]||clean||(_staticFeed&&_comments!=nil);
+ _search.hidden=_showingMessages||clean||(_staticFeed&&_comments!=nil);
  [self updateCleanUpdateBadge];
  for(DGFeedCell *cell in _collection.visibleCells)[cell cleanScreen:_cleanScreen];
 }
@@ -610,144 +538,9 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  }];
 }
 - (void)close{if(self.navigationController&&self.navigationController.viewControllers.firstObject!=self){if(self.preferredTransition){[self.navigationController popViewControllerAnimated:YES];return;}id<UIViewControllerTransitionCoordinator> transition=self.navigationController.transitionCoordinator;if(transition){if(_pendingClose)return;_pendingClose=YES;__weak DGFeed *weak=self;[transition animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context){DGFeed *self=weak;if(!self)return;self->_pendingClose=NO;dispatch_async(dispatch_get_main_queue(),^{if(self.navigationController.topViewController==self)[self.navigationController popViewControllerAnimated:YES];});}];return;}[self.navigationController popViewControllerAnimated:YES];return;}[self dismissViewControllerAnimated:YES completion:^{[NSNotificationCenter.defaultCenter postNotificationName:@"DGResumePlayback" object:nil];}];}
-- (void)updateEmpty:(NSString *)message {[self syncCleanScreen];_empty.hidden=_showingMessages||[self showingLiveDirectory]||!_feed.works.empty();_state.text=_loading?@"让喜欢的内容，流进来":@"暂时没有新内容";_subtitle.text=message?:@"视频与图文推荐 · 登录后使用你的抖音账号";_state.hidden=_loading;_subtitle.hidden=_loading;_retry.hidden=_loading;if(_loading)[_spinner startAnimating];else[_spinner stopAnimating];}
-- (DGFeedTab)activeFeedTab {
- if([_operation isEqualToString:@"followFeed"])return DGFollowTab;
- return DGRecommendTab;
-}
-- (BOOL)showingLiveDirectory {return _liveDirectory.parentViewController==self;}
-- (void)selectFeedTab:(DGFeedTab)tab {
- _barGroup.accessibilityValue=_navigationLabels[tab].text;
- if(!_draggingNavigation&&fabs(_navigationPosition-(CGFloat)tab)>.001)[self settleNavigationAt:tab];
- [self.view setNeedsLayout];
-}
-- (void)setLiveTabsExpanded:(BOOL)expanded {
- if(_liveTabsExpanded==expanded)return;
- [self.view layoutIfNeeded];
- _liveTabsExpanded=expanded;
- [self.view setNeedsLayout];
- void (^layout)(void)=^{[self.view layoutIfNeeded];};
- if(UIAccessibilityIsReduceMotionEnabled())layout();
- else [UIView animateWithDuration:.28 delay:0 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction animations:layout completion:nil];
-}
-- (void)collapseFeedTabsAfter:(NSTimeInterval)delay {
- const NSUInteger revision=++_navigationCollapseRevision;
- __weak DGFeed *weak=self;
- dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-  DGFeed *feed=weak;if(feed&&revision==feed->_navigationCollapseRevision&&!feed->_draggingNavigation)
-   [feed setLiveTabsExpanded:NO];
- });
-}
-- (void)applyFeedTab:(DGFeedTab)tab {
- switch(tab){
-  case DGLiveTab:[self liveFeed];break;
-  case DGFollowTab:[self followFeed];break;
-  case DGRecommendTab:[self recommend];break;
-  case DGMessagesTab:[self messages];break;
- }
-}
-- (DGFeedTab)visibleFeedTab {
- return _showingMessages?DGMessagesTab:[self showingLiveDirectory]?DGLiveTab:[self activeFeedTab];
-}
-- (void)tapFeedTabs:(UITapGestureRecognizer *)gesture {
- if(_draggingNavigation||_staticFeed||self.presentedViewController)return;
- CGPoint point=[gesture locationInView:_navigationTrack];
- if(!CGRectContainsPoint(_navigationTrack.bounds,point))return;
- CALayer *visibleRow=_navigationRow.layer.presentationLayer?:_navigationRow.layer;
- point.x-=CGRectGetMinX(visibleRow.frame);
- for(NSInteger tab=DGLiveTab;tab<=DGMessagesTab;++tab){
-  UILabel *label=_navigationLabels[tab];
-  CALayer *visible=label.layer.presentationLayer?:label.layer;
-  if(visible.opacity<.20||!CGRectContainsPoint(visible.frame,point))continue;
-  if(tab==[self visibleFeedTab])[self navigationTap:gesture];
-  else [self applyFeedTab:(DGFeedTab)tab];
-  if(_liveTabsExpanded)[self collapseFeedTabsAfter:.65];
-  return;
- }
-}
-- (CGFloat)navigationStep {
- const CGFloat compactWidth=MAX(120,MIN(CGRectGetWidth(self.view.bounds)-146,330));
- return MAX(41,MIN(68,(compactWidth-10)/3));
-}
-- (void)layoutNavigationTrack {
- CGFloat step=[self navigationStep];
- CGFloat center=CGRectGetMidX(_navigationTrack.bounds);
- _navigationSlider.frame=CGRectMake(center-step/2+4,1,step-8,34);
- _navigationRow.bounds=CGRectMake(0,0,step*_navigationLabels.count,36);
- _navigationRow.center=CGPointMake(center+step*(_navigationLabels.count-1)/2,18);
- _navigationRow.transform=CGAffineTransformMakeTranslation(-_navigationPosition*step,0);
- UIColor *ink=[self showingLiveDirectory]||_showingMessages?UIColor.labelColor:UIColor.whiteColor;
- for(NSInteger tab=DGLiveTab;tab<=DGMessagesTab;++tab){
-  UILabel *label=_navigationLabels[tab];
-  const CGFloat distance=tab-_navigationPosition;
-  label.frame=CGRectMake(tab*step,0,step,36);
-  const BOOL liveVisible=tab!=DGLiveTab||_liveTabsExpanded||[self showingLiveDirectory]||_draggingNavigation;
-  const CGFloat edge=std::clamp((1.42-fabs(distance))/.38,0.,1.);
-  label.alpha=liveVisible?edge*(1-.43*MIN(1,fabs(distance))):0;
-  label.textColor=ink;
- }
- const CGRect messageFrame=_navigationLabels[DGMessagesTab].frame;
- _messageDot.alpha=_navigationLabels[DGMessagesTab].alpha;
- _messageDot.frame=CGRectMake(CGRectGetMidX(messageFrame)+13,4,8,8);
-}
-- (void)interruptNavigationSettle {
- if(!_navigationSettle)return;
- CALayer *row=_navigationRow.layer.presentationLayer;
- if(row)_navigationPosition=-row.transform.m41/[self navigationStep];
- [_navigationSettle stopAnimation:YES];_navigationSettle=nil;
- [UIView performWithoutAnimation:^{[self layoutNavigationTrack];}];
-}
-- (void)settleNavigationAt:(DGFeedTab)tab {
- [self interruptNavigationSettle];
- if(UIAccessibilityIsReduceMotionEnabled()){
-  _navigationPosition=tab;[self layoutNavigationTrack];return;
- }
- UISpringTimingParameters *spring=[[UISpringTimingParameters alloc] initWithDampingRatio:.86];
- UIViewPropertyAnimator *animator=[[UIViewPropertyAnimator alloc] initWithDuration:.34 timingParameters:spring];
- __weak DGFeed *weak=self;
- [animator addAnimations:^{DGFeed *feed=weak;if(feed){feed->_navigationPosition=tab;[feed layoutNavigationTrack];}}];
- [animator addCompletion:^(UIViewAnimatingPosition position){DGFeed *feed=weak;if(feed)feed->_navigationSettle=nil;}];
- _navigationSettle=animator;
- [animator startAnimation];
-}
-- (void)dragFeedTabs:(UIPanGestureRecognizer *)gesture {
- if(gesture.state==UIGestureRecognizerStateBegan){
-  ++_navigationCollapseRevision;
-  [self interruptNavigationSettle];
-  _navigationStart=-_navigationPosition*[self navigationStep];
-  _navigationNotch=std::clamp<NSInteger>(lround(_navigationPosition),DGLiveTab,DGMessagesTab);
-  _draggingNavigation=YES;[self setLiveTabsExpanded:YES];
-  [_navigationFeedback prepare];
- }
- if(gesture.state==UIGestureRecognizerStateBegan||gesture.state==UIGestureRecognizerStateChanged){
-  const CGFloat step=[self navigationStep];
-  const CGFloat travel=[gesture translationInView:self.view].x;
-  const CGFloat offset=_navigationStart+travel;
-  const CGFloat limit=-(CGFloat)DGMessagesTab*step;
-  const CGFloat bounded=std::clamp(offset,limit,(CGFloat)0);
-  _navigationPosition=-(bounded+(offset-bounded)*.23)/step;
-  const NSInteger notch=std::clamp<NSInteger>(lround(_navigationPosition),DGLiveTab,DGMessagesTab);
-  if(notch!=_navigationNotch){_navigationNotch=notch;[_navigationFeedback selectionChanged];}
-  [self layoutNavigationTrack];
-  return;
- }
- if(!_draggingNavigation)return;
- DGFeedTab tab=[self visibleFeedTab];
- if(gesture.state==UIGestureRecognizerStateEnded){
-  const CGFloat speed=[gesture velocityInView:self.view].x/[self navigationStep];
-  const CGFloat projected=_navigationPosition-std::clamp(speed*.09,(CGFloat)-.6,(CGFloat).6);
-  tab=(DGFeedTab)std::clamp<NSInteger>(lround(projected),DGLiveTab,DGMessagesTab);
-  if(tab!=[self visibleFeedTab])[self applyFeedTab:tab];
- }
- _draggingNavigation=NO;
- [self selectFeedTab:tab];
- [self collapseFeedTabsAfter:.66];
-}
-- (void)navigationHold:(UILongPressGestureRecognizer *)gesture {
- if(_staticFeed||_comments||self.presentedViewController)return;
- if(gesture.state==UIGestureRecognizerStateBegan){++_navigationCollapseRevision;[self setLiveTabsExpanded:YES];}
- else if(gesture.state==UIGestureRecognizerStateEnded||gesture.state==UIGestureRecognizerStateCancelled)[self collapseFeedTabsAfter:1.4];
-}
+- (void)updateEmpty:(NSString *)message {[self syncCleanScreen];_empty.hidden=_showingMessages||!_feed.works.empty();_state.text=_loading?@"让喜欢的内容，流进来":@"暂时没有新内容";_subtitle.text=message?:@"视频与图文推荐 · 登录后使用你的抖音账号";_state.hidden=_loading;_subtitle.hidden=_loading;_retry.hidden=_loading;if(_loading)[_spinner startAnimating];else[_spinner stopAnimating];}
+- (void)navigationChanged:(UISegmentedControl *)tabs{if(tabs.selectedSegmentIndex==0)[self followFeed];else if(tabs.selectedSegmentIndex==1)[self recommend];else [self messages];}
+- (void)navigationHold:(UILongPressGestureRecognizer *)gesture{if([gesture locationInView:_navigationTabs].x<_navigationTabs.bounds.size.width/3)[self followList:gesture];}
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
  if(gesture==_commentLeftBack)return [self canSwipeBackFromComments];
  if(gesture==_outsideCommentTap){
@@ -755,10 +548,13 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   CALayer *panel=_commentHost.layer.presentationLayer?:_commentHost.layer;
   return [touch locationInView:_workScene].y<CGRectGetMinY(panel.frame);
  }
- return YES;
+ if(gesture.view!=_navigationTabs)return YES;
+ if(_showingMessages)return NO;
+ CGFloat width=_navigationTabs.bounds.size.width,x=[touch locationInView:_navigationTabs].x;
+ if(_navigationTabs.selectedSegmentIndex==0&&[_operation isEqualToString:@"followFeed"])return x>=0&&x<width/3;
+ return _navigationTabs.selectedSegmentIndex==1&&[_operation isEqualToString:@"feed"]&&x>=width/3&&x<width*2/3;
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
- if(gesture==_navigationDrag){CGPoint v=[_navigationDrag velocityInView:self.view];return !_staticFeed&&!_comments&&!self.presentedViewController&&fabs(v.x)>fabs(v.y);}
  if(gesture!=_commentLeftBack)return YES;
  const CGPoint velocity=[_commentLeftBack velocityInView:self.view];
  return [self canSwipeBackFromComments]&&velocity.x>fabs(velocity.y)*.7;
@@ -780,7 +576,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   [_comments handleEdgeBack];
 }
 - (void)navigationTap:(UITapGestureRecognizer *)gesture {
- BOOL selected=![self showingLiveDirectory]&&[self visibleFeedTab]==[self activeFeedTab];
+ BOOL selected=(_navigationTabs.selectedSegmentIndex==0&&[_operation isEqualToString:@"followFeed"])||(_navigationTabs.selectedSegmentIndex==1&&[_operation isEqualToString:@"feed"]);
  if(_staticFeed||!_foreground||_inactive||_showingMessages||_manualRecommendationRefresh||!selected)return;
  [[[UIImpactFeedbackGenerator alloc]initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
  _manualRecommendationRefresh=YES;++_refreshFeedback;
@@ -800,9 +596,9 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  [_recommendRefreshSpinner stopAnimating];_recommendRefreshGlass.hidden=YES;
 }
 - (void)resolveIP{
- if(!_foreground||!_visible||_current<0||_current>=(NSInteger)_feed.works.size())return;const Work &work=_feed.works[_current];if(work.isLive||work.authorID.empty()||(work.locationKind=="IP属地"&&work.location.find("·")!=std::string::npos&&work.followStatusKnown))return;NSString *sec=Text(work.authorID),*identifier=Text(work.id);if([_locationRequested containsObject:sec])return;[_locationRequested addObject:sec];NSUInteger generation=_generation;__weak DGFeed *weak=self;
+ if(!_foreground||!_visible||_current<0||_current>=(NSInteger)_feed.works.size())return;const Work &work=_feed.works[_current];if(work.authorID.empty()||(work.locationKind=="IP属地"&&work.location.find("·")!=std::string::npos&&work.followStatusKnown))return;NSString *sec=Text(work.authorID),*identifier=Text(work.id);if([_locationRequested containsObject:sec])return;[_locationRequested addObject:sec];NSUInteger generation=_generation;__weak DGFeed *weak=self;
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,500*NSEC_PER_MSEC),dispatch_get_main_queue(),^{DGFeed *self=weak;if(!self||generation!=self->_generation||self->_current>=(NSInteger)self->_feed.works.size()||Text(self->_feed.works[self->_current].id).length==0||self->_feed.works[self->_current].id!=String(identifier)){if(self)[self->_locationRequested removeObject:sec];return;}
- [self->_bridge request:@"userLocation" parameters:@{@"sec":sec} completion:^(NSDictionary *result,NSString *error){DGFeed *self=weak;if(!self||generation!=self->_generation||error)return;if([result[@"liveRoom"] isKindOfClass:NSDictionary.class])DGRememberLiveRoom(result[@"liveRoom"]);if([result[@"followStatusKnown"]boolValue])[NSNotificationCenter.defaultCenter postNotificationName:@"DGRelationshipChanged" object:nil userInfo:@{@"sec":sec,@"followStatus":result[@"followStatus"]?:@0}];NSString *location=Text(String(result[@"location"]));if(!location.length)return;for(NSUInteger i=0;i<self->_feed.works.size();i++){Work &work=self->_feed.works[i];if(work.authorID!=String(sec))continue;if(work.materialized){work.location=String(location);work.locationKind="IP属地";}if(i<self->_records.count){NSMutableDictionary *record=[self->_records[i]mutableCopy];record[@"location"]=location;record[@"locationKind"]=@"IP属地";self->_records[i]=record;}DGFeedCell *cell=(DGFeedCell *)[self->_collection cellForItemAtIndexPath:[NSIndexPath indexPathForItem:i inSection:0]];if(cell){[self configureCell:cell atIndexPath:[NSIndexPath indexPathForItem:i inSection:0]];}}}];
+ [self->_bridge request:@"userLocation" parameters:@{@"sec":sec} completion:^(NSDictionary *result,NSString *error){DGFeed *self=weak;if(!self||generation!=self->_generation||error)return;if([result[@"followStatusKnown"]boolValue])[NSNotificationCenter.defaultCenter postNotificationName:@"DGRelationshipChanged" object:nil userInfo:@{@"sec":sec,@"followStatus":result[@"followStatus"]?:@0}];NSString *location=Text(String(result[@"location"]));if(!location.length)return;for(NSUInteger i=0;i<self->_feed.works.size();i++){Work &work=self->_feed.works[i];if(work.authorID!=String(sec))continue;if(work.materialized){work.location=String(location);work.locationKind="IP属地";}if(i<self->_records.count){NSMutableDictionary *record=[self->_records[i]mutableCopy];record[@"location"]=location;record[@"locationKind"]=@"IP属地";self->_records[i]=record;}DGFeedCell *cell=(DGFeedCell *)[self->_collection cellForItemAtIndexPath:[NSIndexPath indexPathForItem:i inSection:0]];if(cell){[self configureCell:cell atIndexPath:[NSIndexPath indexPathForItem:i inSection:0]];}}}];
  });
 }
 - (void)saveChannel{
@@ -819,7 +615,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  for(DGFeedCell *cell in _collection.visibleCells)[cell active:NO];
  ++_generation;++_warmGeneration;++_feedRequest;_deferredFeedUpdate=nil;_loading=NO;_failed=NO;_cachedBootstrap=NO;[_pull endRefreshing];
  [_detailRequested removeAllObjects];[_resolvedDetails removeAllObjects];_retainedComments=nil;_retainedCommentWorkID=nil;_operation=operation.copy;
- _restoredWork=nil;_restoredApplied=NO;_checkpointWork=nil;_current=0;_lastLiveInsert=-5;_pagination.reset();_recommendationRefill.reset();_tailRecoveryRequest=0;_feed.clear();[_records removeAllObjects];
+ _restoredWork=nil;_restoredApplied=NO;_checkpointWork=nil;_current=0;_pagination.reset();_recommendationRefill.reset();_tailRecoveryRequest=0;_feed.clear();[_records removeAllObjects];
  NSDictionary *state=_channelStates[operation];[_channelStates removeObjectForKey:operation];auto snapshot=_channelSessions.take(String(operation));NSArray *records=snapshot?Array(state[@"records"]):@[];
  if(records.count){
   const NSUInteger selected=MIN(snapshot->selected,records.count-1);
@@ -846,42 +642,8 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  else {if([operation isEqualToString:@"feed"])[self startWithCachedRecommendation];[self loadFeed:YES];}
  [self.view setNeedsLayout];
 }
-- (void)recommend{[self hideLiveDirectory];[self hideMessages];[self selectFeedTab:DGRecommendTab];[self switchToChannel:@"feed"];}
-- (void)followFeed{[self hideLiveDirectory];[self hideMessages];[self selectFeedTab:DGFollowTab];[self switchToChannel:@"followFeed"];}
-- (void)liveFeed {
- if([self showingLiveDirectory])return;
- [self hideMessages];[self closeComments];[self finishPaging];
- _cleanScreen=NO;
- DGCacheSetIdle(NO);DGSuspendPrerolls();
- for(DGFeedCell *cell in _collection.visibleCells)[cell active:NO];
- if(!_liveDirectory){
-  __weak DGFeed *weak=self;
-  _liveDirectory=DGMakeLiveDirectory(_bridge,^(NSDictionary *record,UIView *source){[weak openLiveRoom:record source:source];});
- }
- [self addChildViewController:_liveDirectory];
- [self.view insertSubview:_liveDirectory.view belowSubview:_barGroup];
- [_liveDirectory didMoveToParentViewController:self];
- [self selectFeedTab:DGLiveTab];[self appearanceChanged];
- _empty.hidden=YES;[self syncCleanScreen];[self.view setNeedsLayout];
-}
-- (void)hideLiveDirectory {
- if(![self showingLiveDirectory])return;
- [_liveDirectory.view endEditing:YES];
- [_liveDirectory willMoveToParentViewController:nil];
- [_liveDirectory.view removeFromSuperview];[_liveDirectory removeFromParentViewController];
- [self appearanceChanged];[self updateEmpty:nil];
-}
-- (void)testFollowedLive {
- if(self.presentedViewController)return;
- [self liveFeed];
- DGTestFollowedLiveRooms(_liveDirectory);
-}
-- (void)openLiveRoom:(NSDictionary *)record source:(UIView *)source {
- if(self.presentedViewController)return;
- UIViewController *room=DGMakeLiveRoom(record,_bridge);
- if(!room){DGToast(self,@"直播间入口暂不可用");return;}
- [self presentPage:room zoomSource:source];
-}
+- (void)recommend{[self hideMessages];_navigationTabs.selectedSegmentIndex=1;[self switchToChannel:@"feed"];}
+- (void)followFeed{[self hideMessages];_navigationTabs.selectedSegmentIndex=0;[self switchToChannel:@"followFeed"];}
 - (void)resetChannel{[_channelStates removeAllObjects];_channelSessions.clear();_channelSessions.setScope(String(DGCurrentFeedScope()));_restoredWork=nil;_checkpointWork=nil;DGPlaybackResumeClearCheckpoint();[self cancelRecommendationFeedback];[self finishPaging];_swipedPausePositions.clear();DGCacheSetIdle(NO);_cachedBootstrap=NO;[_detailRequested removeAllObjects];[_resolvedDetails removeAllObjects];_retainedComments=nil;_retainedCommentWorkID=nil;++_generation;_loading=NO;[self closeComments];for(DGFeedCell *cell in _collection.visibleCells)[cell active:NO];_feed.clear();[_records removeAllObjects];[_collection reloadData];_current=0;_pagination.reset();_recommendationRefill.reset();_tailRecoveryRequest=0;if([_operation isEqualToString:@"feed"])[self startWithCachedRecommendation];[self loadFeed:YES];[self.view setNeedsLayout];}
 - (void)refreshFeed {
  if(_staticFeed||!_foreground||_inactive){[_pull endRefreshing];[self cancelRecommendationFeedback];return;}
@@ -912,7 +674,6 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  if(!DGIsSeenWork(work))DGRecordViewed(work);
 }
 - (void)recordViewedWork:(const Work &)work {
- if(work.isLive)return;
  const NSUInteger revision=DGSeenRevision();
  if(!_staticFeed&&!_profile&&[DGCurrentFeedScope()isEqualToString:@"anonymous"]&&_beforeProfileViews.size()<50&&!DGIsSeenWork(work))
   _beforeProfileViews.push_back(workSummary(work));
@@ -941,7 +702,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  _tailRecoveryRequest=0;
  _loading=YES;_failed=NO;[self updateEmpty:nil];
  NSUInteger generation=_generation,request=++_feedRequest;BOOL preserve=replace&&_cachedBootstrap;__weak DGFeed *weakSelf=self;
- DGResult receive=^(NSDictionary *result,NSString *error){
+ [_bridge request:_operation parameters:@{@"refresh":@(_pagination.nextRefresh()),@"cursor":Text(_pagination.cursor()),@"manual":@(fromRefresh),@"count":@(recommendation?25:10)} completion:^(NSDictionary *result,NSString *error){
   DGFeed *self=weakSelf;if(!self||generation!=self->_generation||request!=self->_feedRequest)return;
   void (^apply)(void)=^{DGFeed *self=weakSelf;if(!self||generation!=self->_generation||request!=self->_feedRequest)return;
   self->_loading=NO;
@@ -965,11 +726,10 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   NSArray *incoming=Array(result[@"items"]);
   for(NSDictionary *record in incoming){
     Work work=ReadWorkSummary(record);
-    if(work.isLive)DGRememberLiveRoom(record);
     if(!DGContentAllowed(work)||!admission.accept(work))continue;
     works.push_back(std::move(work));[fresh addObject:record];
   }
-  if(reset&&fromRefresh&&[self->_operation isEqualToString:@"followFeed"]&&self->_manualRecommendationRefresh){
+  if(reset&&fromRefresh&&!recommendation&&self->_manualRecommendationRefresh){
    douglass::WorkAdmission existing(self->_feed.works);
    const auto newWork=std::find_if(works.begin(),works.end(),[&](const Work &work){return existing.accept(work);});
    if(newWork==works.end()){
@@ -1018,7 +778,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   NSUInteger before=self->_feed.works.size();
   std::size_t added=self->_feed.append(std::move(works),[result[@"more"] boolValue],reset);
   if(recommendation)self->_recommendationRefill.complete(added);
-  if(reset){[self->_records removeAllObjects];self->_swipedPausePositions.clear();self->_current=0;self->_lastLiveInsert=-5;}
+  if(reset){[self->_records removeAllObjects];self->_swipedPausePositions.clear();self->_current=0;}
   [self->_records addObjectsFromArray:fresh];
   if([self->_operation isEqualToString:@"feed"]){
    DGCacheIngest(fresh);
@@ -1035,8 +795,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   // Appending below the current item can refill an exhausted feed while a swipe is settling.
   const BOOL holdingAtTail=recommendation&&!error&&(!replace||preserve)&&[self remainingRecommendations]<=1;
   if((self->_pagingMotion&&!holdingAtTail)||!self->_foreground||self->_inactive||DGAppNewsIsPresented())self->_deferredFeedUpdate=apply;else apply();
- };
- [_bridge request:_operation parameters:@{@"refresh":@(_pagination.nextRefresh()),@"cursor":Text(_pagination.cursor()),@"manual":@(fromRefresh),@"count":@(recommendation?25:10)} completion:receive];
+ }];
 }
 - (BOOL)canReplenishRecommendation {
  return _ownsBridge&&!_loading&&_foreground&&!_inactive&&_visible&&!_showingMessages&&
@@ -1100,13 +859,6 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     [self ensureWorkAtIndex:path.item];
     if(!_feed.works[path.item].materialized&&DGHistoryArchived(_records[path.item])){cell.bridge=_bridge;cell.presenter=self;[cell displayPendingRecord:_records[path.item]];if([_records[path.item][@"needsDetail"]boolValue])[self resolveBriefWorkAtIndex:path.item];return;}
     cell.bridge=_bridge;cell.presenter=self;const Work &work=_feed.works[path.item];[cell pagingInMotion:_pagingMotion];[cell display:work];NSString *workID=Text(work.id);if(!_restoredApplied&&[_restoredWork isEqualToString:workID]){_restoredApplied=YES;[cell restorePlaybackPosition:_restoredPosition paused:_restoredPaused];}[cell compact:_comments!=nil];[cell cleanScreen:_cleanScreen];NSString *sec=Text(work.authorID),*name=Text(work.author);NSDictionary *record=path.item<(NSInteger)_records.count?_records[path.item]:@{};__weak DGFeed *weakSelf=self;
-    [cell setAuthorBroadcasting:DGLiveRoomForAuthor(Text(work.authorID),Text(work.authorUID))!=nil];
-    __weak DGFeedCell *liveCell=cell;
-    cell.liveRoomAction=nil;
-    if(work.isLive)cell.liveRoomAction=^{
-     DGFeed *feed=weakSelf;if(!feed||feed.presentedViewController)return;
-     [feed openLiveRoom:record source:liveCell.contentView];
-    };
     cell.cleanScreenAction=^{[weakSelf toggleCleanScreen];};
     __weak DGFeedCell *weakCell=cell;cell.moreAction=^{DGFeed *self=weakSelf;if(!self||self.presentedViewController)return;[self presentMoreSettings];};cell.actionMenuAction=^(CGPoint point){DGFeed *self=weakSelf;if(!self||self.presentedViewController)return;NSMutableDictionary *options=[record mutableCopy];options[@"selectedImage"]=[weakCell selectedImageURL]?:@"";options[@"selectedMotion"]=[weakCell selectedMotionURL]?:@"";options[@"menuOrigin"]=[NSValue valueWithCGPoint:[weakCell.contentView convertPoint:point toView:self.view]];[self presentViewController:DGMakeActions(self->_bridge,options,^{[weakCell saveCurrentFrame];}) animated:YES completion:nil];};cell.viewedAction=^{DGFeed *self=weakSelf;DGFeedCell *view=weakCell;if(!self||!view||self->_pagingMotion)return;
   NSIndexPath *visible=[self->_collection indexPathForCell:view];if(!visible||visible.item!=self->_current||visible.item>=(NSInteger)self->_feed.works.size())return;
@@ -1264,7 +1016,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  }
  [self ensureWorkAtIndex:_current];
  if(_retainedCommentWorkID.length&&(_current>=(NSInteger)_feed.works.size()||![_retainedCommentWorkID isEqualToString:Text(_feed.works[_current].id)])){_retainedComments=nil;_retainedCommentWorkID=nil;}
- BOOL allowed=!_showingMessages&&![self showingLiveDirectory]&&_visible&&self.view.window&&(_anchoredPageReturning||self.presentedViewController==nil||DGOptionsKeepsPlayback(self.presentedViewController))&&DGMusicPlayer()==nil;
+ BOOL allowed=!_showingMessages&&_visible&&self.view.window&&(_anchoredPageReturning||self.presentedViewController==nil||DGOptionsKeepsPlayback(self.presentedViewController))&&DGMusicPlayer()==nil;
  DGFeedCell *selected=nil;
  for(DGFeedCell *cell in _collection.visibleCells){
   [cell leaveBackground];[cell pagingInMotion:NO];NSIndexPath *path=[_collection indexPathForCell:cell];
@@ -1299,66 +1051,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   [self resolveOriginalPlaybackAtIndex:_current];
   [self resolveGalleryMotionAtIndex:_current priority:YES];
  }
- if(allowed){[self replenishRecommendation];[self warmAfterSettling];[self resolveIP];[self prepareLiveRecommendation];}
-}
-- (void)updateVisibleLiveAvatars {
- for(DGFeedCell *cell in _collection.visibleCells){
-  NSIndexPath *path=[_collection indexPathForCell:cell];
-  if(!path||path.item>=(NSInteger)_feed.works.size())continue;
-  const Work &work=_feed.works[path.item];
-  [cell setAuthorBroadcasting:DGLiveRoomForAuthor(Text(work.authorID),Text(work.authorUID))!=nil];
- }
-}
-- (void)queueNextLiveTest {
- _queueLiveTest=YES;
- if(!_visible||self.presentedViewController)return;
- if(_showingMessages||[self showingLiveDirectory]||[self activeFeedTab]!=DGRecommendTab)[self recommend];
- [self prepareLiveRecommendation];
-}
-- (void)prepareLiveRecommendation {
- if(!_ownsBridge||_requestingLiveInsert||!_visible||_showingMessages||_comments||
-    ![_operation isEqualToString:@"feed"]||self.presentedViewController)return;
- const BOOL test=_queueLiveTest;
- NSUserDefaults *preferences=NSUserDefaults.standardUserDefaults;
- const BOOL filter=[preferences objectForKey:@"douglass.filter.live"]?[preferences boolForKey:@"douglass.filter.live"]:YES;
- const BOOL canInsert=!filter&&_current>=MAX(5,_lastLiveInsert+10);
- if(!test&&CACurrentMediaTime()<_nextLiveLookup&&(!canInsert||!DGCachedLiveRooms().count))return;
- _nextLiveLookup=CACurrentMediaTime()+60;
- _requestingLiveInsert=YES;
- const NSUInteger generation=_generation;
- __weak DGFeed *weak=self;
- DGReadLiveRooms(test,^(NSDictionary *result,NSString *error){
-  DGFeed *feed=weak;if(!feed)return;
-  feed->_requestingLiveInsert=NO;
-  if(generation!=feed->_generation||feed->_pagingMotion||feed->_collection.dragging||
-     !feed->_visible||!feed->_foreground||feed->_inactive||feed->_showingMessages||
-     feed.presentedViewController||feed->_comments)return;
-  if(!test&&(!canInsert||([NSUserDefaults.standardUserDefaults objectForKey:@"douglass.filter.live"]?[NSUserDefaults.standardUserDefaults boolForKey:@"douglass.filter.live"]:YES)))return;
-  if(error){if(test){feed->_queueLiveTest=NO;DGToast(feed,error);}return;}
-  const NSInteger next=feed->_feed.works.empty()?0:feed->_current+1;
-  if(next<(NSInteger)feed->_records.count&&[feed->_records[next][@"isLive"] boolValue]){
-   if(test){
-    NSMutableDictionary *record=[feed->_records[next] mutableCopy];record[@"liveTest"]=@YES;feed->_records[next]=record;
-    feed->_queueLiveTest=NO;DGToast(feed,@"下一条是直播，上滑查看");
-   }
-   feed->_lastLiveInsert=next;
-   return;
-  }
-  for(NSDictionary *room in Array(result[@"items"])){
-   if(!feed->_feed.insert(next,ReadWorkSummary(room)))continue;
-   NSMutableDictionary *record=[room mutableCopy];
-   if(test)record[@"liveTest"]=@YES;
-   [feed->_records insertObject:record atIndex:next];
-   [feed->_history reindex];
-   [UIView performWithoutAnimation:^{[feed->_collection insertItemsAtIndexPaths:@[[NSIndexPath indexPathForItem:next inSection:0]]];}];
-   feed->_lastLiveInsert=next;
-   if(test){feed->_queueLiveTest=NO;DGToast(feed,next?@"下一条是直播，上滑查看":@"已加载直播");}
-   [feed updateEmpty:nil];
-   if(!next)[feed activate];
-   return;
-  }
-  if(test){feed->_queueLiveTest=NO;DGToast(feed,@"暂时没有新的直播可插入");}
- });
+ if(allowed){[self replenishRecommendation];[self warmAfterSettling];[self resolveIP];}
 }
 - (void)beginPaging {
  if(_pagingMotion)return;
@@ -1656,7 +1349,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   _comments.photoWork=DGHistoryPhotoCount(record)>0;
   DGFeedCell *cell=(DGFeedCell *)[_collection cellForItemAtIndexPath:[NSIndexPath indexPathForItem:*index inSection:0]];
   const double duration=[cell videoDuration];
-  _comments.videoDuration=duration>0?duration:(!_comments.photoWork&&![record[@"isLive"] boolValue]?[record[@"duration"] doubleValue]:0);
+  _comments.videoDuration=duration>0?duration:(_comments.photoWork?0:[record[@"duration"] doubleValue]);
   _comments.coverURL=Text(String(record[@"cover"]));
   if(!_comments.coverURL.length)_comments.coverURL=Text(String(Array(record[@"images"]).firstObject));
  }
@@ -1666,7 +1359,8 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  }
  __weak DGFeed *weak=self;
  _comments.seekAction=^(double seconds){
-  DGFeed *feed=weak;if(!feed||!feed->_comments||![workID isEqualToString:[feed currentWorkIdentifier]])return;
+  DGFeed *feed=weak;
+  if(!feed||!feed->_comments||![workID isEqualToString:[feed currentWorkIdentifier]])return;
   DGFeedCell *cell=(DGFeedCell *)[feed->_collection cellForItemAtIndexPath:[NSIndexPath indexPathForItem:feed->_current inSection:0]];
   [cell seekToCommentTime:seconds];
  };
@@ -1711,7 +1405,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  } completion:nil];
 }
 - (void)workPreviewChrome:(BOOL)previewing {
- _back.alpha=_barGroup.alpha=_account.alpha=_search.alpha=_recommendRefreshGlass.alpha=previewing?0:1;
+ _back.alpha=_bar.alpha=_account.alpha=_search.alpha=_recommendRefreshGlass.alpha=previewing?0:1;
 }
 - (UIView *)workPreviewScene {return _workScene;}
 - (void)workPreviewDepth:(BOOL)previewing {
@@ -1899,12 +1593,11 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 - (void)filtersChanged{
  [_channelStates removeAllObjects];_channelSessions.clear();
  [self removeFilteredUpcomingWorks];
- _nextLiveLookup=0;
  [self activate];
 }
 - (void)removeFilteredUpcomingWorks{
  if(_staticFeed||_feed.works.empty())return;std::vector<Work> kept;NSMutableArray *records=[NSMutableArray array],*deleted=[NSMutableArray array];
- for(NSUInteger index=0;index<_feed.works.size();index++){const Work &work=_feed.works[index];if((NSInteger)index<=_current||DGContentAllowed(work)||[_records[index][@"liveTest"] boolValue]){kept.push_back(work);[records addObject:_records[index]];}else [deleted addObject:[NSIndexPath indexPathForItem:index inSection:0]];}
+ for(NSUInteger index=0;index<_feed.works.size();index++){const Work &work=_feed.works[index];if((NSInteger)index<=_current||DGContentAllowed(work)){kept.push_back(work);if(index<_records.count)[records addObject:_records[index]];}else [deleted addObject:[NSIndexPath indexPathForItem:index inSection:0]];}
  if(!deleted.count)return;
  const bool more=_feed.more;
  _feed.append(std::move(kept),more,true);
@@ -1931,10 +1624,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  if(source&&!UIAccessibilityIsReduceMotionEnabled()){
   _anchoredPage=nav;
   nav.modalPresentationStyle=UIModalPresentationFullScreen;
-  if(DGIsLiveRoomPage(page)){
-   __weak UIView *anchor=source;
-   DGApplyWorkZoom(nav,^UIView *(UIViewController *controller){return anchor.window?anchor:nil;});
-  }else DGApplyProfileZoom(nav,source);
+  DGApplyProfileZoom(nav,source);
  }else if(searchSource){
   DGConfigureSearchTransition(nav,searchSource,DGSearchTransitionBar(page));
  }else DGConfigurePageTransition(nav);
@@ -1948,7 +1638,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 }
 - (void)updateMessageBadge {
  _messageDot.hidden=!DGInboxBadgesEnabled()||!DGInboxHasUnread();
- _barGroup.accessibilityHint=_messageDot.hidden?@"左右滑动切换":@"左右滑动切换，信息有未读消息";
+ _navigationTabs.accessibilityHint=_messageDot.hidden?nil:@"信息有未读消息";
 }
 - (void)updateMessageSync {
  if(!_ownsBridge)return;
@@ -1971,11 +1661,11 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  _messageScope=DGCurrentFeedScope();
 }
 - (void)messages{
- if(_showingMessages)return;[self hideLiveDirectory];[self selectFeedTab:DGMessagesTab];DGCacheSetIdle(NO);[self closeComments];_showingMessages=YES;[self appearanceChanged];
+ if(_showingMessages)return;DGCacheSetIdle(NO);[self closeComments];_showingMessages=YES;[self appearanceChanged];
  for(DGFeedCell *cell in _collection.visibleCells)[cell active:NO];
  _collection.hidden=YES;_empty.hidden=YES;_account.hidden=YES;_search.hidden=YES;
  [self prepareMessageChannel];
- [self addChildViewController:_messageChannel];[self.view insertSubview:_messageChannel.view belowSubview:_barGroup];[_messageChannel didMoveToParentViewController:self];DGSetEmbeddedMessagesVisible(_messageChannel,YES);
+ [self addChildViewController:_messageChannel];[self.view insertSubview:_messageChannel.view belowSubview:_bar];[_messageChannel didMoveToParentViewController:self];DGSetEmbeddedMessagesVisible(_messageChannel,YES);
  _messageRefreshGlass=DGGlassCard(20);UIButton *refresh=Symbol(@"arrow.clockwise",self,@selector(refreshMessages));refresh.accessibilityLabel=@"刷新信息";refresh.frame=CGRectMake(0,0,40,40);[_messageRefreshGlass.contentView addSubview:refresh];[self.view addSubview:_messageRefreshGlass];[self syncCleanScreen];
  [self.view setNeedsLayout];
 }
@@ -1985,7 +1675,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  DGSetEmbeddedMessagesVisible(_messageChannel,NO);[_messageChannel willMoveToParentViewController:nil];[_messageChannel.view removeFromSuperview];[_messageChannel removeFromParentViewController];
  [_messageRefreshGlass removeFromSuperview];_messageRefreshGlass=nil;
  _collection.hidden=NO;_empty.hidden=!_feed.works.empty();_account.hidden=NO;_search.hidden=NO;
- [self selectFeedTab:[self activeFeedTab]];[self syncCleanScreen];[self activate];
+ _navigationTabs.selectedSegmentIndex=[_operation isEqualToString:@"followFeed"]?0:1;[self syncCleanScreen];[self activate];
 }
 - (void)account {
  if(!_profile){[self loadProfile];DGToast(self,@"正在确认账号，请稍候");return;}

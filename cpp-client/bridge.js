@@ -82,28 +82,11 @@
     for(const {name,url} of items)emojiCatalog[name]=url;
     return items;
   }).catch(error=>{emojiLoading=null;return []; }));
-  const liveRoom=(raw,ownerHint={})=>{
-    const room=mediaObject(raw);if(!room||typeof room!=='object')return null;
-    const owner=room.owner||ownerHint,stream=room.stream_url||{},hls=stream.hls_pull_url_map||{};
-    const roomID=id(room.id_str||room.room_id_str||room.id||ownerHint.room_id_str||ownerHint.room_id);
-    const webID=id(room.web_rid||owner.web_rid||ownerHint.web_rid)||String(room.share_url||room.share_info?.share_url||'').match(/^https?:\/\/live\.douyin\.com\/(\d+)(?:[/?#]|$)/)?.[1]||'';
-    const flv=stream.flv_pull_url||{};
-    const play=first(flv)||first(flv.HD1)||first(flv.SD1)||first(flv.FULL_HD1)||first(hls.HD1)||first(hls.SD1)||first(hls.FULL_HD1)||first(stream.hls_pull_url);
-    const hasWebID=/^\d{3,24}$/.test(webID);
-    if((!/^\d{3,24}$/.test(roomID)&&!hasWebID)||(!play&&!hasWebID)||[3,4].includes(Number(room.status)))return null;
-    return {id:'live_'+(roomID||webID),isLive:true,roomURL:hasWebID?'https://live.douyin.com/'+webID:'',caption:room.title||'直播中',
-      author:owner.nickname||ownerHint.nickname||'主播',authorID:owner.sec_uid||ownerHint.sec_uid||'',authorUID:id(owner.id_str||owner.uid||owner.id||ownerHint.uid),
-      avatar:first(owner.avatar_thumb)||first(ownerHint.avatar_thumb),cover:first(room.cover),play,
-      online:room.room_view_stats?.is_hidden?0:Number(room.room_view_stats?.display_value||room.user_count||0),
-      onlineText:room.room_view_stats?.is_hidden?'':room.room_view_stats?.display_short||room.user_count_str||room.stats?.user_count_str||'',
-      alternate:first(hls.HD1)||first(hls.SD1)||first(hls.FULL_HD1),images:[]};
-  };
   const user=value=>{
     value=value||{};
     const uid=id(value.uid||value.id_str||value.id);
     const followers=value.follower_count??value.mplatform_followers_count,workCount=value.aweme_count;
-    const room=liveRoom(value.room_data||value.room||value.live_room,value);
-    return {uid,sec:value.sec_uid||value.sec_user_id||'',nickname:value.nickname||'',avatar:first(value.avatar_larger)||first(value.avatar_medium)||first(value.avatar_thumb),signature:value.signature||'',followers:followers??null,followersKnown:followers!=null,following:Number(value.following_count||0),works:workCount??null,worksKnown:workCount!=null,likes:Number(value.total_favorited||0),followStatus:Number(value.follow_status||0),followStatusKnown:value.follow_status!=null,blocked:!!(value.is_block||Number(value.block_status)===1),isMe:!!value.is_me||!!(selfUID&&uid===selfUID),location:ipFrom(value),...(room?{liveRoom:room}:{})};
+    return {uid,sec:value.sec_uid||value.sec_user_id||'',nickname:value.nickname||'',avatar:first(value.avatar_larger)||first(value.avatar_medium)||first(value.avatar_thumb),signature:value.signature||'',followers:followers??null,followersKnown:followers!=null,following:Number(value.following_count||0),works:workCount??null,worksKnown:workCount!=null,likes:Number(value.total_favorited||0),followStatus:Number(value.follow_status||0),followStatusKnown:value.follow_status!=null,blocked:!!(value.is_block||Number(value.block_status)===1),isMe:!!value.is_me||!!(selfUID&&uid===selfUID),location:ipFrom(value)};
   };
   const musicIdentifier=(value)=>id(value?.id_str)||id(value?.music_id_str)||id(value?.id)||id(value?.music_id)||id(value?.mid);
   const music=value=>{
@@ -278,8 +261,7 @@
   };
   const work=item=>{
     const isAd=!!(item.is_ads||item.is_ad||(item.raw_ad_data&&Object.keys(item.raw_ad_data).length));
-    if(item.cell_room)return {...(liveRoom(item.cell_room.rawdata||item.cell_room)||{id:'',images:[]}),isAd};
-    if(Number(item.aweme_type)===101)return {...(liveRoom(item.room||item.room_data||author.room_data,author)||{id:'',images:[]}),isAd};
+    if(item.cell_room||Number(item.aweme_type)===101)return {id:'',images:[],isAd};
     const video=item.video||{},stats=item.statistics||{},author=item.author||{},sound=item.music||item.image_post_info?.music||{};
     const {images,imageMotions,hasLivePhoto}=galleryMedia(item);
     const addresses=value=>Array.isArray(value?.url_list)&&value.url_list.length?value.url_list:first(value)?[first(value)]:[];
@@ -378,7 +360,7 @@
         const data=await get(operation==='profile'?'/aweme/v1/web/user/profile/self/':'/aweme/v1/web/user/profile/other/',query);
         const person=user(data.user||data.user_info);if(operation==='profile'&&person.uid&&person.uid!=='0'){selfUID=person.uid;person.isMe=true;}return Object.assign(person,{loggedIn:!!(person.uid&&person.uid!=='0')});
       }
-      if(operation==='userLocation'){const cached=ipCache.get(params.sec);if(cached&&Date.now()-cached.at<90000)return cached.result;const data=await get('/aweme/v1/web/user/profile/other/',{sec_user_id:params.sec,publish_video_strategy_type:'2',personal_center_strategy:'1'});const profile=user(data.user||data.user_info);if(ipCache.size>150)ipCache.delete(ipCache.keys().next().value);const location=(profile.location||'').replace(/^IP属地[:：\s]*/,'');const result={location,followStatus:profile.followStatus,followStatusKnown:profile.followStatusKnown,...(profile.liveRoom?{liveRoom:profile.liveRoom}:{})};ipCache.set(params.sec,{result,at:Date.now()});return result;}
+      if(operation==='userLocation'){if(ipCache.has(params.sec))return ipCache.get(params.sec);const data=await get('/aweme/v1/web/user/profile/other/',{sec_user_id:params.sec,publish_video_strategy_type:'2',personal_center_strategy:'1'});const profile=user(data.user||data.user_info);if(ipCache.size>150)ipCache.delete(ipCache.keys().next().value);const location=(profile.location||'').replace(/^IP属地[:：\s]*/,'');const result={location,followStatus:profile.followStatus,followStatusKnown:profile.followStatusKnown};ipCache.set(params.sec,result);return result;}
       if(operation==='detail'){const data=await get('/aweme/v1/web/aweme/detail/',{aweme_id:params.id});return {items:works([data.aweme_detail||data.aweme].filter(Boolean))};}
       if(operation==='galleryMotion'){
         const identifier=String(params.id||'');
@@ -525,13 +507,7 @@
       }
       if(operation==='following'){
         const data=await get('/aweme/v1/web/user/following/list/',{sec_user_id:params.sec||'',user_id:params.uid||'',cursor,offset:cursor,count:'30',source_type:'1'});
-        const list=data.followings||data.user_list||[];
-        const liveRooms=Array.isArray(list)?list.flatMap(row=>{
-          const value=row?.user_info||row?.user||row;
-          const room=user(value).liveRoom||liveRoom(row?.room_data||row?.room,value);
-          return room?[room]:[];
-        }):[];
-        return {peopleRows:list,liveRooms,viewerUID:selfUID,peopleCursor:{current:cursor,proposed:data.cursor??null,rawRows:Array.isArray(list)?list.length:0},more:!!data.has_more};
+        const list=data.followings||data.user_list||[];return {peopleRows:list,viewerUID:selfUID,peopleCursor:{current:cursor,proposed:data.cursor??null,rawRows:Array.isArray(list)?list.length:0},more:!!data.has_more};
       }
       if(operation==='search'){
         const searchId=cursor==='0'?'':id(params.searchId);
@@ -545,28 +521,10 @@
         const data=await get('/aweme/v1/web/search/sug/',{keyword:params.kw||'',source:'aweme_general',from_group_id:''});
         return {items:(data.sug_list||[]).map(value=>({word:value.content||''})).filter(value=>value.word)};
       }
-      if(operation==='searchLive'){
-        const keyword=String(params.kw||'').trim();
-        if(!keyword)return {items:[],cursor:'0',more:false};
-        const count=Number(countFor(15));
-        const data=await get('/aweme/v1/web/live/search/',{keyword,search_channel:'aweme_live',search_source:'switch_tab',query_correct_type:'1',is_filter_search:'0',from_group_id:'',offset:cursor,count:String(count)});
-        const rows=Array.isArray(data.data)?data.data:[];
-        const items=rows.flatMap(row=>{
-          const room=liveRoom(row?.lives?.rawdata||row?.live_info||row?.room);
-          return room?[room]:[];
-        });
-        const next=id(data.cursor??data.offset)||String(Number(cursor)+rows.length);
-        return {items,cursor:next,more:rows.length>0&&next!==cursor&&(data.has_more==null?rows.length>=count:!!data.has_more)};
-      }
       if(operation==='searchUsers'){
         const data=await get('/aweme/v1/web/discover/search/',{keyword:params.kw||'',search_channel:'aweme_user_web',search_source:'normal_search',offset:cursor,count:'20',query_correct_type:'1',is_filter_search:'0'});
         const list=data.user_list||(data.data||{}).user_list||data.data||[];
-        const liveRooms=Array.isArray(list)?list.flatMap(row=>{
-          const value=row?.user_info||row?.user||row;
-          const live=user(value).liveRoom||liveRoom(row?.lives?.rawdata||row?.room_data||row?.room,value);
-          return live?[live]:[];
-        }):[];
-        return {peopleRows:list,liveRooms,viewerUID:selfUID,peopleCursor:{current:cursor,proposed:data.cursor??data.offset??0,rawRows:Array.isArray(list)?list.length:0},more:!!data.has_more};
+        return {peopleRows:list,viewerUID:selfUID,peopleCursor:{current:cursor,proposed:data.cursor??data.offset??0,rawRows:Array.isArray(list)?list.length:0},more:!!data.has_more};
       }
       if(operation==='follow'||operation==='block'){
         await writeReady();if(!params.uid||params.uid===selfUID)throw new Error('无法对该用户执行此操作');const value=params.add?'1':'0';

@@ -1,6 +1,4 @@
 #import "DGCommon.h"
-#import "DGLive.h"
-#import "DGVideoPlayer.h"
 #import <CoreImage/CoreImage.h>
 #include "ListPolicy.hpp"
 #include "SearchIndex.hpp"
@@ -63,21 +61,6 @@ static BOOL DGIsZoomBackSwipe(UIZoomTransitionInteractionContext *context, UIVie
 }
 static UIColor *DGSearchAccent() { return [UIColor colorWithRed:1 green:.14 blue:.30 alpha:1]; }
 
-void DGApplyWorkZoom(UIViewController *page,UIView *(^source)(UIViewController *)) {
-    if(UIAccessibilityIsReduceMotionEnabled())return;
-    UIZoomTransitionOptions *options=[UIZoomTransitionOptions new];
-    options.dimmingVisualEffect=[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
-    __weak UIViewController *weak=page;
-    options.interactiveDismissShouldBegin=^BOOL(UIZoomTransitionInteractionContext *context){
-        UIViewController *player=weak;
-        UIViewController *top=[player isKindOfClass:UINavigationController.class]?[(UINavigationController *)player topViewController]:player;
-        if([top conformsToProtocol:@protocol(DGInPageBack)]&&[(id<DGInPageBack>)top dgHasPreviousPage])return NO;
-        return player&&DGWorkAllowsReturnGesture(player)&&DGIsZoomBackSwipe(context,player.viewIfLoaded);
-    };
-    page.preferredTransition=[UIViewControllerTransition zoomWithOptions:options sourceViewProvider:^UIView *(UIZoomTransitionSourceViewProviderContext *context){
-        return source?source(context.zoomedViewController):nil;
-    }];
-}
 @interface DGExploreWorkCell : UITableViewCell
 - (void)record:(NSDictionary *)record recent:(BOOL)recent;
 @end
@@ -120,12 +103,10 @@ void DGApplyWorkZoom(UIViewController *page,UIView *(^source)(UIViewController *
 @property(nonatomic,readonly) UIImageView *profileTransitionSource;
 - (void)record:(NSDictionary *)record music:(BOOL)music;
 - (void)updateMusicState;
-- (void)updateBroadcast;
 @end
 @implementation DGExplorePersonCell {
     DGImage *_image;UILabel *_name,*_subtitle,*_chevron,*_newBadge;
-    UILabel *_broadcastBadge;
-    NSString *_musicID,*_musicSubtitle,*_sec,*_uid;
+    NSString *_musicID,*_musicSubtitle;
 }
 - (UIImageView *)profileTransitionSource {return _image;}
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)identifier {
@@ -136,31 +117,19 @@ void DGApplyWorkZoom(UIViewController *page,UIView *(^source)(UIViewController *
         _chevron=Label(20,UIFontWeightRegular);_chevron.text=@"›";_chevron.textColor=UIColor.tertiaryLabelColor;
         _newBadge=Label(10,UIFontWeightBold);_newBadge.text=@"新";_newBadge.textAlignment=NSTextAlignmentCenter;_newBadge.textColor=UIColor.whiteColor;_newBadge.backgroundColor=UIColor.systemPinkColor;_newBadge.layer.cornerRadius=5;_newBadge.clipsToBounds=YES;[self.contentView addSubview:_newBadge];
         for(UIView *view in @[_image,_name,_subtitle,_chevron])[self.contentView addSubview:view];
-        _broadcastBadge=Label(9,UIFontWeightSemibold);_broadcastBadge.text=@"直播中";
-        _broadcastBadge.textColor=UIColor.whiteColor;_broadcastBadge.textAlignment=NSTextAlignmentCenter;_broadcastBadge.clipsToBounds=YES;
-        _broadcastBadge.backgroundColor=UIColor.systemPinkColor;_broadcastBadge.layer.cornerRadius=4;
-        [self.contentView addSubview:_broadcastBadge];
     }return self;
 }
 - (void)layoutSubviews {
     [super layoutSubviews];CGFloat width=self.contentView.bounds.size.width;
     _image.frame=CGRectMake(20,15,56,56);_name.frame=CGRectMake(91,17,MAX(0,width-128),23);_subtitle.frame=CGRectMake(91,43,MAX(0,width-128),32);_chevron.frame=CGRectMake(width-32,25,20,30);
-    _broadcastBadge.frame=CGRectMake(28,61,40,15);
         _newBadge.frame=CGRectMake(width-63,19,23,19);if(!_newBadge.hidden)_name.frame=CGRectMake(91,17,MAX(0,width-160),23);
 }
 - (void)record:(NSDictionary *)record music:(BOOL)music {
-    _sec=music?nil:DGValue(record[@"sec"]);_uid=music?nil:DGValue(record[@"uid"]);
-    [self updateBroadcast];
     _newBadge.hidden=![record[@"newInBatch"]boolValue];self.accessoryType=music?UITableViewCellAccessoryDetailButton:UITableViewCellAccessoryNone;_chevron.hidden=music;_image.layer.cornerRadius=music?12:28;[_image remote:DGValue(record[music?@"cover":@"avatar"])];
     _musicID=music?DGValue(record[@"id"]):nil;
     _name.text=DGValue(record[music?@"title":@"nickname"]);_name.textColor=UIColor.labelColor;
     if(music){NSInteger seconds=Number(record[@"duration"]);_musicSubtitle=[NSString stringWithFormat:@"%@%@",DGValue(record[@"author"]),seconds>0?[NSString stringWithFormat:@" · %ld:%02ld",(long)seconds/60,(long)seconds%60]:@""];[self updateMusicState];}
     else {NSString *signature=[DGValue(record[@"signature"])stringByReplacingOccurrencesOfString:@"\n" withString:@" "];BOOL known=record[@"followersKnown"]?[record[@"followersKnown"]boolValue]:record[@"followers"]!=nil;NSString *followers=known?[NSString stringWithFormat:@"%@ 粉丝",DGCount(record[@"followers"])]:@"粉丝数暂未提供";_subtitle.text=signature.length?[followers stringByAppendingFormat:@"\n%@",signature]:followers;}
-}
-- (void)updateBroadcast {
-    const BOOL live=DGLiveRoomForAuthor(_sec,_uid)!=nil;
-    _image.layer.borderWidth=live?2:0;_image.layer.borderColor=UIColor.systemPinkColor.CGColor;
-    _broadcastBadge.hidden=!live;
 }
 - (void)updateMusicState {
     if(!_musicID.length)return;
@@ -180,16 +149,11 @@ static CGFloat DGWorkTileWidth(CGFloat width, NSUInteger columns) {
 @property(nonatomic,copy) NSString *identifier;
 - (void)record:(NSDictionary *)record recent:(BOOL)recent;
 - (void)refreshLiveBadge;
-- (void)setLivePreviewVisible:(BOOL)visible;
 @end
 @implementation DGGridTile {
     DGImage *_poster,*_authorAvatar;
     UILabel *_caption,*_author,*_date,*_badge,*_recent,*_newBadge,*_pinnedBadge,*_likes,*_followedBadge;
     UILabel *_liveBadge;
-    UILabel *_broadcastBadge;
-    DGVideoLayer *_broadcastLayer;
-    DGVideoPlayer *_broadcastPlayer;
-    NSString *_broadcastSource;
     UIImageView *_playBadge;
     BOOL _recordHasLivePhoto;
     CGPoint _touchOrigin;
@@ -242,8 +206,6 @@ static CGFloat DGWorkTileWidth(CGFloat width, NSUInteger columns) {
     if(!_followedBadge.hidden&&_followedBadge)nextBadgeY+=22;
     _liveBadge.frame=CGRectMake(4,nextBadgeY,45,19);
     _playBadge.frame=CGRectMake(w-28,8,20,20);
-    _broadcastLayer.frame=_poster.bounds;
-    _broadcastBadge.frame=CGRectMake(5,6,48,20);
     if(self.featured){
         _caption.frame=CGRectMake(8,posterHeight-captionHeight-35,MAX(0,w-16),captionHeight);
         _likes.frame=CGRectMake(8,posterHeight-28,MAX(0,w-16),20);
@@ -275,19 +237,6 @@ static CGFloat DGWorkTileWidth(CGFloat width, NSUInteger columns) {
 }
 - (void)record:(NSDictionary *)record recent:(BOOL)recent {
     self.identifier=DGValue(record[@"id"]);
-    const BOOL broadcasting=[record[@"isLive"] boolValue];
-    NSString *source=broadcasting?DGValue(record[@"play"]):@"";
-    if(![_broadcastSource isEqualToString:source]){
-        [self setLivePreviewVisible:NO];
-        _broadcastSource=source;
-    }
-    if(broadcasting&&!_broadcastBadge){
-        _broadcastBadge=Label(10,UIFontWeightSemibold);_broadcastBadge.text=@"直播中";
-        _broadcastBadge.textAlignment=NSTextAlignmentCenter;_broadcastBadge.textColor=UIColor.whiteColor;
-        _broadcastBadge.backgroundColor=UIColor.systemPinkColor;_broadcastBadge.layer.cornerRadius=5;
-        _broadcastBadge.clipsToBounds=YES;[_poster addSubview:_broadcastBadge];
-    }
-    _broadcastBadge.hidden=!broadcasting;
     NSUInteger imageCount=DGHistoryPhotoCount(record);
     if((self.searchResult||self.featured)&&!_playBadge){
         _playBadge=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"play.fill"]];
@@ -298,7 +247,7 @@ static CGFloat DGWorkTileWidth(CGFloat width, NSUInteger columns) {
         _playBadge.clipsToBounds=YES;
         [_poster addSubview:_playBadge];
     }
-    _playBadge.hidden=broadcasting||imageCount>0||[record[@"newInBatch"] boolValue];
+    _playBadge.hidden=imageCount>0||[record[@"newInBatch"] boolValue];
     if(self.featured){
         _author.hidden=YES;_authorAvatar.hidden=YES;_date.hidden=YES;
         _caption.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
@@ -321,10 +270,9 @@ static CGFloat DGWorkTileWidth(CGFloat width, NSUInteger columns) {
     [likes addAttribute:NSForegroundColorAttributeName value:liked?UIColor.systemRedColor:UIColor.whiteColor range:NSMakeRange(0,likes.length)];
     [likes appendAttributedString:[[NSAttributedString alloc] initWithString:count attributes:@{NSForegroundColorAttributeName:UIColor.whiteColor}]];
     _likes.attributedText=likes;
-    _likes.hidden=broadcasting;
     _likes.accessibilityLabel=[NSString stringWithFormat:@"%@，点赞数 %@",liked?@"已点赞":@"未点赞",count];
     NSString *date=DGPublicationDateText(Number(record[@"publishedAt"]));
-    _date.text=broadcasting?@"":date.length?date:@"日期未知";
+    _date.text=date.length?date:@"日期未知";
     _badge.hidden=!imageCount;
     _badge.text=[NSString stringWithFormat:@"%lu图",(unsigned long)imageCount];
     _recent.hidden=!recent;
@@ -345,37 +293,14 @@ static CGFloat DGWorkTileWidth(CGFloat width, NSUInteger columns) {
     _poster.layer.borderColor=[UIColor colorWithRed:.4 green:.9 blue:.85 alpha:1].CGColor;
     [self setNeedsLayout];
 }
-- (void)setLivePreviewVisible:(BOOL)visible {
-    if(!visible||!_broadcastSource.length){
-        _broadcastLayer.player=nil;[_broadcastLayer removeFromSuperlayer];_broadcastLayer=nil;
-        [_broadcastPlayer close];_broadcastPlayer=nil;
-        return;
-    }
-    if(_broadcastPlayer&&_broadcastPlayer.status!=AVPlayerItemStatusFailed)return;
-    if(!self.window||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
-    if(_broadcastPlayer)[self setLivePreviewVisible:NO];
-    _broadcastPlayer=[[DGVideoPlayer alloc] initWithAsset:Asset(_broadcastSource)];
-    _broadcastPlayer.muted=YES;
-    _broadcastLayer=[DGVideoLayer layer];
-    _broadcastLayer.videoGravity=AVLayerVideoGravityResizeAspectFill;
-    _broadcastLayer.frame=_poster.bounds;
-    [_poster.layer insertSublayer:_broadcastLayer atIndex:0];
-    _broadcastLayer.player=_broadcastPlayer;
-    [_broadcastPlayer playImmediatelyAtRate:1];
-}
-- (void)didMoveToWindow {[super didMoveToWindow];if(!self.window)[self setLivePreviewVisible:NO];}
 @end
 @interface DGExploreGridRow:UITableViewCell
 @property(nonatomic,copy) void (^selectWork)(NSInteger index);
 - (void)records:(NSArray *)records base:(NSInteger)base recent:(NSString *)recent;
 - (UIView *)sourceForWork:(NSInteger)index;
 - (void)refreshLiveBadges;
-- (void)setLivePreviewsVisible:(BOOL)visible;
 @end
 @implementation DGExploreGridRow{NSArray<DGGridTile *> *_tiles;}
-- (void)setLivePreviewsVisible:(BOOL)visible {
-    for(DGGridTile *tile in _tiles)[tile setLivePreviewVisible:visible&&!tile.hidden];
-}
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)identifier {
     if((self=[super initWithStyle:style reuseIdentifier:identifier])){
         self.backgroundColor=UIColor.clearColor;
@@ -679,14 +604,12 @@ static UIButton *DGSearchIcon(NSString *symbol, NSString *label) {
 @property(nonatomic) BOOL followBusy;
 - (void)showPerson:(NSDictionary *)person;
 - (void)showWorks:(NSArray<NSDictionary *> *)works;
-- (void)setBroadcasting:(BOOL)broadcasting;
-- (void)setLivePreviewVisible:(BOOL)visible;
 - (UIView *)sourceForWorkIdentifier:(NSString *)identifier;
 - (CGFloat)heightForWidth:(CGFloat)width;
 @end
 @implementation DGSearchCreatorCard {
     UIView *_card;
-    UILabel *_heading,*_name,*_followers,*_handle,*_broadcasting;
+    UILabel *_heading,*_name,*_followers,*_handle;
     DGImage *_avatar;
     UIScrollView *_carousel;
     NSMutableArray<DGGridTile *> *_previews;
@@ -714,10 +637,6 @@ static UIButton *DGSearchIcon(NSString *symbol, NSString *label) {
         _avatar.layer.cornerRadius=32;
         _avatar.clipsToBounds=YES;
         for(UIView *view in @[_heading,_avatar,_name,_followers,_handle])[_card addSubview:view];
-        _broadcasting=Label(10,UIFontWeightSemibold);_broadcasting.text=@"直播中";
-        _broadcasting.textColor=UIColor.whiteColor;_broadcasting.textAlignment=NSTextAlignmentCenter;
-        _broadcasting.backgroundColor=UIColor.systemPinkColor;_broadcasting.layer.cornerRadius=5;_broadcasting.clipsToBounds=YES;
-        _broadcasting.hidden=YES;[_card addSubview:_broadcasting];
         _profile=[UIButton buttonWithType:UIButtonTypeCustom];
         [_card addSubview:_profile];
         _follow=DGSearchButton(@"关注",13,UIFontWeightBold);
@@ -735,14 +654,6 @@ static UIButton *DGSearchIcon(NSString *symbol, NSString *label) {
 - (void)setFollowBusy:(BOOL)followBusy {
     _followBusy=followBusy;
     _follow.enabled=!followBusy;
-}
-- (void)setBroadcasting:(BOOL)broadcasting {
-    _avatar.layer.borderWidth=broadcasting?2:0;
-    _avatar.layer.borderColor=UIColor.systemPinkColor.CGColor;
-    _broadcasting.hidden=!broadcasting;
-}
-- (void)setLivePreviewVisible:(BOOL)visible {
-    [_previews.firstObject setLivePreviewVisible:visible&&!self.hidden&&!_carousel.hidden];
 }
 - (void)showPerson:(NSDictionary *)person {
     _name.text=DGValue(person[@"nickname"]);
@@ -805,7 +716,6 @@ static UIButton *DGSearchIcon(NSString *symbol, NSString *label) {
     const CGFloat cardWidth=_card.bounds.size.width;
     _heading.frame=CGRectMake(16,14,200,25);
     _avatar.frame=CGRectMake(16,53,64,64);
-    _broadcasting.frame=CGRectMake(25,106,46,17);
     _follow.frame=CGRectMake(cardWidth-96,71,80,28);
     _profile.frame=CGRectMake(16,47,MAX(0,CGRectGetMinX(_follow.frame)-22),76);
     const CGFloat labelWidth=MAX(0,CGRectGetMinX(_follow.frame)-100);
@@ -895,7 +805,6 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     NSArray<NSDictionary *> *_creatorWorks,*_visibleCreatorWorks;
     NSUInteger _extrasGeneration;
     BOOL _creatorRequested,_creatorFollowBusy,_relationshipBusy,_webImportMode;
-    NSString *_creatorLiveResolvedID;
     DGSearchSort _searchSort;
     DGSearchAssist *_assist;CGFloat _keyboardTop;douglass::SearchFlow _searchFlow;
     UIVisualEffectView *_locateGlass;UIButton *_locateButton;BOOL _locating;
@@ -913,7 +822,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     BOOL _locateKeywordResult,_aligningReturnSource,_workCountsChanged;NSArray<NSDictionary *> *_filteredWorks;__weak UIViewController *_zoomPlayer;__weak UIView *_returnSource;NSString *_returnSourceID;
     NSMapTable<UIViewController *,NSString *> *_creatorPlayerSources;
     NSArray<NSDictionary *> *_displayRecords;BOOL _displayPeople,_displayMusic,_pageQueued;NSMutableArray<NSDictionary *> *_records;NSMutableSet<NSString *> *_ids,*_detailRequested;
-    NSDictionary *_person,*_profileBroadcast;NSString *_query;douglass::CursorPage _page;BOOL _own,_loading,_failed,_locateFound,_profileLoading;
+    NSDictionary *_person;NSString *_query;douglass::CursorPage _page;BOOL _own,_loading,_failed,_locateFound,_profileLoading;
     NSString *_lastQueueID;BOOL _lastQueuePlaying,_restoreListPosition;NSUInteger _generation,_seekPages;NSInteger _selectedTab;
     douglass::SearchIndex _listIndex;douglass::SearchIndexChanges _indexChanges;DGHistoryStore *_history;BOOL _historyQueued;
     douglass::ListPresentation _displayList;NSUInteger _libraryRequest;BOOL _listReloadDeferred;
@@ -922,8 +831,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     if((self=[super init])){_bridge=bridge;_mode=mode;_records=[NSMutableArray array];_ids=[NSMutableSet set];_query=@"";_history=[[DGHistoryStore alloc]initWithRecords:_records];__weak DGExplore *weak=self;_history.changed=^(NSIndexSet *rows){DGExplore *view=weak;if(!view)return;view->_filteredWorks=nil;if(view.viewIfLoaded.window&&view.navigationController.topViewController==view)[view reloadList];else view->_workCountsChanged=YES;};}return self;
 }
 - (void)viewDidLoad {
-    [super viewDidLoad];
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(exploreLiveChanged) name:DGLiveRoomsChanged object:nil];DGStyleSurface(self.view,NO,1);
+    [super viewDidLoad];DGStyleSurface(self.view,NO,1);
     _own=_mode==DGExploreProfile&&(self.resumeData?[self.resumeData[@"own"]boolValue]:!self.sec.length);
     self.title=_mode==DGExploreSearch?@"搜索":_mode==DGExploreMusic?@"原声":_mode==DGExploreFollowing?@"关注列表":_own?@"我的":self.displayName;
     self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
@@ -1016,7 +924,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     else if(_mode==DGExploreMusic){[self seedKnownMusicWorks];[self updateMusicHeader];if([self.music[@"contextWork"]isKindOfClass:NSDictionary.class])[self resolveMusicIdentifier];else{[self loadMusicDetail];[self loadPage];}}
     else [self loadPage];
 }
-- (void)viewDidAppear:(BOOL)animated{[super viewDidAppear:animated];[self resumeVisibleLivePreviews];if(_mode==DGExploreSearch&&!_searchFlow.showingResults())[self resumeDiscovery];DGSaveNavigationResume(self.view.window);[self locateIfNeeded];if(_libraryQuery.length&&_page.hasMore())[self loadPage];__weak DGExplore *weak=self;dispatch_async(dispatch_get_main_queue(),^{DGAfterAnimations(^{DGExplore *view=weak;if(view&&view->_workCountsChanged&&view.navigationController.topViewController==view){view->_workCountsChanged=NO;[view reloadList];}});});}
+- (void)viewDidAppear:(BOOL)animated{[super viewDidAppear:animated];if(_mode==DGExploreSearch&&!_searchFlow.showingResults())[self resumeDiscovery];DGSaveNavigationResume(self.view.window);[self locateIfNeeded];if(_libraryQuery.length&&_page.hasMore())[self loadPage];__weak DGExplore *weak=self;dispatch_async(dispatch_get_main_queue(),^{DGAfterAnimations(^{DGExplore *view=weak;if(view&&view->_workCountsChanged&&view.navigationController.topViewController==view){view->_workCountsChanged=NO;[view reloadList];}});});}
 - (UIView *)searchTransitionBar {return _searchHeader.barView;}
 - (NSDictionary *)dgResumeState {
  if(!_table)return self.resumeData;
@@ -1515,9 +1423,6 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 }
 - (void)viewWillDisappear:(BOOL)animated {
  [super viewWillDisappear:animated];
- [_creatorCard setLivePreviewVisible:NO];
- for(UITableViewCell *cell in _table.visibleCells)
-  if([cell isKindOfClass:DGExploreGridRow.class])[(DGExploreGridRow *)cell setLivePreviewsVisible:NO];
  [self cancelAvatarSnap];
  [self finishAvatarOpening];
  if(animated)[self animateProfileBackground:NO];
@@ -1656,7 +1561,6 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     _extrasQuery=_query.copy;
     const NSUInteger generation=++_extrasGeneration;
     _creatorRequested=NO;
-    _creatorLiveResolvedID=nil;
     _searchCreator=nil;
     _creatorWorks=nil;
     _visibleCreatorWorks=nil;
@@ -1688,29 +1592,12 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
         DGExplore *self=weak;
         if(!self||generation!=self->_extrasGeneration||error)return;
         NSDictionary *candidate=DGRankPeople(Array(result[@"items"]),query).firstObject;
-        for(NSDictionary *room in Array(result[@"liveRooms"]))DGRememberLiveRoom(room);
         auto folded=DGSearchFold(query);
         if(folded.starts_with('@'))folded.erase(0,1);
         if(DGPersonSearchScore(candidate,folded)>0)self->_searchCreator=candidate;
         if(!self->_searchCreator)return;
         [self updateSearchCreator];
         NSString *sec=DGValue(self->_searchCreator[@"sec"]);
-        NSString *uid=DGValue(self->_searchCreator[@"uid"]);
-        if(!DGLiveRoomForAuthor(sec,uid)){
-            [self->_bridge request:@"userProfile" parameters:@{@"sec":sec,@"_backgroundSearch":@YES} completion:^(NSDictionary *profile,NSString *failure){
-                DGExplore *view=weak;if(!view||generation!=view->_extrasGeneration||failure)return;
-                NSDictionary *room=profile[@"liveRoom"];
-                if([room isKindOfClass:NSDictionary.class])DGRememberLiveRoom(room);
-                if(!DGLiveRoomForAuthor(sec,uid)){
-                    [view->_bridge request:@"searchLive" parameters:@{@"kw":DGValue(view->_searchCreator[@"nickname"]),@"count":@10,@"_backgroundSearch":@YES} completion:^(NSDictionary *result,NSString *error){
-                        DGExplore *page=weak;if(!page||generation!=page->_extrasGeneration||error)return;
-                        for(NSDictionary *entry in Array(result[@"items"]))DGRememberLiveRoom(entry);
-                        [page updateSearchCreator];
-                    }];
-                }
-                [view updateSearchCreator];
-            }];
-        }
         [self->_bridge request:@"works" parameters:@{@"sec":sec,@"cursor":@"0",@"_backgroundSearch":@YES} completion:^(NSDictionary *works,NSString *failure){
             DGExplore *self=weak;
             if(!self||generation!=self->_extrasGeneration||failure)return;
@@ -1736,7 +1623,6 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 - (void)updateSearchCreator {
     if(_mode!=DGExploreSearch)return;
     if(!_searchCreator||_searchTab!=DGSearchAll||!_searchFlow.showingResults()){
-        [_creatorCard setLivePreviewVisible:NO];
         [self layoutSearchResultsHeader];
         return;
     }
@@ -1749,48 +1635,14 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
         _creatorCard.pickWork=^(NSUInteger index){[weak openSearchCreatorWork:index];};
     }
     [_creatorCard showPerson:_searchCreator];
-    NSDictionary *room=DGLiveRoomForAuthor(DGValue(_searchCreator[@"sec"]),DGValue(_searchCreator[@"uid"]));
-    [self prepareCreatorPreview:room];
-    [_creatorCard setBroadcasting:room!=nil];
     _creatorCard.followBusy=_creatorFollowBusy;
     NSArray *works=_creatorWorks.count?_creatorWorks:[self searchCreatorPreviews:_records matchAuthor:YES];
-    if(room)works=[@[room] arrayByAddingObjectsFromArray:works];
     if(![_visibleCreatorWorks isEqualToArray:works]){
         _visibleCreatorWorks=works;
         [_creatorCard showWorks:works];
     }
     _empty.text=@"";
     [self layoutSearchResultsHeader];
-    [self updateSearchLivePreview];
-}
-- (void)prepareCreatorPreview:(NSDictionary *)room {
-    if(!room||DGValue(room[@"play"]).length)return;
-    const NSUInteger generation=_extrasGeneration;
-    NSString *identifier=DGValue(room[@"id"]);
-    if([_creatorLiveResolvedID isEqualToString:identifier])return;
-    _creatorLiveResolvedID=identifier;
-    __weak DGExplore *weak=self;
-    DGReadLiveRoomForPreview(room,^(NSDictionary *fresh,NSString *error){
-        DGExplore *page=weak;
-        if(page&&generation==page->_extrasGeneration&&fresh)[page updateSearchCreator];
-    });
-}
-- (void)updateSearchLivePreview {
-    if(!_creatorCard)return;
-    const CGRect rect=[_creatorCard convertRect:_creatorCard.bounds toView:_table];
-    [_creatorCard setLivePreviewVisible:self.navigationController.topViewController==self&&self.viewIfLoaded.window&&CGRectIntersectsRect(rect,_table.bounds)];
-}
-- (void)resumeVisibleLivePreviews {
-    [self updateSearchLivePreview];
-    if(_mode!=DGExploreProfile||!self.viewIfLoaded.window||self.navigationController.topViewController!=self)return;
-    for(UITableViewCell *cell in _table.visibleCells)
-        if([cell isKindOfClass:DGExploreGridRow.class])[(DGExploreGridRow *)cell setLivePreviewsVisible:YES];
-}
-- (void)exploreLiveChanged {
-    if(!self.viewIfLoaded.window||self.navigationController.topViewController!=self)return;
-    for(UITableViewCell *cell in _table.visibleCells)
-        if([cell isKindOfClass:DGExplorePersonCell.class])[(DGExplorePersonCell *)cell updateBroadcast];
-    if(_mode==DGExploreSearch)[self updateSearchCreator];
 }
 - (void)openSearchCreator {
     if(!DGValue(_searchCreator[@"sec"]).length||self.navigationController.topViewController!=self)return;
@@ -2060,24 +1912,8 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
             [self->_footer setTitle:@"重新读取个人资料" forState:UIControlStateNormal];self->_footer.enabled=YES;return;
         }
         self->_person=result;[self showProfile:result];
-        [self updateProfileBroadcast];
         if(!self.resumeData||!self->_records.count)[self resetList];
     }];
-}
-- (void)updateProfileBroadcast {
-    NSDictionary *room=_person[@"liveRoom"];
-    if([room isKindOfClass:NSDictionary.class])DGRememberLiveRoom(room);
-    _profileBroadcast=DGLiveRoomForAuthor(self.sec,self.uid);
-    _filteredWorks=nil;
-    __weak DGExplore *weak=self;
-    DGReadLiveRooms(NO,^(NSDictionary *result,NSString *error){
-        DGExplore *view=weak;if(!view)return;
-        NSDictionary *live=DGLiveRoomForAuthor(view.sec,view.uid);
-        if(live==view->_profileBroadcast||[live isEqual:view->_profileBroadcast])return;
-        view->_profileBroadcast=live;
-        view->_filteredWorks=nil;
-        [view reloadList];
-    });
 }
 - (void)loadFollowingIdentity {
     __weak DGExplore *weakSelf=self;
@@ -2216,8 +2052,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
  }
  const BOOL sortingProfile=_profileSort&&_selectedTab==0;
  const BOOL filtering=_libraryQuery.length&&[self showsLibrarySearch];
- const BOOL broadcast=_mode==DGExploreProfile&&_selectedTab==0&&!filtering&&_profileBroadcast;
- if(!sortingProfile&&!filtering&&!broadcast)return _records;
+ if(!sortingProfile&&!filtering)return _records;
  if(_filteredWorks)return _filteredWorks;
  NSArray<NSDictionary *> *works=_records;
  if(filtering){
@@ -2244,7 +2079,6 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
    return dateA>dateB?NSOrderedAscending:dateA<dateB?NSOrderedDescending:NSOrderedSame;
   }];
  }
- if(broadcast)works=[@[_profileBroadcast] arrayByAddingObjectsFromArray:works];
  _filteredWorks=works.copy;
  return _filteredWorks;
 }
@@ -2415,7 +2249,6 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     DGResult receive=^(NSDictionary *result,NSString *error){
         DGExplore *self=weakSelf;if(!self||generation!=self->_generation)return;self->_loading=NO;[self->_pageSpinner stopAnimating];[self->_refresh endRefreshing];if(self->_mode==DGExploreSearch)DGDiagnostic(@"search.response",[NSString stringWithFormat:@"success=%d returned=%lu generation=%lu",!error,(unsigned long)Array(result[@"items"]).count,(unsigned long)generation]);
         if(![scope isEqualToString:DGCurrentFeedScope()]){[self finishWorkPageRequest];return;}
-        for(NSDictionary *room in Array(result[@"liveRooms"]))DGRememberLiveRoom(room);
         if(error){[self endLocate];self->_failed=YES;if(self->_mode==DGExploreMusic&&self->_records.count)self->_context.text=[NSString stringWithFormat:@"平台列表暂不可用 · 已识别 %lu 条",(unsigned long)self->_records.count];if(!self->_records.count)self->_empty.text=error;[self->_footer setTitle:@"加载失败，轻点重试" forState:UIControlStateNormal];self->_footer.enabled=YES;[self updateLibraryProgress];[self finishWorkPageRequest];return;}
         BOOL people=[self peopleRows],music=[self musicRows];NSUInteger firstAdded=self->_records.count;BOOL reordered=NO;
         NSArray *incoming=Array(result[@"items"]);
@@ -2891,7 +2724,6 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
  });
 }
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
- if(scrollView==_table)[self updateSearchLivePreview];
     if(scrollView==_table&&_mode==DGExploreProfile)[self updateProfileAvatar];
     if(scrollView==_table&&(_table.dragging||_table.decelerating))[self updateSearchCollapse];
  if(scrollView==_table&&_libraryEntry)[self layoutLibraryEntryAnimated:NO];
@@ -3019,23 +2851,30 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
  }
  DGDiagnosticMemory(@"explore.open_work");[self dismissLibraryEntry];DGMusicStop();
  NSDictionary *selected=works[index];
- const BOOL live=[selected[@"isLive"] boolValue];
  NSDictionary *cached=DGHistoryPhotoCount(selected)?DGCachedGallerySources(DGValue(selected[@"id"])):nil;
  NSDictionary *ready=cached?DGMergeGalleryMotion(selected,cached):selected;
  if(ready!=selected){NSMutableArray *updated=[works mutableCopy];updated[index]=ready;works=updated;}
- CFTimeInterval preparing=CACurrentMediaTime();UIViewController *player=live?DGMakeLiveRoom(selected,_bridge):DGMakeWorkPlayer(works,index,_bridge);DGDiagnostic(@"explore.work_prepared",[NSString stringWithFormat:@"records=%lu selected=%ld ms=%.1f lazy=1",(unsigned long)works.count,(long)index,(CACurrentMediaTime()-preparing)*1000]);
- if(!player){DGToast(self,@"直播间入口暂不可用");return;}
- if(!live)[self continuePlayerFromWorks:works player:player];
- if(!navigation){
-  UIViewController *page=live?[[DGNavigationController alloc] initWithRootViewController:player]:player;
-  page.modalPresentationStyle=UIModalPresentationFullScreen;[self presentViewController:page animated:YES completion:nil];return;
- }
+ CFTimeInterval preparing=CACurrentMediaTime();UIViewController *player=DGMakeWorkPlayer(works,index,_bridge);DGDiagnostic(@"explore.work_prepared",[NSString stringWithFormat:@"records=%lu selected=%ld ms=%.1f lazy=1",(unsigned long)works.count,(long)index,(CACurrentMediaTime()-preparing)*1000]);
+ [self continuePlayerFromWorks:works player:player];
+ if(!navigation){player.modalPresentationStyle=UIModalPresentationFullScreen;[self presentViewController:player animated:YES completion:nil];return;}
  NSString *identifier=DGValue(works[index][@"id"]);__weak DGExplore *weak=self;
  if(fromCreatorCard&&identifier.length){
   if(!_creatorPlayerSources)_creatorPlayerSources=[NSMapTable weakToStrongObjectsMapTable];
   [_creatorPlayerSources setObject:identifier forKey:player];
  }
- DGApplyWorkZoom(player,^UIView *(UIViewController *workPlayer){return [weak sourceForReturningPlayer:workPlayer fallback:identifier];});
+ if(!UIAccessibilityIsReduceMotionEnabled()){
+  UIZoomTransitionOptions *options=[UIZoomTransitionOptions new];
+  options.dimmingVisualEffect=[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
+  __weak UIViewController *weakPlayer=player;
+  options.interactiveDismissShouldBegin=^BOOL(UIZoomTransitionInteractionContext *context){
+   UIViewController *workPlayer=weakPlayer;
+   return workPlayer&&DGWorkAllowsReturnGesture(workPlayer)&&DGIsZoomBackSwipe(context,workPlayer.viewIfLoaded);
+  };
+  player.preferredTransition=[UIViewControllerTransition zoomWithOptions:options sourceViewProvider:^UIView *(UIZoomTransitionSourceViewProviderContext *context){
+   DGExplore *self=weak;if(!self)return nil;
+   return [self sourceForReturningPlayer:context.zoomedViewController fallback:identifier];
+  }];
+ }
  _zoomPlayer=player;
  [navigation pushViewController:player animated:YES];
 }
@@ -3127,14 +2966,6 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
  [self.navigationController pushViewController:music animated:YES];
 }
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath{
- if(_mode==DGExploreProfile&&[cell isKindOfClass:DGExploreGridRow.class]){
-  __weak DGExplore *weak=self;
-  __weak DGExploreGridRow *row=(DGExploreGridRow *)cell;
-  dispatch_async(dispatch_get_main_queue(),^{
-   DGExplore *view=weak;
-   if(view&&view.navigationController.topViewController==view&&[view->_table.visibleCells containsObject:row])[row setLivePreviewsVisible:YES];
-  });
- }
  [self scheduleHistoryWindow];
  if(_restoreListPosition||_aligningReturnSource||_pageQueued||self.navigationController.topViewController!=self)return;NSInteger scale=_displayPeople||_displayMusic?1:[self workColumns];
  if(_mode==DGExploreMusic){NSUInteger first=indexPath.row*3;for(NSUInteger i=first;i<MIN(first+3,(_displayRecords?:@[]).count);i++)[self resolveWorkAtIndex:i];}
@@ -3142,9 +2973,6 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
  const BOOL more=discovery?_moreDiscovery:_page.hasMore();
  if(_failed||!more||_loading||(indexPath.row+4)*scale<(NSInteger)_displayRecords.count)return;
  _pageQueued=YES;NSUInteger generation=_generation;__weak DGExplore *weak=self;dispatch_async(dispatch_get_main_queue(),^{DGExplore *self=weak;if(!self)return;self->_pageQueued=NO;if(generation!=self->_generation||self.navigationController.topViewController!=self||self.navigationController.transitionCoordinator)return;[self loadPage];});
-}
-- (void)tableView:(UITableView *)tableView didEndDisplayingCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
- if([cell isKindOfClass:DGExploreGridRow.class])[(DGExploreGridRow *)cell setLivePreviewsVisible:NO];
 }
 
 @end

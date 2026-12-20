@@ -111,8 +111,7 @@ NSUInteger DGSeenRevision(void){return SeenRevision;}
 BOOL DGContentAllowed(const Work &work){
  NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
  if([prefs boolForKey:@"douglass.filter.ads"]&&work.isAd)return NO;
- BOOL filterLive=[prefs objectForKey:@"douglass.filter.live"]?[prefs boolForKey:@"douglass.filter.live"]:YES;
- return !(filterLive&&work.isLive)&&!DGIsSeenWork(work);
+ return !work.isLive&&!work.id.starts_with("live_")&&!DGIsSeenWork(work);
 }
 void DGRecordViewed(const Work &work){
  if(work.id.empty())return;

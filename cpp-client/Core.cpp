@@ -182,15 +182,6 @@ std::size_t Feed::append(std::vector<Work> incoming, bool hasMore, bool replace)
     more = hasMore;
     return added;
 }
-bool Feed::insert(std::size_t index,Work work) {
-    if(index>works.size()||!work.playable()||positions_.contains(work.id))return false;
-    works.insert(works.begin()+index,workSummary(std::move(work)));
-    for(std::size_t row=index;row<works.size();++row)positions_[works[row].id]=row;
-    std::unordered_set<std::size_t> shifted;
-    for(const auto row:resident_)shifted.insert(row<index?row:row+1);
-    resident_=std::move(shifted);
-    return true;
-}
 bool Feed::materialize(std::size_t index,Work work) {
     if(index>=works.size()||work.id!=works[index].id||!work.playable())return false;
     work.materialized=true;

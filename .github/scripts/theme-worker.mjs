@@ -21,6 +21,15 @@ function glyph(value) {
   return value.trim() || undefined;
 }
 
+function imageURL(value) {
+  if (typeof value !== "string" || value.length > 1400) return undefined;
+  try {
+    const url = new URL(value);
+    if (url.protocol === "https:" && !url.username && !url.password && !url.hash && url.href.length <= 1400) return url.href;
+  } catch {}
+  return undefined;
+}
+
 function readConfig(stored) {
   if (stored === null) return disabled;
   if (stored.length > 4096) return disabled;
@@ -41,16 +50,18 @@ function readConfig(stored) {
   const startsAt = time(settings.startsAt), endsAt = time(settings.endsAt);
   if (typeof hat !== "boolean" || !Number.isInteger(snow) || snow < 0 || snow > 3 ||
       Number.isNaN(startsAt) || Number.isNaN(endsAt) || (startsAt != null && endsAt != null && startsAt >= endsAt)) return disabled;
+  const skin = {theme, hat, snow, startsAt, endsAt, badgeURL: imageURL(settings.badgeURL),
+    particleURL: imageURL(settings.particleURL)};
   if (theme === "christmas") {
     const now = Date.now() / 1000;
     const legacy = (startsAt != null && now < startsAt) || (endsAt != null && now >= endsAt)
       ? disabled : {theme, hat, snow};
-    return {...legacy, skin: {theme, hat, snow, startsAt, endsAt}};
+    return {...legacy, skin};
   }
   const decoration = glyph(settings.badge), particle = glyph(settings.particle);
   return {
     ...disabled,
-    skin: {theme, hat, snow, badge: decoration, particle, startsAt, endsAt}
+    skin: {...skin, badge: decoration, particle}
   };
 }
 

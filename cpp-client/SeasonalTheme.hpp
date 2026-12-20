@@ -8,14 +8,17 @@ namespace douglass {
 inline constexpr std::int64_t ChristmasStart = 1796054400;
 inline constexpr std::int64_t ChristmasEnd = 1798214400;
 
+enum class ThemeKind { Default, Christmas, Spring, Custom };
+
 struct SeasonalTheme {
     bool hat = false;
     int snow = 0;
+    ThemeKind kind = ThemeKind::Default;
     bool operator==(const SeasonalTheme &) const = default;
 };
 
-inline SeasonalTheme christmasTheme(double time, bool enabled, SeasonalTheme effects) {
-    return enabled && time >= ChristmasStart && time < ChristmasEnd ? effects : SeasonalTheme{};
+inline constexpr SeasonalTheme activeTheme(double time, double start, double end, SeasonalTheme effects) {
+    return time >= start && time < end ? effects : SeasonalTheme{};
 }
 
 }

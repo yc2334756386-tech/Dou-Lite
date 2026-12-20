@@ -1,25 +1,70 @@
 #import "DGSeasonalTheme.h"
 #import <QuartzCore/QuartzCore.h>
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 
 NSNotificationName const DGSeasonalThemeChanged = @"DGSeasonalThemeChanged";
 
 namespace {
 NSString *const ThemeCacheKey = @"douglass.theme.configuration";
-constexpr NSInteger DefaultSnow = 2;
 NSTimer *BoundaryTimer;
 douglass::SeasonalTheme CurrentTheme;
+NSString *CurrentBadge, *CurrentParticle;
+UIImage *CurrentBadgeImage, *CurrentParticleImage;
+
+douglass::ThemeKind ThemeFromName(NSString *name) {
+    if ([name isEqual:@"christmas"]) return douglass::ThemeKind::Christmas;
+    if ([name isEqual:@"spring"]) return douglass::ThemeKind::Spring;
+    if ([name isEqual:@"custom"]) return douglass::ThemeKind::Custom;
+    return douglass::ThemeKind::Default;
+}
+
+bool IsNumber(id number) {
+    return [number isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)number) != CFBooleanGetTypeID();
+}
 
 NSDictionary *ReadConfiguration(NSDictionary *source) {
     if (![source isKindOfClass:NSDictionary.class]) return nil;
     id theme = source[@"theme"], hat = source[@"hat"], snow = source[@"snow"];
-    if (![theme isEqual:@"christmas"] && ![theme isEqual:@"default"]) return nil;
+    if (![theme isKindOfClass:NSString.class]) return nil;
+    if (ThemeFromName(theme) == douglass::ThemeKind::Default && ![theme isEqual:@"default"]) return nil;
     if (hat && (![hat isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)hat) != CFBooleanGetTypeID())) return nil;
-    if (snow && (![snow isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)snow) == CFBooleanGetTypeID())) return nil;
-    const double intensity = snow ? [snow doubleValue] : DefaultSnow;
+    if (snow && !IsNumber(snow)) return nil;
+    const double intensity = snow ? [snow doubleValue] : 2;
     if (intensity < 0 || intensity > 3 || std::floor(intensity) != intensity) return nil;
-    return @{@"theme": theme, @"hat": hat ?: @YES, @"snow": @((NSInteger)intensity)};
+    NSMutableDictionary *result = [@{@"theme": theme, @"hat": hat ?: @YES, @"snow": @((NSInteger)intensity)} mutableCopy];
+    for (NSString *key in @[@"startsAt", @"endsAt"]) {
+        id value = source[key];
+        if (value && (!IsNumber(value) || !std::isfinite([value doubleValue]) || [value doubleValue] < 0)) return nil;
+        if (value) result[key] = value;
+    }
+    if (result[@"startsAt"] && result[@"endsAt"] && [result[@"startsAt"] doubleValue] >= [result[@"endsAt"] doubleValue]) return nil;
+    for (NSString *key in @[@"badge", @"particle"]) {
+        id value = source[key];
+        if ([value isKindOfClass:NSString.class] && [value length] <= 32 && [value length] > 0) result[key] = value;
+    }
+    return result.copy;
+}
+
+bool SameGlyph(NSString *a, NSString *b) {
+    return a == b || [a isEqualToString:b];
+}
+
+UIImage *GlyphImage(NSString *glyph, CGSize size) {
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        CGFloat fontSize = size.height * .78;
+        NSDictionary *attributes = @{NSFontAttributeName: [UIFont systemFontOfSize:fontSize], NSForegroundColorAttributeName: UIColor.systemRedColor};
+        CGSize text = [glyph sizeWithAttributes:attributes];
+        if (text.width > size.width - 2) {
+            fontSize *= (size.width - 2) / text.width;
+            attributes = @{NSFontAttributeName: [UIFont systemFontOfSize:fontSize], NSForegroundColorAttributeName: UIColor.systemRedColor};
+            text = [glyph sizeWithAttributes:attributes];
+        }
+        [glyph drawAtPoint:CGPointMake((size.width - text.width) * .5, (size.height - text.height) * .5) withAttributes:attributes];
+    }];
 }
 
 UIImage *SnowflakeImage() {
@@ -56,10 +101,18 @@ douglass::SeasonalTheme DGCurrentSeasonalTheme(void) {
 void DGRefreshSeasonalTheme(void) {
     NSDictionary *configuration = ReadConfiguration([NSUserDefaults.standardUserDefaults dictionaryForKey:ThemeCacheKey]);
     const NSTimeInterval now = NSDate.date.timeIntervalSince1970;
-    const auto next = douglass::christmasTheme(now, ![configuration[@"theme"] isEqual:@"default"],
-        {configuration ? [configuration[@"hat"] boolValue] : true, configuration ? [configuration[@"snow"] intValue] : (int)DefaultSnow});
-    const auto boundary = now < douglass::ChristmasStart ? douglass::ChristmasStart : douglass::ChristmasEnd;
-    if (now >= boundary) {
+    using douglass::ThemeKind;
+    const auto kind = ThemeFromName(configuration[@"theme"] ?: @"christmas");
+    double start = configuration[@"startsAt"] ? [configuration[@"startsAt"] doubleValue] :
+        (kind == ThemeKind::Christmas ? douglass::ChristmasStart : 0);
+    double end = configuration[@"endsAt"] ? [configuration[@"endsAt"] doubleValue] :
+        (kind == ThemeKind::Christmas ? douglass::ChristmasEnd : std::numeric_limits<double>::infinity());
+    if (kind == ThemeKind::Christmas && !configuration[@"startsAt"]) end = std::min(end, (double)douglass::ChristmasEnd);
+    const auto next = kind == ThemeKind::Default ? douglass::SeasonalTheme{} :
+        douglass::activeTheme(now, start, end, {configuration ? [configuration[@"hat"] boolValue] : true,
+            configuration ? [configuration[@"snow"] intValue] : 2, kind});
+    const auto boundary = now < start ? start : end;
+    if (kind == ThemeKind::Default || !std::isfinite(boundary) || now >= boundary) {
         [BoundaryTimer invalidate];
         BoundaryTimer = nil;
     } else if (BoundaryTimer.fireDate.timeIntervalSince1970 != boundary) {
@@ -71,13 +124,22 @@ void DGRefreshSeasonalTheme(void) {
         }];
         [NSRunLoop.mainRunLoop addTimer:BoundaryTimer forMode:NSRunLoopCommonModes];
     }
-    if (next == CurrentTheme) return;
+    NSString *badge = nil, *particle = nil;
+    if (next.kind == ThemeKind::Spring || next.kind == ThemeKind::Custom) {
+        badge = configuration[@"badge"] ?: (next.kind == ThemeKind::Spring ? @"🧧" : @"✨");
+        particle = configuration[@"particle"] ?: (next.kind == ThemeKind::Spring ? @"🌸" : @"✨");
+    }
+    const bool badgeChanged = !SameGlyph(CurrentBadge, badge);
+    const bool particleChanged = !SameGlyph(CurrentParticle, particle);
+    if (next == CurrentTheme && !badgeChanged && !particleChanged) return;
     CurrentTheme = next;
+    if (badgeChanged) { CurrentBadge = badge; CurrentBadgeImage = nil; }
+    if (particleChanged) { CurrentParticle = particle; CurrentParticleImage = nil; }
     [NSNotificationCenter.defaultCenter postNotificationName:DGSeasonalThemeChanged object:nil];
 }
 
 void DGApplySeasonalThemeConfiguration(NSDictionary *configuration) {
-    NSDictionary *parsed = ReadConfiguration(configuration);
+    NSDictionary *parsed = ReadConfiguration(configuration[@"skin"]) ?: ReadConfiguration(configuration);
     if (!parsed) return;
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     if (![parsed isEqual:[defaults dictionaryForKey:ThemeCacheKey]]) {
@@ -86,7 +148,7 @@ void DGApplySeasonalThemeConfiguration(NSDictionary *configuration) {
     }
 }
 
-UIImage *DGChristmasHatImage(void) {
+static UIImage *ChristmasHatImage(void) {
     static UIImage *image;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -112,33 +174,50 @@ UIImage *DGChristmasHatImage(void) {
     return image;
 }
 
+UIImage *DGSeasonalBadgeImage(void) {
+    if (!CurrentTheme.hat) return nil;
+    if (!CurrentBadge.length) return ChristmasHatImage();
+    if (!CurrentBadgeImage) CurrentBadgeImage = GlyphImage(CurrentBadge, CGSizeMake(36, 26));
+    return CurrentBadgeImage;
+}
+
 @implementation DGSeasonalSnowView {
     CAEmitterLayer *_snow;
+    UIImage *_flakeImage;
+    BOOL _fullScreen;
 }
-- (void)setSnowIntensity:(NSInteger)intensity {
+- (void)setSnowIntensity:(NSInteger)intensity fullScreen:(BOOL)fullScreen {
     if (!intensity) {
         [_snow removeFromSuperlayer];
         _snow = nil;
+        _flakeImage = nil;
         return;
     }
+    if (CurrentParticle.length && !CurrentParticleImage) CurrentParticleImage = GlyphImage(CurrentParticle, CGSizeMake(20, 20));
+    UIImage *image = CurrentParticleImage ?: SnowflakeImage();
+    if (_snow && (_flakeImage != image || _fullScreen != fullScreen)) {
+        [_snow removeFromSuperlayer];
+        _snow = nil;
+    }
     if (!_snow) {
-        UIImage *image = SnowflakeImage();
+        _flakeImage = image;
+        _fullScreen = fullScreen;
         CAEmitterCell *flake = [CAEmitterCell emitterCell];
         flake.contents = (__bridge id)image.CGImage;
         flake.contentsScale = image.scale;
         flake.birthRate = 2.4;
-        flake.lifetime = 12;
+        flake.lifetime = fullScreen ? 22 : 12;
         flake.lifetimeRange = 1.5;
-        flake.velocity = 72;
+        flake.velocity = fullScreen ? 82 : 72;
         flake.velocityRange = 14;
         flake.yAcceleration = 3;
         flake.emissionLongitude = std::numbers::pi / 2;
-        flake.emissionRange = .30;
+        flake.emissionRange = fullScreen ? .20 : .30;
         flake.scale = .49;
         flake.scaleRange = .24;
         flake.spinRange = .65;
         flake.alphaRange = .24;
-        flake.alphaSpeed = -.047;
+        flake.alphaSpeed = fullScreen ? -.024 : -.047;
         _snow = [CAEmitterLayer layer];
         _snow.emitterShape = kCAEmitterLayerLine;
         _snow.emitterCells = @[flake];

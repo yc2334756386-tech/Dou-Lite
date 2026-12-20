@@ -65,8 +65,9 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     UIButton *_settings,*_recommend,*_follow,*_messages,*_account,*_back;
     DGSearchEntry *_search;
     DGImage *_accountImage;UIActivityIndicatorView *_accountSpinner;
-    UIImageView *_christmasHat;
+    UIImageView *_seasonalBadge;
     DGSeasonalSnowView *_seasonalSnow;
+    BOOL _seasonalSnowFullScreen;
     __weak UINavigationController *_anchoredPage;
     BOOL _anchoredPageReturning;
     UILabel *_state,*_subtitle;
@@ -302,7 +303,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  DGDiagnostic(@"playback.work_entry",nil);
 }
 - (void)viewDidAppear:(BOOL)animated{[super viewDidAppear:animated];_visible=YES;[self updateSeasonalDecorations];if(_showingMessages)DGSetEmbeddedMessagesVisible(_messageChannel,YES);_navigationTabs.selectedSegmentIndex=_showingMessages?2:[_operation isEqualToString:@"followFeed"]?0:1;__weak DGFeed *weak=self;dispatch_async(dispatch_get_main_queue(),^{DGFeed *page=weak;if(!page||!page->_visible||!page.viewIfLoaded.window||(page.navigationController&&page.navigationController.topViewController!=page)||page.presentedViewController)return;DGMusicStop();[page activate];if(page->_ownsBridge&&DGRestoreNavigationResume(page,page->_bridge))return;DGSaveNavigationResume(page.view.window);if(page->_noticeComment.length&&page->_current<(NSInteger)page->_feed.works.size()&&!page->_comments)[page showComments:Text(page->_feed.works[page->_current].id)];else [page presentAppNews];});}
-- (void)viewWillDisappear:(BOOL)animated{[super viewWillDisappear:animated];[_seasonalSnow setSnowIntensity:0];DGCacheSetIdle(NO);if(DGAppNewsIsPresented()||DGOptionsKeepsPlayback(self.presentedViewController?:self.navigationController.presentedViewController))return;if(_staticFeed)[self.navigationController setNavigationBarHidden:NO animated:animated];_visible=NO;[self finishPaging];for(DGFeedCell *cell in _collection.visibleCells)[cell active:NO];}
+- (void)viewWillDisappear:(BOOL)animated{[super viewWillDisappear:animated];[_seasonalSnow setSnowIntensity:0 fullScreen:NO];DGCacheSetIdle(NO);if(DGAppNewsIsPresented()||DGOptionsKeepsPlayback(self.presentedViewController?:self.navigationController.presentedViewController))return;if(_staticFeed)[self.navigationController setNavigationBarHidden:NO animated:animated];_visible=NO;[self finishPaging];for(DGFeedCell *cell in _collection.visibleCells)[cell active:NO];}
 - (void)viewDidDisappear:(BOOL)animated {
  [super viewDidDisappear:animated];
  if(_visible||_anchoredPage||DGOptionsKeepsPlayback(self.presentedViewController?:self.navigationController.presentedViewController))return;
@@ -333,7 +334,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     UIEdgeInsets safe=self.view.safeAreaInsets;
     _search.frame=CGRectMake(safe.left+48,top+9,MAX(44,size.width-safe.left-safe.right-64),44);
  _accountImage.frame=CGRectMake((_account.bounds.size.width-32)/2,8,32,32);_accountSpinner.center=CGPointMake(_account.bounds.size.width/2,_account.bounds.size.height/2);_back.frame=CGRectMake(12,top+4,44,44);_empty.frame=CGRectMake(28,media/2-90,size.width-56,260);_subtitle.preferredMaxLayoutWidth=MIN(size.width-56,420);[self layoutCleanKnob];
- _christmasHat.frame=CGRectMake(CGRectGetMidX(_accountImage.frame)-22,CGRectGetMinY(_accountImage.frame)-14,36,26);
+ _seasonalBadge.frame=CGRectMake(CGRectGetMidX(_accountImage.frame)-22,CGRectGetMinY(_accountImage.frame)-14,36,26);
  _follow.tintColor=[_operation isEqualToString:@"followFeed"]?UIColor.whiteColor:UIColor.secondaryLabelColor;_recommend.tintColor=[_operation isEqualToString:@"feed"]?UIColor.whiteColor:UIColor.secondaryLabelColor;
  if(_staticFeed&&!_positioned&&!_feed.works.empty()){_positioned=YES;_current=MAX(0,MIN(_selected,(NSInteger)_feed.works.size()-1));[_collection setContentOffset:CGPointMake(0,_current*size.height) animated:NO];}
  if(!_layingOutCommentOpen&&!_commentTransition){
@@ -392,14 +393,16 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 - (void)updateSeasonalDecorations {
  if(!_ownsBridge||!self.isViewLoaded)return;
  const auto theme=DGCurrentSeasonalTheme();
- if(theme.hat&&!_christmasHat){
-  _christmasHat=[[UIImageView alloc] initWithImage:DGChristmasHatImage()];
-  _christmasHat.userInteractionEnabled=NO;
-  _christmasHat.accessibilityElementsHidden=YES;
-  [_account addSubview:_christmasHat];
+ UIImage *badge=DGSeasonalBadgeImage();
+ if(badge&&!_seasonalBadge){
+  _seasonalBadge=[[UIImageView alloc] initWithImage:badge];
+  _seasonalBadge.userInteractionEnabled=NO;
+  _seasonalBadge.accessibilityElementsHidden=YES;
+  [_account addSubview:_seasonalBadge];
   [self.view setNeedsLayout];
  }
- _christmasHat.hidden=!theme.hat;
+ _seasonalBadge.image=badge;
+ _seasonalBadge.hidden=!badge;
  const BOOL animate=_visible&&_foreground&&!_inactive&&!_bar.hidden&&!_comments&&
   !self.presentedViewController&&!UIAccessibilityIsReduceMotionEnabled();
  const NSInteger intensity=animate?theme.snow:0;
@@ -409,7 +412,12 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   _seasonalSnow.accessibilityElementsHidden=YES;
   [self.view insertSubview:_seasonalSnow belowSubview:_bar];
  }
- [_seasonalSnow setSnowIntensity:intensity];
+ if(_seasonalSnow&&_seasonalSnowFullScreen!=_showingMessages){
+  _seasonalSnowFullScreen=_showingMessages;
+  if(_showingMessages)[self.view bringSubviewToFront:_seasonalSnow];
+  else [self.view insertSubview:_seasonalSnow belowSubview:_bar];
+ }
+ [_seasonalSnow setSnowIntensity:intensity fullScreen:_showingMessages];
 }
 - (void)savePlaybackCheckpoint {
  if(!_ownsBridge||!_visible||_showingMessages||_current<0||_current>=(NSInteger)_records.count||_current>=(NSInteger)_feed.works.size())return;
@@ -527,7 +535,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 }
 - (void)pauseForAppNews {
  if(!_visible||!self.viewIfLoaded.window)return;
- [_seasonalSnow setSnowIntensity:0];
+ [_seasonalSnow setSnowIntensity:0 fullScreen:NO];
  DGCacheSetIdle(NO);
  for(DGFeedCell *cell in _collection.visibleCells){
   if([cell isPlaybackActive])[cell active:NO];

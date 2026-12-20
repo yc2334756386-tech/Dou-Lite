@@ -6,8 +6,8 @@ extern NSNotificationName const DGSeasonalThemeChanged;
 void DGRefreshSeasonalTheme(void);
 void DGApplySeasonalThemeConfiguration(NSDictionary *configuration);
 douglass::SeasonalTheme DGCurrentSeasonalTheme(void);
-UIImage *DGChristmasHatImage(void);
+UIImage *DGSeasonalBadgeImage(void);
 
 @interface DGSeasonalSnowView : UIView
-- (void)setSnowIntensity:(NSInteger)intensity;
+- (void)setSnowIntensity:(NSInteger)intensity fullScreen:(BOOL)fullScreen;
 @end

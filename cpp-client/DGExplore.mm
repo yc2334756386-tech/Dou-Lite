@@ -1,4 +1,5 @@
 #import "DGCommon.h"
+#import "DGSeasonalTheme.h"
 #import <CoreImage/CoreImage.h>
 #include "ListPolicy.hpp"
 #include "SearchIndex.hpp"
@@ -797,6 +798,9 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     CGFloat _artworkHeight,_avatarDragStart;
     std::optional<CGFloat> _pendingAvatarSnap;
     BOOL _avatarCompact,_profileTitleVisible;
+    BOOL _profileOnScreen;
+    UIImageView *_profileSeasonalBadge;
+    DGSeasonalSnowView *_profileSnow;
     UINavigationBarAppearance *_transparentProfileBar;
     DGSearchTab _searchTab;
     NSString *_searchRequestID,*_extrasQuery;
@@ -838,6 +842,11 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     _table=[[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];_table.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
     if(_mode==DGExploreProfile||_mode==DGExploreMusic)_table.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
     if(_mode==DGExploreProfile){
+        NSNotificationCenter *notifications=NSNotificationCenter.defaultCenter;
+        [notifications addObserver:self selector:@selector(updateProfileSeasonalDecorations) name:DGSeasonalThemeChanged object:nil];
+        [notifications addObserver:self selector:@selector(updateProfileSeasonalDecorations) name:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
+        [notifications addObserver:self selector:@selector(updateProfileSeasonalDecorations) name:UIApplicationDidBecomeActiveNotification object:nil];
+        [notifications addObserver:self selector:@selector(stopProfileSnow) name:UIApplicationWillResignActiveNotification object:nil];
         UINavigationBarAppearance *edge=[UINavigationBarAppearance new];
         [edge configureWithTransparentBackground];
         edge.titleTextAttributes=@{NSForegroundColorAttributeName:UIColor.clearColor};
@@ -924,7 +933,32 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     else if(_mode==DGExploreMusic){[self seedKnownMusicWorks];[self updateMusicHeader];if([self.music[@"contextWork"]isKindOfClass:NSDictionary.class])[self resolveMusicIdentifier];else{[self loadMusicDetail];[self loadPage];}}
     else [self loadPage];
 }
-- (void)viewDidAppear:(BOOL)animated{[super viewDidAppear:animated];if(_mode==DGExploreSearch&&!_searchFlow.showingResults())[self resumeDiscovery];DGSaveNavigationResume(self.view.window);[self locateIfNeeded];if(_libraryQuery.length&&_page.hasMore())[self loadPage];__weak DGExplore *weak=self;dispatch_async(dispatch_get_main_queue(),^{DGAfterAnimations(^{DGExplore *view=weak;if(view&&view->_workCountsChanged&&view.navigationController.topViewController==view){view->_workCountsChanged=NO;[view reloadList];}});});}
+- (void)viewDidAppear:(BOOL)animated{[super viewDidAppear:animated];if(_mode==DGExploreProfile){_profileOnScreen=YES;[self updateProfileSeasonalDecorations];}if(_mode==DGExploreSearch&&!_searchFlow.showingResults())[self resumeDiscovery];DGSaveNavigationResume(self.view.window);[self locateIfNeeded];if(_libraryQuery.length&&_page.hasMore())[self loadPage];__weak DGExplore *weak=self;dispatch_async(dispatch_get_main_queue(),^{DGAfterAnimations(^{DGExplore *view=weak;if(view&&view->_workCountsChanged&&view.navigationController.topViewController==view){view->_workCountsChanged=NO;[view reloadList];}});});}
+- (void)stopProfileSnow {
+    [_profileSnow setSnowIntensity:0 fullScreen:YES];
+}
+- (void)updateProfileSeasonalDecorations {
+    const auto theme=DGCurrentSeasonalTheme();
+    UIImage *badge=DGSeasonalBadgeImage();
+    if(badge&&_header&&!_profileSeasonalBadge){
+        _profileSeasonalBadge=[[UIImageView alloc] initWithImage:badge];
+        _profileSeasonalBadge.userInteractionEnabled=NO;
+        _profileSeasonalBadge.accessibilityElementsHidden=YES;
+        [_header addSubview:_profileSeasonalBadge];
+    }
+    _profileSeasonalBadge.image=badge;
+    [self updateProfileAvatar];
+    const BOOL animate=_profileOnScreen&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&!UIAccessibilityIsReduceMotionEnabled();
+    const NSInteger intensity=animate?theme.snow:0;
+    if(intensity&&!_profileSnow){
+        _profileSnow=[[DGSeasonalSnowView alloc] initWithFrame:self.view.bounds];
+        _profileSnow.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+        _profileSnow.userInteractionEnabled=NO;
+        _profileSnow.accessibilityElementsHidden=YES;
+        [self.view addSubview:_profileSnow];
+    }
+    [_profileSnow setSnowIntensity:intensity fullScreen:YES];
+}
 - (UIView *)searchTransitionBar {return _searchHeader.barView;}
 - (NSDictionary *)dgResumeState {
  if(!_table)return self.resumeData;
@@ -1165,6 +1199,14 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     _avatarIslandShade.opacity=showIslandMotion?ease(.14,.65,motion.merge):0;
     if(!_avatarFlight)_avatar.alpha=showIslandMotion?1:1-fade;
     _avatar.hidden=motion.merge>=1;
+    if(_profileSeasonalBadge){
+        const CGFloat hatWidth=std::clamp(motion.width*.74, 27., 44.);
+        const CGFloat hatHeight=hatWidth*26./36.;
+        _profileSeasonalBadge.frame=CGRectMake(CGRectGetMidX(avatarFrame)-hatWidth*.60,
+            CGRectGetMinY(avatarFrame)-hatHeight*.47,hatWidth,hatHeight);
+        _profileSeasonalBadge.alpha=ease(.80,.99,motion.shrink)*(1-ease(.08,.62,motion.merge));
+        _profileSeasonalBadge.hidden=!_profileSeasonalBadge.image||_avatar.hidden||_avatarFlight!=nil;
+    }
     _profileShade.frame=photo;
     _profileShade.cornerRadius=motion.corner;
     _profileShade.opacity=1-motion.shrink;
@@ -1423,6 +1465,8 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 }
 - (void)viewWillDisappear:(BOOL)animated {
  [super viewWillDisappear:animated];
+ _profileOnScreen=NO;
+ [self stopProfileSnow];
  [self cancelAvatarSnap];
  [self finishAvatarOpening];
  if(animated)[self animateProfileBackground:NO];

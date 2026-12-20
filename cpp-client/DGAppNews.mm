@@ -546,10 +546,8 @@ typedef void (^DGReleaseCheck)(BOOL);
     [NSUserDefaults.standardUserDefaults setObject:self.content forKey:CacheKey];
 }
 - (void)refreshSeasonalTheme {
-    const auto date=NSDate.date.timeIntervalSince1970;
-    if(date<douglass::ChristmasStart||date>=douglass::ChristmasEnd)return;
     const NSTimeInterval now=NSProcessInfo.processInfo.systemUptime;
-    if(self.themeCheckedAt>0&&now-self.themeCheckedAt<60)return;
+    if(self.themeCheckedAt>0&&now-self.themeCheckedAt<30)return;
     self.themeCheckedAt=now;
     [self fetch:[NSURL URLWithString:ThemeURL] accept:@"application/json" reply:^(NSData *data,NSInteger status){
         if(status==200&&data.length<=4096)DGApplySeasonalThemeConfiguration(JSONObject(data));

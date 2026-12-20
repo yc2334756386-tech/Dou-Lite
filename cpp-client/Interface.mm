@@ -12,6 +12,7 @@
 #import "DGMusicIndex.h"
 #import "DGPreferences.h"
 #import "DGAppNews.h"
+#import "DGSeasonalTheme.h"
 #include "ChannelState.hpp"
 #include <unordered_map>
 static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &sec,const std::string &uid,long long status){
@@ -64,6 +65,8 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     UIButton *_settings,*_recommend,*_follow,*_messages,*_account,*_back;
     DGSearchEntry *_search;
     DGImage *_accountImage;UIActivityIndicatorView *_accountSpinner;
+    UIImageView *_christmasHat;
+    DGSeasonalSnowView *_seasonalSnow;
     __weak UINavigationController *_anchoredPage;
     BOOL _anchoredPageReturning;
     UILabel *_state,*_subtitle;
@@ -234,7 +237,14 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     [self.view addSubview:_cleanKnob];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(syncCleanScreen) name:@"DouGlassSettingsChanged" object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(appearanceChanged) name:@"DGAppearanceChanged" object:nil];
-    if(_ownsBridge)[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(presentAppNews) name:DGAppNewsChanged object:nil];
+    if(_ownsBridge){
+     NSNotificationCenter *notifications=NSNotificationCenter.defaultCenter;
+     [notifications addObserver:self selector:@selector(presentAppNews) name:DGAppNewsChanged object:nil];
+     [notifications addObserver:self selector:@selector(updateSeasonalDecorations) name:DGSeasonalThemeChanged object:nil];
+     [notifications addObserver:self selector:@selector(updateSeasonalDecorations) name:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
+     [notifications addObserver:self selector:@selector(refreshSeasonalDecorations) name:UIApplicationSignificantTimeChangeNotification object:nil];
+     DGRefreshSeasonalTheme();
+    }
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateCleanUpdateBadge) name:DGAppNewsChanged object:nil];
     [self updateCleanUpdateBadge];
     if(_staticFeed){
@@ -291,8 +301,8 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  [self activate];
  DGDiagnostic(@"playback.work_entry",nil);
 }
-- (void)viewDidAppear:(BOOL)animated{[super viewDidAppear:animated];_visible=YES;if(_showingMessages)DGSetEmbeddedMessagesVisible(_messageChannel,YES);_navigationTabs.selectedSegmentIndex=_showingMessages?2:[_operation isEqualToString:@"followFeed"]?0:1;__weak DGFeed *weak=self;dispatch_async(dispatch_get_main_queue(),^{DGFeed *page=weak;if(!page||!page->_visible||!page.viewIfLoaded.window||(page.navigationController&&page.navigationController.topViewController!=page)||page.presentedViewController)return;DGMusicStop();[page activate];if(page->_ownsBridge&&DGRestoreNavigationResume(page,page->_bridge))return;DGSaveNavigationResume(page.view.window);if(page->_noticeComment.length&&page->_current<(NSInteger)page->_feed.works.size()&&!page->_comments)[page showComments:Text(page->_feed.works[page->_current].id)];else [page presentAppNews];});}
-- (void)viewWillDisappear:(BOOL)animated{[super viewWillDisappear:animated];DGCacheSetIdle(NO);if(DGAppNewsIsPresented()||DGOptionsKeepsPlayback(self.presentedViewController?:self.navigationController.presentedViewController))return;if(_staticFeed)[self.navigationController setNavigationBarHidden:NO animated:animated];_visible=NO;[self finishPaging];for(DGFeedCell *cell in _collection.visibleCells)[cell active:NO];}
+- (void)viewDidAppear:(BOOL)animated{[super viewDidAppear:animated];_visible=YES;[self updateSeasonalDecorations];if(_showingMessages)DGSetEmbeddedMessagesVisible(_messageChannel,YES);_navigationTabs.selectedSegmentIndex=_showingMessages?2:[_operation isEqualToString:@"followFeed"]?0:1;__weak DGFeed *weak=self;dispatch_async(dispatch_get_main_queue(),^{DGFeed *page=weak;if(!page||!page->_visible||!page.viewIfLoaded.window||(page.navigationController&&page.navigationController.topViewController!=page)||page.presentedViewController)return;DGMusicStop();[page activate];if(page->_ownsBridge&&DGRestoreNavigationResume(page,page->_bridge))return;DGSaveNavigationResume(page.view.window);if(page->_noticeComment.length&&page->_current<(NSInteger)page->_feed.works.size()&&!page->_comments)[page showComments:Text(page->_feed.works[page->_current].id)];else [page presentAppNews];});}
+- (void)viewWillDisappear:(BOOL)animated{[super viewWillDisappear:animated];[_seasonalSnow setSnowIntensity:0];DGCacheSetIdle(NO);if(DGAppNewsIsPresented()||DGOptionsKeepsPlayback(self.presentedViewController?:self.navigationController.presentedViewController))return;if(_staticFeed)[self.navigationController setNavigationBarHidden:NO animated:animated];_visible=NO;[self finishPaging];for(DGFeedCell *cell in _collection.visibleCells)[cell active:NO];}
 - (void)viewDidDisappear:(BOOL)animated {
  [super viewDidDisappear:animated];
  if(_visible||_anchoredPage||DGOptionsKeepsPlayback(self.presentedViewController?:self.navigationController.presentedViewController))return;
@@ -303,6 +313,8 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 }
 - (void)viewDidLayoutSubviews {
  [super viewDidLayoutSubviews];CGSize size=self.view.bounds.size;CGFloat top=self.view.safeAreaInsets.top;
+ _seasonalSnow.frame=self.view.bounds;
+ _christmasHat.frame=CGRectMake((CGRectGetWidth(_account.bounds)-36)*.5-4,-6,36,26);
  _workScene.bounds=(CGRect){CGPointZero,size};
  _workScene.center=CGPointMake(CGRectGetMidX(self.view.bounds),CGRectGetMidY(self.view.bounds));
  const BOOL sizeChanged=!CGSizeEqualToSize(_collection.bounds.size,size);
@@ -369,8 +381,35 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  _bar.hidden=_staticFeed||clean;_back.hidden=clean;
  _account.hidden=_staticFeed||_showingMessages||clean;
  _search.hidden=_showingMessages||clean||(_staticFeed&&_comments!=nil);
+ [self updateSeasonalDecorations];
  [self updateCleanUpdateBadge];
  for(DGFeedCell *cell in _collection.visibleCells)[cell cleanScreen:_cleanScreen];
+}
+- (void)refreshSeasonalDecorations {
+ DGRefreshSeasonalTheme();
+ [self updateSeasonalDecorations];
+}
+- (void)updateSeasonalDecorations {
+ if(!_ownsBridge||!self.isViewLoaded)return;
+ const auto theme=DGCurrentSeasonalTheme();
+ if(theme.hat&&!_christmasHat){
+  _christmasHat=[[UIImageView alloc] initWithImage:DGChristmasHatImage()];
+  _christmasHat.userInteractionEnabled=NO;
+  _christmasHat.accessibilityElementsHidden=YES;
+  [_account addSubview:_christmasHat];
+  [self.view setNeedsLayout];
+ }
+ _christmasHat.hidden=!theme.hat;
+ const BOOL animate=_visible&&_foreground&&!_inactive&&!_bar.hidden&&!_comments&&
+  !self.presentedViewController&&!UIAccessibilityIsReduceMotionEnabled();
+ const NSInteger intensity=animate?theme.snow:0;
+ if(intensity&&!_seasonalSnow){
+  _seasonalSnow=[[DGSeasonalSnowView alloc] initWithFrame:self.view.bounds];
+  _seasonalSnow.userInteractionEnabled=NO;
+  _seasonalSnow.accessibilityElementsHidden=YES;
+  [self.view insertSubview:_seasonalSnow belowSubview:_bar];
+ }
+ [_seasonalSnow setSnowIntensity:intensity];
 }
 - (void)savePlaybackCheckpoint {
  if(!_ownsBridge||!_visible||_showingMessages||_current<0||_current>=(NSInteger)_records.count||_current>=(NSInteger)_feed.works.size())return;
@@ -411,6 +450,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 }
 - (void)willResignActive {
  _inactive=YES;++_warmGeneration;DGSuspendPrerolls();
+ [self updateSeasonalDecorations];
  [_discoveryPrefetchTimer invalidate];
  _discoveryPrefetchTimer=nil;
  if(_ownsBridge){DGSetEmbeddedMessagesActive(_messageChannel,self.view,NO);DGDiagnosticMemory(@"app.inactive");[self savePlaybackCheckpoint];DGCacheCancelPrefetch();DGRefreshRateSuspend();DGFlushSeen();}
@@ -444,6 +484,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 - (void)didReceiveMemoryWarning{[super didReceiveMemoryWarning];DGDiagnosticMemory(@"memory.warning");[self trimPlayback];}
 - (void)foreground {
  _foreground=YES;_inactive=NO;_lastBecameActive=CACurrentMediaTime();[self finishPaging];DGRefreshRateApply();
+ if(_ownsBridge)[self refreshSeasonalDecorations];
  if(_ownsBridge)DGDiagnosticMemory(@"app.foreground");
  for(DGFeedCell *cell in _collection.visibleCells)[cell leaveBackground];
  [self activate];
@@ -486,12 +527,13 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 }
 - (void)pauseForAppNews {
  if(!_visible||!self.viewIfLoaded.window)return;
+ [_seasonalSnow setSnowIntensity:0];
  DGCacheSetIdle(NO);
  for(DGFeedCell *cell in _collection.visibleCells){
   if([cell isPlaybackActive])[cell active:NO];
  }
 }
-- (void)resume{dispatch_async(dispatch_get_main_queue(),^{[self activate];[self applyDeferredFeedUpdate];[self presentAppNews];});}
+- (void)resume{dispatch_async(dispatch_get_main_queue(),^{[self activate];[self updateSeasonalDecorations];[self applyDeferredFeedUpdate];[self presentAppNews];});}
 - (void)workStateChanged:(NSNotification *)notification {
     NSDictionary *state=notification.userInfo;std::string identifier=String(state[@"id"]);if(identifier.empty())return;
     if(const auto found=_feed.indexOf(identifier)){
@@ -1665,7 +1707,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  for(DGFeedCell *cell in _collection.visibleCells)[cell active:NO];
  _collection.hidden=YES;_empty.hidden=YES;_account.hidden=YES;_search.hidden=YES;
  [self prepareMessageChannel];
- [self addChildViewController:_messageChannel];[self.view insertSubview:_messageChannel.view belowSubview:_bar];[_messageChannel didMoveToParentViewController:self];DGSetEmbeddedMessagesVisible(_messageChannel,YES);
+ [self addChildViewController:_messageChannel];[self.view insertSubview:_messageChannel.view belowSubview:(_seasonalSnow?:_bar)];[_messageChannel didMoveToParentViewController:self];DGSetEmbeddedMessagesVisible(_messageChannel,YES);
  _messageRefreshGlass=DGGlassCard(20);UIButton *refresh=Symbol(@"arrow.clockwise",self,@selector(refreshMessages));refresh.accessibilityLabel=@"刷新信息";refresh.frame=CGRectMake(0,0,40,40);[_messageRefreshGlass.contentView addSubview:refresh];[self.view addSubview:_messageRefreshGlass];[self syncCleanScreen];
  [self.view setNeedsLayout];
 }

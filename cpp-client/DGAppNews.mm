@@ -1,4 +1,5 @@
 #import "DGAppNews.h"
+#import "DGSeasonalTheme.h"
 #import "DGCommon.h"
 #import <WebKit/WebKit.h>
 #import <CommonCrypto/CommonDigest.h>
@@ -20,6 +21,7 @@ NSString *const CacheKey=@"douglass.news.content";
 NSString *const SeenAnnouncement=@"douglass.news.seenAnnouncement";
 NSString *const ProjectURL=@"https://github.com/yc2334756386-tech/Dou-Lite";
 NSString *const ProjectPromptURL=@"https://yuyunapi.online/star-prompt.json";
+NSString *const ThemeURL=@"https://yuyunapi.online/theme.json";
 NSString *const ProjectPromptDisabled=@"douglass.news.projectPromptDisabled";
 NSString *const SeenProjectPrompt=@"douglass.news.seenProjectPrompt";
 BOOL ProjectPromptPending=NO;
@@ -489,6 +491,7 @@ typedef void (^DGReleaseCheck)(BOOL);
 @property(nonatomic) BOOL refreshingRelease,refreshingAnnouncement,started;
 @property(nonatomic) NSTimeInterval releaseCheckedAt,announcementCheckedAt;
 @property(nonatomic) NSTimeInterval projectPromptCheckedAt;
+@property(nonatomic) NSTimeInterval themeCheckedAt;
 @property(nonatomic) NSInteger projectPromptID;
 @property(nonatomic) BOOL refreshingProjectPrompt;
 @property(nonatomic,strong) NSURLSession *session;
@@ -498,6 +501,7 @@ typedef void (^DGReleaseCheck)(BOOL);
 - (void)refreshRelease:(DGReleaseCheck)completion;
 - (void)refreshAnnouncement;
 - (void)refreshProjectPrompt;
+- (void)refreshSeasonalTheme;
 @end
 
 @implementation DGNewsStore
@@ -540,6 +544,14 @@ typedef void (^DGReleaseCheck)(BOOL);
     [updated addEntriesFromDictionary:values];
     self.content=updated;
     [NSUserDefaults.standardUserDefaults setObject:self.content forKey:CacheKey];
+}
+- (void)refreshSeasonalTheme {
+    const NSTimeInterval now=NSProcessInfo.processInfo.systemUptime;
+    if(self.themeCheckedAt>0&&now-self.themeCheckedAt<60)return;
+    self.themeCheckedAt=now;
+    [self fetch:[NSURL URLWithString:ThemeURL] accept:@"application/json" reply:^(NSData *data,NSInteger status){
+        if(status==200&&data.length<=4096)DGApplySeasonalThemeConfiguration(JSONObject(data));
+    }];
 }
 - (void)refreshProjectPrompt {
     if(self.refreshingProjectPrompt||[NSUserDefaults.standardUserDefaults boolForKey:ProjectPromptDisabled])return;
@@ -719,10 +731,13 @@ static BOOL PresentUpdate(UIViewController *host) {
 void DGStartAppNews(UIWindow *window) {
     DGNewsStore *store=News();
     store.window=window;
+    DGRefreshSeasonalTheme();
+    [store refreshSeasonalTheme];
     if(store.timer)return;
     store.timer=[NSTimer timerWithTimeInterval:30 repeats:YES block:^(NSTimer *timer){
         if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
         [store refreshAnnouncement];
+        [store refreshSeasonalTheme];
         const NSTimeInterval now=NSProcessInfo.processInfo.systemUptime;
         if(now-store.projectPromptCheckedAt>=60)[store refreshProjectPrompt];
         if(now-store.releaseCheckedAt>=300)[store refreshRelease:nil];

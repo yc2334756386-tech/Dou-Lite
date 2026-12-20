@@ -5,9 +5,11 @@
   if (!bridge) return;
 
   const selectors = {
-    panel: '[data-e2e="live-chat-panel"], .pXlzZ0Eg',
-    composer: '[data-e2e="live-chatting"], textarea[placeholder*="评论"], textarea[placeholder*="说点"]',
-    name: '.hts-live-text-user, [data-e2e="live-chat-user"], [data-e2e="chat-user"]',
+    panel: '.webcast-chatroom, #chatroom, [data-e2e="live-chat-panel"], #RightBackgroundLayout',
+    list: '.webcast-chatroom___list, [data-e2e="live-chat-list"], [role="log"]',
+    composer: '[data-e2e="live-chatting"], .pf4KC0Ep, .bWgCussm',
+    editor: 'textarea:not([disabled]), input[type="text"]:not([disabled]), [contenteditable="true"]',
+    name: '.hts-live-text-user, [class*="chatroom"][class*="user-name"], [data-e2e="live-chat-user"], [data-e2e="chat-user"]',
     row: '[data-message-id], [data-msg-id], [data-e2e="live-chat-message"], [role="listitem"]'
   };
   const state = new WeakMap();
@@ -29,7 +31,6 @@
     html.dg-live-chat [data-dg-live-composer] [contenteditable="true"] { font-size:16px!important }
   `;
   (document.head || document.documentElement).appendChild(style);
-  document.documentElement.classList.add('dg-live-chat');
 
   const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
   function chatRow(name, panel) {
@@ -75,30 +76,42 @@
   }
 
   function scan() {
-    const root = document.querySelector('[data-e2e="living-container"]');
-    const editor = root?.querySelector(selectors.composer);
-    const panel = root?.querySelector(selectors.panel) || editor?.closest('aside, [role="complementary"]');
-    const composer = editor?.closest('.pf4KC0Ep, [data-e2e="live-chatting"]') || editor || panel?.querySelector('.bWgCussm');
+    const list = document.querySelector(selectors.list);
+    const panel = list?.closest(selectors.panel) || document.querySelector('#chatroom, [data-e2e="live-chat-panel"], #RightBackgroundLayout');
+    const editor = Array.from(panel?.querySelectorAll(selectors.editor) || []).find(node =>
+      node.getClientRects().length && !node.closest('[aria-hidden="true"]'));
+    const composer = editor?.closest(selectors.composer) || editor;
+    const messages = list || (panel?.querySelector(selectors.name) ? panel : null);
     if (composer !== previousComposer) {
       previousComposer?.removeAttribute('data-dg-live-composer');
       composer?.setAttribute('data-dg-live-composer', '');
+      document.documentElement.classList.toggle('dg-live-chat', !!composer);
       previousComposer = composer;
     }
-    const availability = (panel ? 'read:' : 'waiting:') + (composer ? 'write' : 'unavailable');
-    if (availability !== previous || panel !== previousPanel) {
-      bridge.postMessage({kind:'state', ready:!!panel, composer:!!composer});
-      previous = availability; previousPanel = panel;
+    const login = !composer && /需先\s*登录[，,\s]*才能开始聊天/.test(clean(panel?.textContent));
+    const availability = [!!messages, !!composer, login].join(':');
+    if (availability !== previous || messages !== previousPanel) {
+      bridge.postMessage({kind:'state', ready:!!messages, composer:!!composer, login});
+      previous = availability; previousPanel = messages;
     }
-    if (!panel) return;
+    if (!messages) return;
     const batches = [], rows = new Set();
-    for (const name of Array.from(panel.querySelectorAll(selectors.name)).slice(-100)) {
-      const row = chatRow(name, panel);
+    for (const name of Array.from(messages.querySelectorAll(selectors.name)).slice(-100)) {
+      const row = chatRow(name, messages);
       if (row) rows.add(row);
-      const item = readRow(row, name);
-      if (item) batches.push(item);
     }
-    for (const row of Array.from(panel.querySelectorAll(selectors.row)).slice(-70)) {
-      if (rows.has(row)) continue;
+    for (const row of Array.from(messages.querySelectorAll(selectors.row)).slice(-70)) rows.add(row);
+    if (list) {
+      // Virtual lists can wrap the public rows in an extra scrolling container.
+      let items = list;
+      for (let depth = 0; depth < 4 && items.childElementCount === 1 &&
+           !items.firstElementChild.matches(selectors.row); ++depth) items = items.firstElementChild;
+      for (const row of Array.from(items.children).slice(-60)) {
+        if (!row.querySelector(selectors.name) && !row.matches(selectors.row) && !row.querySelector(selectors.row)) rows.add(row);
+      }
+    }
+    const ordered = Array.from(rows).sort((a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
+    for (const row of ordered) {
       const item = readRow(row, row.querySelector(selectors.name));
       if (item) batches.push(item);
     }
@@ -111,10 +124,7 @@
     setTimeout(() => { scheduled = false; scan(); }, 160);
   });
   document.addEventListener('play', event => {
-    if (event.target instanceof HTMLMediaElement) {
-      event.target.muted = true;
-      if (event.target instanceof HTMLVideoElement) event.target.pause();
-    }
+    if (event.target instanceof HTMLMediaElement) event.target.muted = true;
   }, true);
   observer.observe(document.body || document.documentElement, {childList:true,characterData:true,subtree:true});
   scan();

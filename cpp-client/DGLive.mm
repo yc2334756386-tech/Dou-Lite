@@ -7,6 +7,7 @@
 
 NSNotificationName const DGLiveRoomsChanged=@"DGLiveRoomsChanged";
 NSNotificationName const DGLiveTestRequested=@"DGLiveTestRequested";
+NSNotificationName const DGFollowedLiveTestRequested=@"DGFollowedLiveTestRequested";
 
 namespace {
 NSString *const LiveHost=@"live.douyin.com";
@@ -295,7 +296,10 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     NSMutableArray<NSDictionary *> *_chatRows;
     CFTimeInterval _lastDanmakuAt;
     NSUInteger _danmakuLane;
+    UIView *_chatHost;
     WKWebView *_chatWeb;
+    NSUInteger _chatRevision;
+    BOOL _chatNeedsLogin,_chatTimedOut,_chatReceivedRows;
     UIActivityIndicatorView *_spinner;
     NSTimer *_monitor,*_viewerTimer;
     NSArray<NSString *> *_streams;
@@ -379,7 +383,8 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     [_chatFallback setTitle:@"正在连接公屏…" forState:UIControlStateNormal];
     _chatFallback.tintColor=LiveActionColor();_chatFallback.layer.cornerRadius=19;
     _chatFallback.backgroundColor=UIColor.secondarySystemFillColor;_chatFallback.enabled=NO;
-    [_chatFallback addTarget:self action:@selector(openOfficialChat) forControlEvents:UIControlEventTouchUpInside];
+    [_chatFallback addTarget:self action:@selector(chatFallbackTapped) forControlEvents:UIControlEventTouchUpInside];
+    _chatHost=[UIView new];_chatHost.clipsToBounds=YES;
     _followingScroll=[UIScrollView new];_followingScroll.alwaysBounceVertical=YES;
     _following=[[UIStackView alloc] initWithFrame:CGRectZero];_following.axis=UILayoutConstraintAxisVertical;_following.spacing=8;_following.translatesAutoresizingMaskIntoConstraints=NO;
     [_followingScroll addSubview:_following];
@@ -403,7 +408,7 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
         [retry.leadingAnchor constraintEqualToAnchor:_status.leadingAnchor],[retry.trailingAnchor constraintEqualToAnchor:_status.trailingAnchor],
         [retry.topAnchor constraintEqualToAnchor:_status.topAnchor],[retry.bottomAnchor constraintEqualToAnchor:_status.bottomAnchor]
     ]];
-    for(UIView *view in @[_caption,_closeButton,_actionsButton,_hostAvatar,_hostName,_platform,_followButton,_viewerCount,_headerLine,_tabsLine,_tabUnderline,_tools,_followingScroll,_chatList,_chatFallback])
+    for(UIView *view in @[_caption,_closeButton,_actionsButton,_hostAvatar,_hostName,_platform,_followButton,_viewerCount,_headerLine,_tabsLine,_tabUnderline,_tools,_followingScroll,_chatList,_chatHost,_chatFallback])
         [self.view addSubview:view];
     [self updateViewerCount:self.room];[self updateFollowButton];[self configureActions];[self updatePanel];
     [self connectChat];[self readFollowState];
@@ -458,7 +463,10 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     _followingScroll.frame=panel;
     const CGFloat composerY=MAX(chatTop,bottom-45);
     _chatList.frame=CGRectMake(left,chatTop,content,MAX(0,composerY-chatTop));
-    _chatWeb.frame=CGRectMake(left+12,composerY,MAX(0,content-24),43);
+    _chatHost.frame=CGRectMake(left+12,composerY,MAX(0,content-24),43);
+    // Keep the official chat list laid out in a full viewport behind the clipped composer.
+    const CGFloat webHeight=MAX(720,height);
+    _chatWeb.frame=CGRectMake(0,43-webHeight,CGRectGetWidth(_chatHost.bounds),webHeight);
     _tools.frame=CGRectMake(left,chatTop+5,content,MAX(0,MIN(184,bottom-chatTop-5)));
     _chatFallback.frame=CGRectMake(left+12,MAX(chatTop,bottom-46),MAX(0,content-24),40);
 }
@@ -554,7 +562,7 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
 }
 - (void)updatePanel {
     const BOOL chat=_selectedPanel==0;
-    _chatList.hidden=!chat;_chatWeb.hidden=!chat;_chatFallback.hidden=!chat||_chatComposer;
+    _chatList.hidden=!chat;_chatHost.hidden=!chat;_chatFallback.hidden=!chat||_chatComposer;
     _followingScroll.hidden=_selectedPanel!=1;_tools.hidden=_selectedPanel!=2;
     for(UIButton *tab in _tabs){
         const BOOL selected=tab.tag==_selectedPanel;
@@ -731,7 +739,9 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     if(!followTail&&_chatRows.count>=450)return;
     [_chatRows addObjectsFromArray:incoming];
     if(followTail&&_chatRows.count>240)[_chatRows removeObjectsInRange:NSMakeRange(0,_chatRows.count-240)];
-    _chatState.text=@"";
+    if(!_chatReceivedRows||_chatTimedOut){
+        _chatReceivedRows=YES;_chatReady=YES;_chatTimedOut=NO;[self updateChatState];
+    }
     [_chatList reloadData];
     if(followTail&&!_chatList.hidden&&_chatRows.count){
         [_chatList layoutIfNeeded];
@@ -775,7 +785,11 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
 }
 - (void)connectChat {
     NSURL *url=RoomURL(self.room);
-    if(!url){[_chatFallback setTitle:@"直播间暂未提供公屏入口" forState:UIControlStateNormal];_chatFallback.enabled=NO;return;}
+    if(!url){_chatState.text=@"直播间暂未提供公屏入口";[_chatFallback setTitle:@"公屏不可用" forState:UIControlStateNormal];_chatFallback.enabled=NO;return;}
+    const NSUInteger revision=++_chatRevision;
+    _chatReady=NO;_chatComposer=NO;_chatNeedsLogin=NO;_chatTimedOut=NO;_chatReceivedRows=NO;
+    _chatWeb.navigationDelegate=nil;
+    [_chatWeb stopLoading];[_chatWeb removeFromSuperview];_chatWeb=nil;
     WKWebViewConfiguration *config=[WKWebViewConfiguration new];DGSessionConfigure(config);
     config.allowsInlineMediaPlayback=YES;config.mediaTypesRequiringUserActionForPlayback=WKAudiovisualMediaTypeAll;
     NSString *source=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"live-chat" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
@@ -785,14 +799,13 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     DGLiveChatHandler *handler=[DGLiveChatHandler new];
     __weak DGLiveRoomPage *weak=self;
     handler.message=^(NSDictionary *message){
-        DGLiveRoomPage *page=weak;if(!page)return;
+        DGLiveRoomPage *page=weak;if(!page||revision!=page->_chatRevision)return;
         if([message[@"kind"] isEqual:@"state"]){
             page->_chatReady=[message[@"ready"] boolValue];
             page->_chatComposer=[message[@"composer"] boolValue];
-            if(!page->_chatRows.count)page->_chatState.text=page->_chatReady?@"等待公屏消息…":@"正在连接公屏…";
-            page->_chatWeb.alpha=page->_chatComposer?1:.01;
-            page->_chatWeb.userInteractionEnabled=page->_chatComposer;
-            [page updatePanel];
+            page->_chatNeedsLogin=[message[@"login"] boolValue];
+            if(page->_chatComposer||page->_chatNeedsLogin)page->_chatTimedOut=NO;
+            [page updateChatState];
         }else if([message[@"kind"] isEqual:@"rows"])[page appendLiveChat:Array(message[@"rows"])];
     };
     [config.userContentController addScriptMessageHandler:handler contentWorld:world name:@"liveChatReady"];
@@ -800,28 +813,56 @@ void DGReadLiveRoomForPreview(NSDictionary *room,DGResult completion) {
     _chatWeb.customUserAgent=DGUserAgent();_chatWeb.navigationDelegate=self;
     _chatWeb.opaque=NO;_chatWeb.backgroundColor=UIColor.clearColor;_chatWeb.underPageBackgroundColor=UIColor.clearColor;
     _chatWeb.scrollView.backgroundColor=UIColor.clearColor;_chatWeb.scrollView.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
-    _chatWeb.alpha=.01;_chatWeb.userInteractionEnabled=NO;
-    [self.view insertSubview:_chatWeb belowSubview:_chatFallback];
-    DGSessionPrepare(_chatWeb,NO,^{[weak loadOfficialChat:url];});
-    [self updatePanel];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,12*NSEC_PER_SEC),dispatch_get_main_queue(),^{
-        DGLiveRoomPage *page=weak;if(page&&!page->_chatReady)[page chatUnavailable];
+    _chatWeb.scrollView.scrollEnabled=NO;
+    [_chatHost addSubview:_chatWeb];
+    [self updateChatState];[self.view layoutIfNeeded];
+    DGSessionPrepare(_chatWeb,NO,^{
+        DGLiveRoomPage *page=weak;
+        if(page&&revision==page->_chatRevision)[page loadOfficialChat:url];
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,16*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        DGLiveRoomPage *page=weak;
+        if(page&&revision==page->_chatRevision&&!page->_chatReceivedRows&&!page->_chatComposer&&!page->_chatNeedsLogin){
+            page->_chatTimedOut=YES;[page updateChatState];
+        }
     });
 }
 - (void)loadOfficialChat:(NSURL *)url {
     [_chatWeb loadRequest:[NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadRevalidatingCacheData timeoutInterval:12]];
 }
-- (void)chatUnavailable {
-    _chatReady=NO;_chatComposer=NO;_chatWeb.alpha=.01;_chatWeb.userInteractionEnabled=NO;_chatFallback.enabled=YES;[self updatePanel];
-    if(!_chatRows.count)_chatState.text=@"暂时无法读取公屏";
-    [_chatFallback setTitle:@"公屏暂不可用 · 打开官方直播间" forState:UIControlStateNormal];
+- (void)updateChatState {
+    NSString *state=@"正在连接公屏…",*action=@"正在连接公屏…";
+    if(_chatNeedsLogin){
+        state=@"公屏暂无消息";action=@"前往抖音登录后发言";
+    }else if(_chatTimedOut){
+        state=_chatReady?@"公屏暂未收到消息":@"暂时无法读取公屏";
+        action=@"轻点重连公屏";
+    }else if(_chatReady||_chatComposer){
+        state=@"公屏暂无消息";action=@"在抖音直播间发言";
+    }
+    _chatState.text=_chatRows.count?@"":state;
+    [_chatFallback setTitle:action forState:UIControlStateNormal];
+    _chatFallback.enabled=_chatReady||_chatTimedOut||_chatNeedsLogin;
+    _chatWeb.alpha=_chatComposer?1:.01;
+    _chatWeb.userInteractionEnabled=_chatComposer;
+    [self updatePanel];
 }
-- (void)openOfficialChat {
+- (void)chatUnavailable {
+    _chatReady=NO;_chatComposer=NO;_chatNeedsLogin=NO;_chatTimedOut=YES;
+    [self updateChatState];
+}
+- (void)chatFallbackTapped {
+    if(_chatTimedOut){[self connectChat];return;}
     NSURL *url=RoomURL(self.room);
     if(url)[UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
 }
-- (void)webView:(WKWebView *)web didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {if(error.code!=NSURLErrorCancelled)[self chatUnavailable];}
-- (void)webViewWebContentProcessDidTerminate:(WKWebView *)web {[self chatUnavailable];}
+- (void)webView:(WKWebView *)web didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    if(web==_chatWeb&&error.code!=NSURLErrorCancelled)[self chatUnavailable];
+}
+- (void)webView:(WKWebView *)web didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    if(web==_chatWeb&&error.code!=NSURLErrorCancelled)[self chatUnavailable];
+}
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)web {if(web==_chatWeb)[self chatUnavailable];}
 - (void)webView:(WKWebView *)web decidePolicyForNavigationAction:(WKNavigationAction *)action decisionHandler:(void (^)(WKNavigationActionPolicy))decision {
     NSURL *url=action.request.URL;
     if(action.targetFrame.mainFrame&&(![url.host.lowercaseString isEqualToString:LiveHost]||![url.scheme isEqualToString:@"https"])){
@@ -957,6 +998,7 @@ BOOL DGIsLiveRoomPage(UIViewController *page) {return [page isKindOfClass:DGLive
 @interface DGLiveDirectory : UIViewController <UICollectionViewDataSource,UICollectionViewDelegateFlowLayout,UISearchBarDelegate>
 @property(nonatomic,strong) DGBridge *bridge;
 @property(nonatomic,copy) void (^openRoom)(NSDictionary *,UIView *);
+- (void)testFollowedRooms;
 @end
 @implementation DGLiveDirectory {
     UICollectionView *_grid;
@@ -969,7 +1011,7 @@ BOOL DGIsLiveRoomPage(UIViewController *page) {return [page isKindOfClass:DGLive
     NSMutableArray *_featured,*_results;
     NSArray *_categoryPages;
     NSString *_keyword,*_cursor,*_categoryKey;
-    NSUInteger _queryRevision,_categoryRevision,_categoryPage;
+    NSUInteger _queryRevision,_categoryRevision,_categoryPage,_followingRevision;
     BOOL _searchLoading,_featuredLoading,_more;
 }
 - (void)viewDidLoad {
@@ -1115,27 +1157,60 @@ BOOL DGIsLiveRoomPage(UIViewController *page) {return [page isKindOfClass:DGLive
     });
 }
 - (void)loadFollowedRooms {
-    [_followedPeople removeAllObjects];[self refreshFollowedStrip];
-    if(!DGSessionMayBeSignedIn())return;
+    [self loadFollowedRoomsWithResult:nil];
+}
+- (void)testFollowedRooms {
+    [self.view endEditing:YES];
+    [_followingStrip setContentOffset:CGPointZero animated:NO];
+    DGToast(self,@"正在检查关注的人直播…");
     __weak DGLiveDirectory *weak=self;
-    [self.bridge request:@"profile" parameters:@{} completion:^(NSDictionary *profile,NSString *error){
-        if(!error&&[profile[@"loggedIn"] boolValue])[weak readFollowing:profile cursor:@"0" remaining:4];
+    [self loadFollowedRoomsWithResult:^(NSDictionary *result,NSString *error){
+        DGLiveDirectory *page=weak;
+        if(!page.parentViewController)return;
+        NSUInteger count=Array(result[@"items"]).count;
+        NSString *message=count?[NSString stringWithFormat:@"找到 %lu 位正在直播的关注账号",(unsigned long)count]:@"已检查，暂未发现关注的人开播";
+        DGToast(page,error?:message);
     }];
 }
-- (void)readFollowing:(NSDictionary *)profile cursor:(NSString *)cursor remaining:(NSUInteger)remaining {
+- (void)loadFollowedRoomsWithResult:(DGResult)completion {
+    const NSUInteger revision=++_followingRevision;
+    [_followedPeople removeAllObjects];[self refreshFollowedStrip];
+    if(!DGSessionMayBeSignedIn()){
+        if(completion)completion(nil,@"请先登录抖音账号");
+        return;
+    }
+    __weak DGLiveDirectory *weak=self;
+    [self.bridge request:@"profile" parameters:@{} completion:^(NSDictionary *profile,NSString *error){
+        DGLiveDirectory *page=weak;
+        if(!page||revision!=page->_followingRevision)return;
+        if(error||![profile[@"loggedIn"] boolValue]){
+            if(completion)completion(nil,error?:@"请先登录抖音账号");
+            return;
+        }
+        [page readFollowing:profile cursor:@"0" remaining:4 revision:revision completion:completion];
+    }];
+}
+- (void)readFollowing:(NSDictionary *)profile cursor:(NSString *)cursor remaining:(NSUInteger)remaining
+              revision:(NSUInteger)revision completion:(DGResult)completion {
     __weak DGLiveDirectory *weak=self;
     NSString *scope=DGCurrentFeedScope();
     [self.bridge request:@"following" parameters:@{@"sec":profile[@"sec"]?:@"",@"uid":profile[@"uid"]?:@"",@"cursor":cursor,@"_backgroundSearch":@YES}
               completion:^(NSDictionary *result,NSString *error){
-        DGLiveDirectory *page=weak;if(!page||error||![scope isEqualToString:DGCurrentFeedScope()])return;
+        DGLiveDirectory *page=weak;
+        if(!page||revision!=page->_followingRevision||![scope isEqualToString:DGCurrentFeedScope()])return;
+        if(error){
+            if(completion)completion(nil,@"关注直播读取失败，请稍后重试");
+            return;
+        }
         for(NSDictionary *room in Array(result[@"liveRooms"]))DGRememberLiveRoom(room);
         for(NSDictionary *person in Array(result[@"items"]))
             [page->_followedPeople addObject:@[Text(String(person[@"sec"])),Text(String(person[@"uid"]))]];
         FollowedAuthors=page->_followedPeople.array;FollowedScope=scope;
         [page refreshFollowedStrip];
         NSString *next=Text(String(result[@"cursor"]));
-        if(remaining>1&&next.length&&![next isEqualToString:cursor]&&[result[@"more"] boolValue])
-            [page readFollowing:profile cursor:next remaining:remaining-1];
+        if(remaining>1&&next.length&&![next isEqualToString:cursor]&&[result[@"more"] boolValue]){
+            [page readFollowing:profile cursor:next remaining:remaining-1 revision:revision completion:completion];
+        }else if(completion)completion(@{@"items":page->_followedRooms?:@[]},nil);
     }];
 }
 - (void)refreshFollowedStrip {
@@ -1233,4 +1308,7 @@ BOOL DGIsLiveRoomPage(UIViewController *page) {return [page isKindOfClass:DGLive
 
 UIViewController *DGMakeLiveDirectory(DGBridge *bridge,void (^openRoom)(NSDictionary *,UIView *)) {
     DGLiveDirectory *page=[DGLiveDirectory new];page.bridge=bridge;page.openRoom=openRoom;return page;
+}
+void DGTestFollowedLiveRooms(UIViewController *directory) {
+    if([directory isKindOfClass:DGLiveDirectory.class])[(DGLiveDirectory *)directory testFollowedRooms];
 }

@@ -3,6 +3,7 @@
 #import <QuartzCore/QuartzCore.h>
 static BOOL DGVerificationShowing=NO;
 static CFTimeInterval DGVerificationCancelledAt=0;
+static NSString *const DGVerificationInspection=@"(()=>{const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>20&&r.height>20&&s.display!=='none'&&s.visibility!=='hidden'};return {challenge:[...document.querySelectorAll('iframe[src*=verify],iframe[src*=captcha],[id*=captcha_container],[class*=captcha_verify],[class*=captcha-verify],[class*=VerifyCenter]')].some(visible),ready:!!window.DouGlass}})()";
 static UIViewController *DGForegroundController(void){for(UIScene *scene in UIApplication.sharedApplication.connectedScenes){if(scene.activationState!=UISceneActivationStateForegroundActive||![scene isKindOfClass:UIWindowScene.class])continue;for(UIWindow *window in ((UIWindowScene *)scene).windows)if(window.isKeyWindow){UIViewController *controller=window.rootViewController;while(controller.presentedViewController)controller=controller.presentedViewController;if([controller isKindOfClass:UINavigationController.class])controller=((UINavigationController *)controller).topViewController;return controller;}}return nil;}
 @interface DGVerification:UIViewController<DGInPageBack>
 @property(nonatomic,strong) DGBridge *bridge;
@@ -22,8 +23,7 @@ static UIViewController *DGForegroundController(void){for(UIScene *scene in UIAp
 - (void)manual{_manual=YES;[self inspect];}
 - (void)inspect{
  if(_busy||_closing)return;_busy=YES;
- NSString *inspect=@"(()=>{const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>20&&r.height>20&&s.display!=='none'&&s.visibility!=='hidden'};return {challenge:[...document.querySelectorAll('iframe[src*=verify],iframe[src*=captcha],[id*=captcha_container],[class*=captcha_verify],[class*=captcha-verify],[class*=VerifyCenter]')].some(visible),ready:!!window.DouGlass}})()";
- [_web evaluateJavaScript:inspect completionHandler:^(id value,NSError *error){if(self->_closing)return;NSDictionary *state=[value isKindOfClass:NSDictionary.class]?value:@{};if([state[@"challenge"]boolValue]){self->_sawChallenge=YES;self->_busy=NO;return;}if(![state[@"ready"]boolValue]){self->_busy=NO;return;}if(!self->_sawChallenge&&!self->_manual&&[NSDate.date timeIntervalSinceDate:self->_started]<5){self->_busy=NO;return;}
+ [_web evaluateJavaScript:DGVerificationInspection completionHandler:^(id value,NSError *error){if(self->_closing)return;NSDictionary *state=[value isKindOfClass:NSDictionary.class]?value:@{};if([state[@"challenge"]boolValue]){self->_sawChallenge=YES;self->_busy=NO;return;}if(![state[@"ready"]boolValue]){self->_busy=NO;return;}if(!self->_sawChallenge&&!self->_manual&&[NSDate.date timeIntervalSinceDate:self->_started]<5){self->_busy=NO;return;}
   NSArray *reads=@[@"feed",@"comments",@"replies",@"profile",@"userProfile",@"works",@"likes",@"collections",@"following",@"search",@"searchUsers",@"musicList"];
   NSString *operation=[reads containsObject:self.operation]?self.operation:@"profile";NSDictionary *params=[reads containsObject:self.operation]?self.parameters:@{};
   [self->_web callAsyncJavaScript:@"return await window.DouGlass.request(operation,params);" arguments:@{@"operation":operation,@"params":params?:@{}} inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id result,NSError *failure){NSDictionary *response=[result isKindOfClass:NSDictionary.class]?result:nil;DGNormalizeWebPage(response,^(NSDictionary *native){self->_busy=NO;if(self->_closing)return;if(!failure&&native&&!native[@"error"]&&(![operation isEqualToString:@"profile"]||[native[@"loggedIn"]boolValue]))[self finish:YES];else if(self->_manual){self->_manual=NO;self->_status.text=@"接口尚未恢复，请完成页面中的验证后稍候";}});}];
@@ -46,3 +46,14 @@ void DGOpenVerificationPage(DGBridge *bridge,WKWebView *web,NSString *operation,
 
 
 void DGOpenVerification(DGBridge *bridge,NSString *operation,NSDictionary *parameters){DGOpenVerificationPage(bridge,bridge.web,operation,parameters);}
+
+void DGOpenVisibleVerification(DGBridge *bridge,NSString *operation,NSDictionary *parameters){
+ if(DGVerificationShowing)return;
+ __weak UIViewController *host=DGForegroundController();
+ if(!host)return;
+ [bridge.web evaluateJavaScript:DGVerificationInspection completionHandler:^(id value,NSError *error){
+  NSDictionary *state=[value isKindOfClass:NSDictionary.class]?value:nil;
+  if(!error&&[state[@"challenge"] boolValue]&&host&&host==DGForegroundController())
+   DGOpenVerification(bridge,operation,parameters);
+ }];
+}

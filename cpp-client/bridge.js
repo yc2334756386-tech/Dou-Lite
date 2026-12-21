@@ -52,7 +52,10 @@
     });
     const data=parse(response.body);
     if(data && Number(data.status_code)===8) {const error=new Error('登录已失效，请重新登录');error.authenticationExpired=true;throw error;}
-    const accepted=data && response.status>=200 && response.status<300 && (options.strict?data.status_code===0:data.status_code==null||Number(data.status_code)===0);
+    const confirmedComment=options.expectComment&&data?.status_code==='0'&&
+      validID(id(data.comment?.cid_str??data.comment?.cid))&&!(data.verify_info||data.verify_data||data.captcha);
+    const accepted=data && response.status>=200 && response.status<300 &&
+      (options.strict?data.status_code===0||confirmedComment:data.status_code==null||Number(data.status_code)===0);
     const actualContent=data&&((Array.isArray(data.aweme_list)&&data.aweme_list.length)||commentList(data)?.list.length||data.user||data.user_info||(Array.isArray(data.data)&&data.data.length));
     if(accepted&&(!(data.verify_info||data.verify_data||data.captcha)||actualContent)) return data;
     const activeChallenge=/安全验证|人机验证|captcha/i.test(document.title)||[...document.querySelectorAll('iframe[src*=verify],iframe[src*=captcha],[class*=captcha_verify]')].some(element=>{const rect=element.getBoundingClientRect();return rect.width>20&&rect.height>20&&getComputedStyle(element).visibility!=='hidden';});
@@ -447,7 +450,7 @@
           body.set('image_formats',images.map(image=>image.format).join(','));
           body.set('paste_edit_method','non_paste');body.set('one_level_comment_rank','-1');
         }
-        const data=await post('/aweme/v1/web/comment/publish',{app_name:'aweme',enter_from:'video_detail',previous_page:'video_detail'},body.toString(),{strict:true});
+        const data=await post('/aweme/v1/web/comment/publish',{app_name:'aweme',enter_from:'video_detail',previous_page:'video_detail'},body.toString(),{strict:true,expectComment:true});
         if(!id(data.comment?.cid_str??data.comment?.cid))throw new Error('平台未返回评论，请刷新核对');
         if(operation==='noticeReply')return {ok:true};
         return {ok:true,commentPayload:{comments:[{...data.comment,reply_to_reply_id:data.comment.reply_to_reply_id??target}]},commentEmojis:emojiCatalog};

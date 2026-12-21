@@ -2,6 +2,107 @@
 #import "DGMusicIndex.h"
 #import "DGDiagnostics.h"
 
+namespace {
+constexpr char OfficialCommentControls[] = R"JS(
+const onWork = () => location.origin === 'https://www.douyin.com' &&
+    location.pathname.replace(/\/$/, '') === workPath;
+const visible = element => element.checkVisibility({visibilityProperty: true, opacityProperty: true}) &&
+    element.getBoundingClientRect().width > 0 && element.getBoundingClientRect().height > 0;
+const label = element => [
+    element.getAttribute('aria-label'), element.getAttribute('placeholder'),
+    element.getAttribute('data-placeholder'), element.getAttribute('title'),
+    ...((element.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)
+        .map(id => document.getElementById(id)?.textContent))
+].filter(Boolean).join(' ');
+const editorSelector = 'textarea, [contenteditable="true"], [contenteditable="plaintext-only"]';
+const buttonSelector = 'button, [role="button"], input[type="submit"]';
+const enabled = element => visible(element) && !element.disabled && !element.closest('[inert], [aria-hidden="true"]') &&
+    element.getAttribute('aria-disabled') !== 'true';
+const commentBox = () => {
+    const editors = [...document.querySelectorAll(editorSelector)];
+    const matches = editors.filter(editor => {
+        if (!enabled(editor) || editor.readOnly) return false;
+        const placeholder = editor.querySelector('[data-placeholder]');
+        const description = label(editor) + ' ' + (placeholder ? label(placeholder) : '');
+        return /评论/.test(description) && !/回复|搜索|查找/.test(description);
+    });
+    return matches.length === 1 ? matches[0] : null;
+};
+const unobscured = element => {
+    const rect = element.getBoundingClientRect();
+    const top = document.elementFromPoint(rect.left + Math.min(rect.width / 2, 24), rect.top + rect.height / 2);
+    return top && element.contains(top);
+};
+const textIn = editor => (editor.value ?? editor.innerText ?? '').trim();
+const commentSendButton = editor => {
+    for (let group = editor.parentElement, depth = 0; group && depth < 5; group = group.parentElement, ++depth) {
+        if ([...group.querySelectorAll(editorSelector)].filter(visible).length !== 1) return null;
+        const candidates = [...group.querySelectorAll(buttonSelector)].filter(button =>
+            enabled(button) && /^(?:发送|发表|发布)(?:评论)?$/.test((label(button) || button.value || button.textContent).trim()));
+        if (candidates.length) return candidates.length === 1 ? candidates[0] : null;
+    }
+    return null;
+};
+)JS";
+
+constexpr char FindOfficialCommentEditor[] = R"JS(
+let opened = false;
+for (let attempt = 0; attempt < 23 && onWork(); ++attempt) {
+    const editor = commentBox();
+    if (editor) {
+        editor.scrollIntoView({block: 'center', inline: 'center'});
+        if (!draft || !unobscured(editor) || textIn(editor)) return 'located';
+        editor.focus({preventScroll: true});
+        if (document.activeElement !== editor) return 'located';
+        document.execCommand('insertText', false, draft);
+        editor.blur();
+        return textIn(editor) === draft.trim() ? 'filled' : 'located';
+    }
+    if (!opened) {
+        const buttons = [...document.querySelectorAll('button, [role="button"]')].filter(button =>
+            visible(button) && !button.disabled && button.getAttribute('aria-disabled') !== 'true' &&
+            !(button.form && button.type === 'submit') &&
+            /^(?:打开|展开|查看)?评论(?:区)?$/.test((label(button) || button.textContent).trim()) && unobscured(button));
+        if (buttons.length === 1) {
+            buttons[0].click();
+            opened = true;
+        }
+    }
+    await new Promise(resolve => setTimeout(resolve, 150));
+}
+if (onWork()) {
+    const headings = [...document.querySelectorAll('h1, h2, h3, h4, [role="heading"]')].filter(element =>
+        visible(element) && /^全部评论\s*(?:[（(]\d+[）)])?$/.test(element.textContent.trim()));
+    if (headings.length === 1) {
+        headings[0].scrollIntoView({block: 'center', inline: 'start'});
+        return 'comments';
+    }
+}
+return 'missing';
+)JS";
+
+constexpr char SendOfficialComment[] = R"JS(
+for (let attempt = 0; attempt < 6 && onWork() && document.visibilityState === 'visible'; ++attempt) {
+    const editor = commentBox();
+    if (!editor || !unobscured(editor) || textIn(editor) !== draft.trim()) return false;
+    const button = commentSendButton(editor);
+    if (button) {
+        button.scrollIntoView({block: 'nearest', inline: 'nearest'});
+        if (!unobscured(button)) return false;
+        button.click();
+        return true;
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+}
+return false;
+)JS";
+
+NSString *OfficialCommentScript(const char *operation) {
+    return [[NSString stringWithUTF8String:OfficialCommentControls]
+        stringByAppendingString:[NSString stringWithUTF8String:operation]];
+}
+}
+
 @interface DGSearchPage:UIViewController<WKNavigationDelegate,DGInPageBack>
 @property(nonatomic,copy) NSString *keyword;
 @property(nonatomic,copy) NSString *musicID;
@@ -9,12 +110,16 @@
 @property(nonatomic,copy) NSString *commentWorkID;
 @property(nonatomic) BOOL commentPhoto;
 @property(nonatomic) BOOL officialCommentVerification;
+@property(nonatomic,copy) NSString *commentDraft;
+@property(nonatomic) BOOL sendCommentDraft;
 @property(nonatomic) BOOL users;
 @property(nonatomic,copy) void (^imported)(NSArray<NSDictionary *> *items);
 @property(nonatomic,copy) void (^commentsImported)(NSDictionary *page);
 @end
 @implementation DGSearchPage{
  WKWebView *_web;UIView *_tools;UILabel *_hint;UIButton *_import,*_reload;UIActivityIndicatorView *_spinner;BOOL _reading,_musicFallback;CFTimeInterval _webOpened,_navigationStarted;
+ BOOL _officialPageLoaded,_officialPageVisible,_findingCommentEditor;
+ NSUInteger _officialNavigationRevision;
 }
 - (void)viewDidLoad{
  [super viewDidLoad];_webOpened=CACurrentMediaTime();self.title=self.musicID.length?@"原声作品网页":@"网页翻页";DGStyleSurface(self.view,NO,1);
@@ -49,8 +154,14 @@
 - (void)loadOfficialCommentBrowser {
  self.title=@"抖音官方网页";
  self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"返回草稿" style:UIBarButtonItemStylePlain target:self action:@selector(closeCommentsWeb)];
- self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh target:self action:@selector(reload)];
- self.navigationItem.rightBarButtonItem.accessibilityLabel=@"重新加载抖音网页";
+ UIBarButtonItem *reload=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh target:self action:@selector(reload)];
+ reload.accessibilityLabel=@"重新加载抖音网页";
+ if(self.commentDraft.length){
+  UIBarButtonItem *copy=[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"doc.on.doc"]
+      style:UIBarButtonItemStylePlain target:self action:@selector(copyCommentDraft)];
+  copy.accessibilityLabel=@"复制评论草稿";
+  self.navigationItem.rightBarButtonItems=@[reload,copy];
+ }else self.navigationItem.rightBarButtonItem=reload;
  WKWebViewConfiguration *config=[WKWebViewConfiguration new];
  config.websiteDataStore=WKWebsiteDataStore.defaultDataStore;
  config.defaultWebpagePreferences.preferredContentMode=WKContentModeDesktop;
@@ -64,10 +175,55 @@
  _hint.numberOfLines=2;
  _hint.textAlignment=NSTextAlignmentCenter;
  _hint.textColor=UIColor.secondaryLabelColor;
- _hint.text=@"展开网页评论区，按抖音页面提示完成验证。草稿已保留。";
+ _hint.text=@"正在打开作品网页，草稿已保留。";
  [self.view addSubview:_hint];
  __weak DGSearchPage *weak=self;
  DGSessionRestore(^{[weak loadSearch];});
+}
+- (void)copyCommentDraft {
+ if(!self.commentDraft.length)return;
+ UIPasteboard.generalPasteboard.string=self.commentDraft;
+ DGToast(self,@"已复制草稿，可粘贴到网页评论框");
+}
+- (NSString *)commentWorkPath {
+ return [NSString stringWithFormat:@"/%@/%@",self.commentPhoto?@"note":@"video",self.commentWorkID];
+}
+- (void)locateOfficialCommentEditor {
+ if(!_officialPageVisible||!_officialPageLoaded||_findingCommentEditor)return;
+ _findingCommentEditor=YES;
+ const NSUInteger revision=_officialNavigationRevision;
+ NSString *draft=self.sendCommentDraft?(self.commentDraft?:@""):@"";
+ self.sendCommentDraft=NO;
+ NSDictionary *arguments=@{@"workPath":[self commentWorkPath],@"draft":draft};
+ __weak DGSearchPage *weak=self;
+ [_web callAsyncJavaScript:OfficialCommentScript(FindOfficialCommentEditor) arguments:arguments
+     inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld completionHandler:^(id value,NSError *error){
+  DGSearchPage *page=weak;
+  if(!page||page->_officialNavigationRevision!=revision)return;
+  page->_findingCommentEditor=NO;
+  page->_officialPageLoaded=NO;
+  if(!page->_officialPageVisible)return;
+  if(!error&&[value isEqual:@"filled"]){
+   [page sendOfficialCommentWithArguments:arguments revision:revision];
+  }else if(!error&&[value isEqual:@"located"]){
+   page->_hint.text=@"已定位评论框。请核对评论内容，点网页里的发送后按提示验证。";
+  }else if(!error&&[value isEqual:@"comments"]){
+   page->_hint.text=@"已定位评论区。请在网页评论框发送，再按抖音提示验证。";
+  }else{
+   page->_hint.text=@"请在作品网页找到评论框，点发送后按抖音提示验证。";
+  }
+ }];
+}
+- (void)sendOfficialCommentWithArguments:(NSDictionary *)arguments revision:(NSUInteger)revision {
+ __weak DGSearchPage *weak=self;
+ [_web callAsyncJavaScript:OfficialCommentScript(SendOfficialComment) arguments:arguments
+     inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld completionHandler:^(id value,NSError *error){
+  DGSearchPage *page=weak;
+  if(!page||page->_officialNavigationRevision!=revision||!page->_officialPageVisible)return;
+  const BOOL clicked=!error&&[value isKindOfClass:NSNumber.class]&&[value boolValue];
+  page->_hint.text=clicked?@"已点击网页发送。请按抖音提示验证，或查看评论是否已发布。":
+      @"草稿已填好。请点网页里的发送，再按抖音提示验证。";
+ }];
 }
 - (void)viewDidLayoutSubviews{
  [super viewDidLayoutSubviews];CGRect b=self.view.bounds;CGFloat top=self.view.safeAreaInsets.top,bottom=self.view.safeAreaInsets.bottom,tools=94;
@@ -81,7 +237,7 @@
 }
 - (void)loadSearch{
  if(self.commentWorkID.length){
-  NSString *path=[NSString stringWithFormat:@"https://www.douyin.com/%@/%@",self.commentPhoto?@"note":@"video",self.commentWorkID];
+  NSString *path=[@"https://www.douyin.com" stringByAppendingString:[self commentWorkPath]];
   [_web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:path]]];
   return;
  }
@@ -103,9 +259,19 @@
  [self.navigationController setNavigationBarHidden:NO animated:animated];
  if(self.officialCommentVerification)[_web setAllMediaPlaybackSuspended:NO completionHandler:nil];
 }
+- (void)viewDidAppear:(BOOL)animated{
+ [super viewDidAppear:animated];
+ if(self.officialCommentVerification){
+  _officialPageVisible=YES;
+  [self locateOfficialCommentEditor];
+ }
+}
 - (void)viewWillDisappear:(BOOL)animated{
  [super viewWillDisappear:animated];
- if(self.officialCommentVerification)[_web setAllMediaPlaybackSuspended:YES completionHandler:nil];
+ if(self.officialCommentVerification){
+  _officialPageVisible=NO;
+  [_web setAllMediaPlaybackSuspended:YES completionHandler:nil];
+ }
  else [_web evaluateJavaScript:@"document.querySelectorAll('video,audio').forEach(media=>media.pause())" completionHandler:nil];
 }
 - (void)importResults{
@@ -132,8 +298,34 @@
   });
  }];
 }
-- (void)webView:(WKWebView *)web didStartProvisionalNavigation:(WKNavigation *)navigation{_navigationStarted=CACurrentMediaTime();DGDiagnostic(@"search.web_start",[NSString stringWithFormat:@"prepare_ms=%.1f",(_navigationStarted-_webOpened)*1000]);[_spinner startAnimating];}
-- (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)navigation{DGDiagnostic(@"search.web_ready",[NSString stringWithFormat:@"load_ms=%.1f",(CACurrentMediaTime()-_navigationStarted)*1000]);if(!_reading)[_spinner stopAnimating];if(self.musicID.length){__weak DGSearchPage *weak=self;[web evaluateJavaScript:@"(document.body?.innerText||'').includes('服务出现异常')" completionHandler:^(id result,NSError *error){DGSearchPage *self=weak;if(!self||![result boolValue])return;self->_hint.text=@"官网原声服务未返回作品，可重新加载；已有作品会保留。";}];}}
+- (void)webView:(WKWebView *)web didStartProvisionalNavigation:(WKNavigation *)navigation{
+ if(self.officialCommentVerification){
+  ++_officialNavigationRevision;
+  _officialPageLoaded=NO;
+  _findingCommentEditor=NO;
+ }
+ _navigationStarted=CACurrentMediaTime();
+ DGDiagnostic(@"search.web_start",[NSString stringWithFormat:@"prepare_ms=%.1f",(_navigationStarted-_webOpened)*1000]);
+ [_spinner startAnimating];
+}
+- (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)navigation{
+ DGDiagnostic(@"search.web_ready",[NSString stringWithFormat:@"load_ms=%.1f",(CACurrentMediaTime()-_navigationStarted)*1000]);
+ if(!_reading)[_spinner stopAnimating];
+ if(self.officialCommentVerification){
+  _officialPageLoaded=YES;
+  _hint.text=@"正在定位网页评论框。";
+  [self locateOfficialCommentEditor];
+  return;
+ }
+ if(self.musicID.length){
+  __weak DGSearchPage *weak=self;
+  [web evaluateJavaScript:@"(document.body?.innerText||'').includes('服务出现异常')" completionHandler:^(id result,NSError *error){
+   DGSearchPage *page=weak;
+   if(!page||![result boolValue])return;
+   page->_hint.text=@"官网原声服务未返回作品，可重新加载；已有作品会保留。";
+  }];
+ }
+}
 - (void)webView:(WKWebView *)web didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error{
  [_spinner stopAnimating];
  if(error.code==NSURLErrorCancelled)return;
@@ -169,10 +361,12 @@ UIViewController *DGMakeCommentWebPage(NSString *identifier,BOOL photo,void (^im
  page.commentWorkID=identifier;page.commentPhoto=photo;page.commentsImported=imported;
  return page;
 }
-UIViewController *DGMakeCommentVerificationPage(NSString *identifier,BOOL photo){
+UIViewController *DGMakeCommentVerificationPage(NSString *identifier,BOOL photo,NSString *draft,BOOL sendDraft){
  DGSearchPage *page=[DGSearchPage new];
  page.commentWorkID=identifier;
  page.commentPhoto=photo;
  page.officialCommentVerification=YES;
+ page.commentDraft=draft;
+ page.sendCommentDraft=sendDraft;
  return page;
 }

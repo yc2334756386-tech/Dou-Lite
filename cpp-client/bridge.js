@@ -59,7 +59,14 @@
     const actualContent=data&&((Array.isArray(data.aweme_list)&&data.aweme_list.length)||commentList(data)?.list.length||data.user||data.user_info||(Array.isArray(data.data)&&data.data.length));
     if(accepted&&(!(data.verify_info||data.verify_data||data.captcha)||actualContent)) return data;
     const activeChallenge=/安全验证|人机验证|captcha/i.test(document.title)||[...document.querySelectorAll('iframe[src*=verify],iframe[src*=captcha],[class*=captcha_verify]')].some(element=>{const rect=element.getBoundingClientRect();return rect.width>20&&rect.height>20&&getComputedStyle(element).visibility!=='hidden';});
-    if(activeChallenge||data && (data.verify_info||data.verify_data||data.captcha)|| /x-tt-verify-passport-decision|bdturing|x-vc-bdturing/i.test(response.headers||'')) {const error=new Error('平台要求安全验证，正在打开官方验证页面');error.verificationRequired=true;throw error;}
+    if(activeChallenge||data && (data.verify_info||data.verify_data||data.captcha)|| /x-tt-verify-passport-decision|bdturing|x-vc-bdturing/i.test(response.headers||'')) {
+      const error=new Error('平台要求安全验证，正在打开官方验证页面');
+      error.verificationRequired=true;
+      const statusCode=Number(data?.status_code);
+      const rejected=response.status===403||(Number.isFinite(statusCode)&&statusCode!==0);
+      error.commentSendBlocked=!!(options.expectComment&&rejected&&!data?.comment);
+      throw error;
+    }
     if(options.strict && (!data||data.status_code==null)) throw new Error('操作结果未确认，请刷新核对，避免连续重试');
     throw new Error(response.status===-1?'连接超时，请稍后刷新':data&&(data.status_msg||data.message||data.status_message)||'平台暂未返回内容，请完成网页验证或稍后重试');
   }
@@ -574,6 +581,7 @@
       }
       return {error:'暂不支持此操作'};
     }catch(error){return {error:String(error.message||'请求失败'),verificationRequired:!!error.verificationRequired,authenticationExpired:!!error.authenticationExpired,
+      ...(operation==='commentPublish'?{commentSendBlocked:!!error.commentSendBlocked}:{}),
       ...((operation==='comments'||operation==='replies')?{commentStage:error.verificationRequired?'verification':error.authenticationExpired?'auth':'request',networkMs:Date.now()-operationStarted}:{})};}
   }};
 })();

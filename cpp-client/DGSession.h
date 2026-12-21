@@ -6,7 +6,4 @@ void DGSessionCapture(void (^completion)(void));
 void DGSessionRestore(void (^completion)(void));
 BOOL DGSessionMayBeSignedIn(void);
 void DGSessionForget(void);
-NSDictionary *DGCachedAccountPreview(void);
-void DGSaveAccountPreview(NSDictionary *profile);
-void DGClearAccountPreview(void);
 BOOL DGBackgroundAudioEnabled(void);

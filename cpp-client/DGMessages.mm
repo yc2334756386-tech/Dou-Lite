@@ -3,8 +3,19 @@
 #import "DGFeedCache.h"
 #import "DGDiagnostics.h"
 #import "DGChatAttachments.h"
+#import "DGSpiderEffect.h"
 #import <QuartzCore/QuartzCore.h>
-@interface DGChatService:NSObject<WKNavigationDelegate,WKUIDelegate>
+@interface DGChatScriptHandler : NSObject <WKScriptMessageHandler>
+@property(nonatomic, weak) id<WKScriptMessageHandler> recipient;
+@end
+
+@implementation DGChatScriptHandler
+- (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
+ [self.recipient userContentController:controller didReceiveScriptMessage:message];
+}
+@end
+
+@interface DGChatService:NSObject<WKNavigationDelegate,WKUIDelegate,WKScriptMessageHandler>
 @property(nonatomic,strong) WKWebView *web;
 @property(nonatomic,strong) UIView *mount;
 @property(nonatomic) BOOL ready,loading;
@@ -22,7 +33,40 @@
 @implementation DGChatService {
  DGChatAttachments *_attachments;
 }
-- (instancetype)init{if((self=[super init])){WKWebViewConfiguration *config=[WKWebViewConfiguration new];DGSessionConfigure(config);config.allowsInlineMediaPlayback=YES;config.mediaTypesRequiringUserActionForPlayback=WKAudiovisualMediaTypeAll;NSString *script=[NSString stringWithContentsOfFile:[NSBundle.mainBundle pathForResource:@"messages" ofType:@"js"] encoding:NSUTF8StringEncoding error:nil]?:@"";[config.userContentController addUserScript:[[WKUserScript alloc]initWithSource:script injectionTime:WKUserScriptInjectionTimeAtDocumentEnd forMainFrameOnly:YES]];_web=[[WKWebView alloc]initWithFrame:CGRectMake(0,0,1280,900) configuration:config];_web.customUserAgent=DGUserAgent();_web.navigationDelegate=self;_web.userInteractionEnabled=NO;_mount=[[UIView alloc]initWithFrame:CGRectMake(0,0,1,1)];_mount.clipsToBounds=YES;_mount.alpha=.01;_mount.userInteractionEnabled=NO;_mount.accessibilityElementsHidden=YES;[_mount addSubview:_web];}return self;}
+- (instancetype)init {
+ if ((self = [super init])) {
+  WKWebViewConfiguration *config = [WKWebViewConfiguration new];
+  DGSessionConfigure(config);
+  config.allowsInlineMediaPlayback = YES;
+  config.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeAll;
+  NSString *script = DGWebScript(@"messages") ?: @"";
+  [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:script
+     injectionTime:WKUserScriptInjectionTimeAtDocumentEnd forMainFrameOnly:YES]];
+  DGChatScriptHandler *handler = [DGChatScriptHandler new];
+  handler.recipient = self;
+  [config.userContentController addScriptMessageHandler:handler name:@"dgOutgoingSpider"];
+  _web = [[WKWebView alloc] initWithFrame:CGRectMake(0,0,1280,900) configuration:config];
+  _web.customUserAgent = DGUserAgent();
+  _web.navigationDelegate = self;
+  _web.userInteractionEnabled = NO;
+  _mount = [[UIView alloc] initWithFrame:CGRectMake(0,0,1,1)];
+  _mount.clipsToBounds = YES;
+  _mount.alpha = .01;
+  _mount.userInteractionEnabled = NO;
+  _mount.accessibilityElementsHidden = YES;
+  [_mount addSubview:_web];
+ }
+ return self;
+}
+- (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
+ WKSecurityOrigin *origin = message.frameInfo.securityOrigin;
+ if (![message.name isEqualToString:@"dgOutgoingSpider"] || message.webView != _web ||
+     !message.frameInfo.mainFrame || ![origin.protocol isEqualToString:@"https"] ||
+     ![origin.host isEqualToString:@"www.douyin.com"] || ![_web.URL.path hasPrefix:@"/chat"] ||
+     !_web.userInteractionEnabled || _web.superview != _threadHost || _threadHost.hidden ||
+     ![message.body isKindOfClass:NSString.class]) return;
+ DGPlaySpiderEffect(_threadHost, message.body);
+}
 - (void)attach:(UIView *)host {
  UIView *target=_syncHost?:host;
  if(_mount.superview!=target){[_mount removeFromSuperview];[target addSubview:_mount];}

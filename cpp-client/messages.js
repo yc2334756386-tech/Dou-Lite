@@ -73,12 +73,85 @@
  };
  const decoded=message=>{try{return message?.parsedContent||JSON.parse(message?.content||'{}')||{};}catch(_){return {};}};
  const photo=element=>{const images=[...element.querySelectorAll('img')].filter(image=>!/avatar|emoji/i.test(String(image.className))&&image.naturalWidth>50);const image=images[0];if(!image)return '';if(/^https?:/.test(image.src)||image.src.startsWith('data:image/'))return image.src;try{const canvas=document.createElement('canvas');const scale=Math.min(1,900/Math.max(image.naturalWidth,image.naturalHeight));canvas.width=image.naturalWidth*scale;canvas.height=image.naturalHeight*scale;canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);return canvas.toDataURL('image/jpeg',.8);}catch(_){return '';}};
- const readMessages=(uid)=>messageRows().slice(-150).map((element,index)=>{const message=fiberValue(element,'message')||{},content=decoded(message);let text=typeof content.text==='string'?content.text:typeof message.text==='string'?message.text:'';if(!text)text=element.innerText?.trim()||'';const sender=String(message.sender||message.senderId||message.senderUid||'');const mine=message.isSelf===true||message.isMe===true||!!(uid&&sender===uid)||/message-item.*right|selfMessage|isSelf|messageItemSelf/i.test(element.className);return {id:String(message.serverId||message.clientId||message.id||element.getAttribute('data-message-id')||index),text,image:photo(element),mine};}).filter(item=>item.text||item.image);
+ const messageText=message=>{
+  const content=decoded(message);
+  return typeof content.text==='string'?content.text:typeof message.text==='string'?message.text:'';
+ };
+ const ownMessage=(element,message,uid)=>{
+  const sender=String(message.sender||message.senderId||message.senderUid||'');
+  return message.isSelf===true||message.isMe===true||!!(uid&&sender===uid)||
+   /message-item.*right|selfMessage|isSelf|messageItemSelf/i.test(element.className);
+ };
+ const readMessages=(uid)=>messageRows().slice(-150).map((element,index)=>{
+  const message=fiberValue(element,'message')||{};
+  return {id:String(message.serverId||message.clientId||message.id||element.getAttribute('data-message-id')||index),
+   text:messageText(message)||element.innerText?.trim()||'',image:photo(element),mine:ownMessage(element,message,uid)};
+ }).filter(item=>item.text||item.image);
  const panel=()=>document.querySelector('[class*="componentsRightPanelwrapper"]');
  const inputRow=()=>document.querySelector('[class*="messageMsgInputinputRow"]');
  const messageList=()=>document.querySelector('[class*="messageMessageListwrapper"],[class*="messageMessageListlist"]');
  let viewport,previousViewport;
+ let stopWatchingOutgoing;
+ const spiderText=text=>/^(?:mj|蜘蛛侠|小蜘蛛)$/i.test(text.trim());
+ const confirmedID=message=>{
+  const id=String(message.serverId??message.serverMessageId??message.server_id??'');
+  return id && id!=='0' && !id.startsWith('-') ? id : '';
+ };
+ const watchOutgoing=params=>{
+  let pending=[], poll=0;
+  const current=()=>{
+   const displayed=activeID();
+   return window.__dgChatID===params.id&&(displayed==null||String(displayed)===params.id);
+  };
+  const recent=()=>messageRows().slice(-40).map(element=>[element,fiberValue(element,'message')||{}]);
+  const check=()=>{
+   pending=pending.filter(draft=>draft.expires>Date.now());
+   if(pending.length&&current()){
+    for(const [element,message] of recent()){
+     const id=confirmedID(message),text=messageText(message).trim();
+     const sender=String(message.sender||message.senderId||message.senderUid||'');
+     if(!id||(sender&&params.uid&&sender!==params.uid)||
+        !ownMessage(element,message,params.uid)||!spiderText(text))continue;
+     const draft=pending.findIndex(item=>item.text.toLowerCase()===text.toLowerCase()&&!item.baseline.has(id));
+     if(draft<0)continue;
+     for(const item of pending)item.baseline.add(id);
+     pending.splice(draft,1);
+     window.webkit?.messageHandlers?.dgOutgoingSpider?.postMessage(text);
+    }
+   }
+   if(!pending.length&&poll){clearInterval(poll);poll=0;}
+  };
+  const capture=event=>{
+   if(!event.isTrusted||!current()||!event.target?.closest)return;
+   const row=inputRow(),editor=row?.querySelector('[contenteditable="true"]');
+   if(!editor)return;
+   if(event.type==='keydown'){
+    if(event.key!=='Enter'||event.shiftKey||event.isComposing||event.keyCode===229||!editor.contains(event.target))return;
+   }else{
+    const composer=row.closest('[class*="componentsRightPanelinputArea"]')||row;
+    const button=event.target.closest('button,[role="button"],[data-e2e*="send" i],[class*="sendButton" i],[class*="sendBtn" i]');
+    if(!button||!composer.contains(button)||editor.contains(button))return;
+   }
+   const text=(editor.innerText||editor.textContent||'').trim();
+   if(!spiderText(text))return;
+   const now=Date.now();
+   if(pending.some(item=>item.text===text&&now-item.created<200))return;
+   const baseline=new Set(recent().map(([,message])=>confirmedID(message)).filter(Boolean));
+   pending.push({text,baseline,created:now,expires:now+12000});
+   if(pending.length>8)pending.shift();
+   if(!poll)poll=setInterval(check,220);
+  };
+  document.addEventListener('keydown',capture,true);
+  document.addEventListener('click',capture,true);
+  return ()=>{
+   document.removeEventListener('keydown',capture,true);
+   document.removeEventListener('click',capture,true);
+   clearInterval(poll);
+  };
+ };
  const close=()=>{
+  stopWatchingOutgoing?.();
+  stopWatchingOutgoing=null;
   window.__dgOpenRequest=(window.__dgOpenRequest||0)+1;
   window.__dgChatID=null;
   document.getElementById('dg-chat-only')?.remove();
@@ -179,6 +252,7 @@
     return {error:'会话已切换，请重新打开',reason:'chat_changed'};
    }
    const confirmed=currentConversation(params,true);
+   stopWatchingOutgoing=watchOutgoing(params);
    return {live:true,verified:confirmed,items:confirmed?readSnapshot(params):[]};
   }
   return {error:'会话未能打开，点右上角重试',reason:conversationTitle()?'identity_unconfirmed':'header_missing'};

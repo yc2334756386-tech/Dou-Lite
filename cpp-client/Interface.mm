@@ -876,13 +876,11 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  });
 }
 - (void)updateAccountAppearance{
- NSDictionary *preview = _ownsBridge && !_profile ? DGCachedAccountPreview() : nil;
- BOOL loggedIn=[_profile[@"loggedIn"]boolValue];
- NSString *avatar=Text(String(loggedIn?_profile[@"avatar"]:preview[@"avatar"]));
+ BOOL loggedIn=[_profile[@"loggedIn"]boolValue];NSString *avatar=loggedIn?Text(String(_profile[@"avatar"])):@"";
  _accountImage.hidden=!avatar.length;[_accountImage remote:avatar];
- BOOL pending=!_profile&&!preview&&_profileLoading;if(pending)[_accountSpinner startAnimating];else[_accountSpinner stopAnimating];
- [_account setImage:pending||!_accountImage.hidden?nil:[UIImage systemImageNamed:!_profile&&!preview?@"arrow.clockwise":@"person.crop.circle"] forState:UIControlStateNormal];
- _account.accessibilityLabel=(loggedIn||preview)?@"我的主页":pending?@"正在确认抖音账号":!_profile?@"账号状态暂未确认，轻点重试":@"登录抖音账号";
+ BOOL pending=!_profile&&_profileLoading;if(pending)[_accountSpinner startAnimating];else[_accountSpinner stopAnimating];
+ [_account setImage:pending||!_accountImage.hidden?nil:[UIImage systemImageNamed:!_profile?@"arrow.clockwise":@"person.crop.circle"] forState:UIControlStateNormal];
+ _account.accessibilityLabel=pending?@"正在确认抖音账号":!_profile?@"账号状态暂未确认，轻点重试":loggedIn?@"我的主页":@"登录抖音账号";
 }
 - (void)loadProfile {
  if(_profileLoading)return;_profileLoading=YES;[self updateAccountAppearance];NSUInteger generation=_accountGeneration;__weak DGFeed *weakSelf=self;
@@ -892,7 +890,6 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   self->_profileFailures=0;self->_profileCheckedAt=CACurrentMediaTime();
   self->_profile=result;NSString *old=DGCurrentFeedScope();NSString *uid=[result[@"loggedIn"]boolValue]?Text(String(result[@"uid"])):@"";
   if(uid.length||[old isEqualToString:@"anonymous"]||[result[@"authConfirmed"]boolValue])DGSeenScope(uid);
-  if(self->_ownsBridge&&uid.length)DGSaveAccountPreview(result);
   if(uid.length)for(const Work &viewed:self->_beforeProfileViews)DGRecordViewed(viewed);
   self->_beforeProfileViews.clear();
   if(![old isEqualToString:DGCurrentFeedScope()]){[self->_channelStates removeAllObjects];self->_channelSessions.clear();self->_channelSessions.setScope(String(DGCurrentFeedScope()));
@@ -1731,11 +1728,10 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  _navigationTabs.selectedSegmentIndex=[_operation isEqualToString:@"followFeed"]?0:1;[self syncCleanScreen];[self activate];
 }
 - (void)account {
- NSDictionary *preview = _ownsBridge && !_profile ? DGCachedAccountPreview() : nil;
- if(!_profile){[self loadProfile];if(!preview){DGToast(self,@"正在确认账号，请稍候");return;}}
- else if(![_profile[@"loggedIn"] boolValue]){[self openLogin];return;}
+ if(!_profile){[self loadProfile];DGToast(self,@"正在确认账号，请稍候");return;}
+ if(![_profile[@"loggedIn"] boolValue]){[self openLogin];return;}
  UIView *avatar=_accountImage.image&&!_accountImage.hidden?_accountImage:_account;
- [self presentPage:DGMakeProfile(_bridge,@"",_profile[@"nickname"]?:preview[@"nickname"]?:@"我的",@"") zoomSource:avatar];
+ [self presentPage:DGMakeProfile(_bridge,@"",_profile[@"nickname"]?:@"我的",@"") zoomSource:avatar];
 }
 - (void)followList:(UILongPressGestureRecognizer *)gesture{if(gesture.state!=UIGestureRecognizerStateBegan)return;extern UIViewController *DGMakeFollowing(DGBridge *,NSString *,NSString *);[self presentPage:DGMakeFollowing(_bridge,_profile[@"sec"]?:@"",_profile[@"uid"]?:@"")];}
 - (void)emptySettings { [self presentMoreSettings]; }
@@ -1762,7 +1758,6 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   DGFeed *owner=weak;
   if(!owner)return;
   if(!weakLogin.completedSignIn){[owner resume];return;}
-  DGClearAccountPreview();
   if(owner->_ownsBridge)[owner sessionChanged:YES];
   else{
    [NSNotificationCenter.defaultCenter postNotificationName:@"DGAccountChanged" object:owner userInfo:@{@"loggedIn":@YES}];

@@ -1,6 +1,5 @@
 #import "DGCommon.h"
 #import "DGSeasonalTheme.h"
-#import "DGSession.h"
 #import <CoreImage/CoreImage.h>
 #include "ListPolicy.hpp"
 #include "SearchIndex.hpp"
@@ -928,16 +927,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(workCountsChanged:) name:@"DouGlassWorkStateChanged" object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(workRelationshipChanged:) name:@"DGRelationshipChanged" object:nil];
     if(self.resumeData){[self applyResumeData];}
-    else if(_mode==DGExploreProfile){
-        NSDictionary *preview = _own ? DGCachedAccountPreview() : nil;
-        if (preview) {
-            NSString *nickname = DGValue(preview[@"nickname"]);
-            if (nickname.length) _name.text = nickname;
-            [_avatar remote:DGValue(preview[@"avatar"])];
-            [self layoutHeader];
-        }
-        [self loadProfile];
-    }
+    else if(_mode==DGExploreProfile)[self loadProfile];
     else if(_mode==DGExploreSearch){[self updateSearchPresentation];}
     else if(_mode==DGExploreFollowing&&!self.sec.length)[self loadFollowingIdentity];
     else if(_mode==DGExploreMusic){[self seedKnownMusicWorks];[self updateMusicHeader];if([self.music[@"contextWork"]isKindOfClass:NSDictionary.class])[self resolveMusicIdentifier];else{[self loadMusicDetail];[self loadPage];}}
@@ -961,17 +951,17 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     [self updateProfileAvatar];
     const BOOL animate=_profileOnScreen&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&!UIAccessibilityIsReduceMotionEnabled();
     const NSInteger intensity=animate?theme.snow:0;
-    if(intensity){
-        UIView *host = self.navigationController.view ?: self.view;
-        if(!_profileSnow){
-            _profileSnow = [DGSeasonalSnowView new];
-            _profileSnow.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-            _profileSnow.userInteractionEnabled = NO;
-            _profileSnow.accessibilityElementsHidden = YES;
-        }
-        _profileSnow.frame = host.bounds;
-        if (_profileSnow.superview != host) [host addSubview:_profileSnow];
+    if(!intensity){[self stopProfileSnow];return;}
+    UIView *host = self.navigationController.view ?: self.view;
+    if(!_profileSnow){
+        _profileSnow = [DGSeasonalSnowView new];
+        _profileSnow.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        _profileSnow.userInteractionEnabled = NO;
+        _profileSnow.accessibilityElementsHidden = YES;
     }
+    _profileSnow.frame = host.bounds;
+    if (_profileSnow.superview != host) [host addSubview:_profileSnow];
+    else [host bringSubviewToFront:_profileSnow];
     [_profileSnow setSnowIntensity:intensity fullScreen:YES];
 }
 - (UIView *)searchTransitionBar {return _searchHeader.barView;}
@@ -1967,10 +1957,6 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     [_bridge request:_own?@"profile":@"userProfile" parameters:@{@"sec":self.sec?:@""} completion:^(NSDictionary *result,NSString *error){
         DGExplore *self=weakSelf;if(!self)return;self->_profileLoading=NO;
         if(error||![result[@"loggedIn"] boolValue]){
-            if (!error && self->_own && !self->_person) {
-                self->_name.text = @"我的";
-                [self->_avatar remote:@""];
-            }
             NSString *reason=error?:@"登录已失效，请返回首页重新登录";self->_signature.text=reason;self->_empty.text=reason;self->_failed=YES;
             [self->_footer setTitle:@"重新读取个人资料" forState:UIControlStateNormal];self->_footer.enabled=YES;return;
         }

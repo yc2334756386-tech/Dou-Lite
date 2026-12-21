@@ -8,7 +8,6 @@
 #import "DGAppearance.h"
 #import "DGNavigationResume.h"
 #import "DGAppNews.h"
-#import "DGSession.h"
 #include <cmath>
 UIViewController *DGMakeFeedController(void);
 
@@ -61,6 +60,7 @@ static void DGRemoveRetiredInstallerData() {
     DGRemoveRetiredInstallerData();
     [UISegmentedControl appearance].selectedSegmentTintColor=DGSelectedControlBackground();
     NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
+    [prefs removeObjectForKey:@"douglass.account.preview"];
     DGPrepareProjectPrompt(![prefs boolForKey:@"douglass.migration.v07refit"]);
     if(![prefs boolForKey:@"douglass.migration.v07refit"]){
         NSArray *oldPoints=[prefs arrayForKey:@"douglass.animation.points"];
@@ -71,7 +71,6 @@ static void DGRemoveRetiredInstallerData() {
         [prefs setBool:YES forKey:@"douglass.migration.v07refit"];
     }
     DGDiagnosticStart();DGRestoreFeedScope();
-    DGSessionRestore(nil);
     [NSURLCache setSharedURLCache:[[NSURLCache alloc] initWithMemoryCapacity:12*1024*1024 diskCapacity:256*1024*1024 diskPath:@"douglass-images"]];
     DGConfigureVideoAudioSession();
     [[AVAudioSession sharedInstance] setActive:YES error:nil];

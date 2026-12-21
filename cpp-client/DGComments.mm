@@ -8,6 +8,7 @@
 #import "DGImagePipeline.h"
 #import "DGFeedCache.h"
 #import "DGPhotoPicker.h"
+#import "DGSpiderEffect.h"
 #import <objc/runtime.h>
 #include <unordered_map>
 #include "InteractionState.hpp"
@@ -1409,6 +1410,9 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
 - (void)pickCommentPhoto {
     if(!_composeParent.length)[self restoreUnaddressedCommentDraft];
     if(_sendingComment||_loadingPhoto||_photoDrafts.count>=9||self.presentedViewController)return;
+    const BOOL restoreKeyboard = _composeParent.length && _commentInput.isFirstResponder;
+    NSString *replyParent = _composeParent;
+    NSString *replyTarget = _composeTarget;
     [self suspendComposerInput];
     DGPhotoPicker *picker=[[DGPhotoPicker alloc]initWithMaxImagesCount:9-_photoDrafts.count delegate:nil];
     picker.allowPickingVideo=NO;
@@ -1424,8 +1428,18 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     picker.showSelectedIndex=YES;
     picker.modalPresentationStyle=UIModalPresentationFullScreen;
     __weak DGComments *weak=self;
+    dispatch_block_t restoreReplyKeyboard = ^{
+        DGComments *panel = weak;
+        if (restoreKeyboard && panel.viewIfLoaded.window && !panel.presentedViewController &&
+            [replyParent isEqualToString:panel->_composeParent] &&
+            (replyTarget == panel->_composeTarget || [replyTarget isEqualToString:panel->_composeTarget])) {
+            [panel->_commentInput becomeFirstResponder];
+        }
+    };
+    picker.imagePickerControllerDidCancelHandle = restoreReplyKeyboard;
     picker.didFinishPickingPhotosHandle=^(NSArray<UIImage *> *photos,NSArray *assets,BOOL original){
         [weak loadPickedCommentPhotos:assets];
+        restoreReplyKeyboard();
     };
     [self presentViewController:picker animated:YES completion:nil];
 }
@@ -1597,6 +1611,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
         [panel clearComposeReplyRestoringPosition:NO];
         [panel->_photoDrafts removeAllObjects];
         [panel refreshCommentPhotos];
+        DGPlaySpiderEffect(panel.viewIfLoaded, text);
         if(parent.length&&!panel->_parent.length){
             const auto parentID=String(parent);
             if(!panel->_comments.indexOf(parentID))return;

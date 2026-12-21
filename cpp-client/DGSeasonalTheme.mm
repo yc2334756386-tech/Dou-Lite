@@ -352,45 +352,65 @@ static NSArray<UIImage *> *ParticleImages(void) {
 
 @implementation DGSeasonalSnowView {
     CAEmitterLayer *_snow;
+    CALayer *_verticalSnow;
     NSArray<UIImage *> *_flakeImages;
-    BOOL _fullScreen;
+    NSInteger _intensity;
 }
 - (void)setSnowIntensity:(NSInteger)intensity fullScreen:(BOOL)fullScreen {
     if (!intensity) {
         [_snow removeFromSuperlayer];
         _snow = nil;
+        [_verticalSnow removeFromSuperlayer];
+        _verticalSnow = nil;
         _flakeImages = nil;
+        _intensity = 0;
         return;
     }
     NSArray<UIImage *> *images = ParticleImages();
-    if (_snow && (![_flakeImages isEqualToArray:images] || _fullScreen != fullScreen)) {
+    const BOOL artworkChanged = ![_flakeImages isEqualToArray:images];
+    if (fullScreen) {
+        [_snow removeFromSuperlayer];
+        _snow = nil;
+        if (!_verticalSnow || artworkChanged || _intensity != intensity) {
+            [_verticalSnow removeFromSuperlayer];
+            _verticalSnow = [CALayer layer];
+            _verticalSnow.masksToBounds = YES;
+            [self.layer addSublayer:_verticalSnow];
+            _flakeImages = images;
+            _intensity = intensity;
+            [self setNeedsLayout];
+        }
+        return;
+    }
+    [_verticalSnow removeFromSuperlayer];
+    _verticalSnow = nil;
+    if (artworkChanged) {
         [_snow removeFromSuperlayer];
         _snow = nil;
     }
+    _intensity = intensity;
     if (!_snow) {
         _flakeImages = images;
-        _fullScreen = fullScreen;
         _snow = [CAEmitterLayer layer];
         _snow.emitterShape = kCAEmitterLayerLine;
-        _snow.masksToBounds = fullScreen;
         NSMutableArray<CAEmitterCell *> *cells = [NSMutableArray arrayWithCapacity:images.count];
         for (UIImage *image in images) {
             CAEmitterCell *cell = [CAEmitterCell emitterCell];
             cell.contents = (__bridge id)image.CGImage;
             cell.contentsScale = image.scale;
             cell.birthRate = 2.4 / images.count;
-            cell.lifetime = fullScreen ? 36 : 12;
-            cell.lifetimeRange = fullScreen ? 0 : 1.5;
-            cell.velocity = fullScreen ? 60 : 72;
-            cell.velocityRange = fullScreen ? 12 : 14;
-            cell.yAcceleration = fullScreen ? 0 : 3;
+            cell.lifetime = 12;
+            cell.lifetimeRange = 1.5;
+            cell.velocity = 72;
+            cell.velocityRange = 14;
+            cell.yAcceleration = 3;
             cell.emissionLongitude = std::numbers::pi / 2;
-            cell.emissionRange = fullScreen ? 0 : .30;
+            cell.emissionRange = .30;
             cell.scale = .49;
             cell.scaleRange = .24;
             cell.spinRange = .65;
             cell.alphaRange = .24;
-            cell.alphaSpeed = fullScreen ? 0 : -.047;
+            cell.alphaSpeed = -.047;
             [cells addObject:cell];
         }
         _snow.emitterCells = cells;
@@ -400,13 +420,46 @@ static NSArray<UIImage *> *ParticleImages(void) {
     const float rate = intensity * .63;
     if (_snow.birthRate != rate) _snow.birthRate = rate;
 }
+
+- (void)layoutVerticalSnow {
+    const CGSize size = self.bounds.size;
+    if (!_verticalSnow || size.width <= 0 || size.height <= 0) return;
+    if (_verticalSnow.sublayers.count && CGSizeEqualToSize(_verticalSnow.bounds.size, size)) return;
+    _verticalSnow.frame = self.bounds;
+    _verticalSnow.sublayers = nil;
+    const NSUInteger count = static_cast<NSUInteger>(_intensity) * 12;
+    const CFTimeInterval now = CACurrentMediaTime();
+    for (NSUInteger index = 0; index < count; ++index) {
+        UIImage *image = _flakeImages[index % _flakeImages.count];
+        CALayer *flake = [CALayer layer];
+        flake.contents = (__bridge id)image.CGImage;
+        flake.contentsGravity = kCAGravityResizeAspect;
+        flake.contentsScale = image.scale;
+        const CGFloat diameter = 7 + arc4random_uniform(11);
+        flake.bounds = CGRectMake(0, 0, diameter, diameter);
+        flake.position = CGPointMake((index + (arc4random_uniform(81) + 10) / 100.) * size.width / count, -diameter);
+        flake.opacity = .65 + arc4random_uniform(34) / 100.;
+        [_verticalSnow addSublayer:flake];
+
+        CABasicAnimation *fall = [CABasicAnimation animationWithKeyPath:@"position.y"];
+        fall.fromValue = @(-diameter);
+        fall.toValue = @(size.height + diameter);
+        fall.duration = (size.height + 2 * diameter) / (48 + arc4random_uniform(28));
+        fall.repeatCount = HUGE_VALF;
+        fall.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+        fall.beginTime = [flake convertTime:now fromLayer:nil] - fall.duration * arc4random_uniform(100) / 100.;
+        [flake addAnimation:fall forKey:@"verticalSnow"];
+    }
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _snow.frame = self.bounds;
-    _snow.emitterSize = CGSizeMake(self.bounds.size.width + (_fullScreen ? 0 : 32), 1);
-    _snow.emitterPosition = CGPointMake(CGRectGetMidX(self.bounds), _fullScreen ? -14 : -8);
+    _snow.emitterSize = CGSizeMake(self.bounds.size.width + 32, 1);
+    _snow.emitterPosition = CGPointMake(CGRectGetMidX(self.bounds), -8);
+    [self layoutVerticalSnow];
     [CATransaction commit];
 }
 @end

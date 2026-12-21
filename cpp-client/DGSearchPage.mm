@@ -6,8 +6,12 @@ namespace {
 constexpr char OfficialCommentControls[] = R"JS(
 const onWork = () => location.origin === 'https://www.douyin.com' &&
     location.pathname.replace(/\/$/, '') === workPath;
-const visible = element => element.checkVisibility({visibilityProperty: true, opacityProperty: true}) &&
-    element.getBoundingClientRect().width > 0 && element.getBoundingClientRect().height > 0;
+const visible = element => {
+    if (typeof element.checkVisibility === 'function' &&
+        !element.checkVisibility({visibilityProperty: true, opacityProperty: true})) return false;
+    const rect = element.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+};
 const label = element => [
     element.getAttribute('aria-label'), element.getAttribute('placeholder'),
     element.getAttribute('data-placeholder'), element.getAttribute('title'),
@@ -16,15 +20,22 @@ const label = element => [
 ].filter(Boolean).join(' ');
 const editorSelector = 'textarea, [contenteditable="true"], [contenteditable="plaintext-only"]';
 const buttonSelector = 'button, [role="button"], input[type="submit"]';
+const composerSelector = '#comment-input-container, .comment-input-container, [data-e2e="comment-input-container"]';
+const openerSelector = '[data-e2e="feed-comment-icon"], [data-e2e="video-comment-icon"]';
+const commentHeading = element => /^全部评论\s*(?:[（(]\s*\d[\d,.万]*\s*[）)])?$/.test(element.textContent.trim());
+const reveal = (element, block, inline) => element.scrollIntoView({behavior: 'instant', block, inline});
 const enabled = element => visible(element) && !element.disabled && !element.closest('[inert], [aria-hidden="true"]') &&
     element.getAttribute('aria-disabled') !== 'true';
 const commentBox = () => {
     const editors = [...document.querySelectorAll(editorSelector)];
     const matches = editors.filter(editor => {
         if (!enabled(editor) || editor.readOnly) return false;
-        const placeholder = editor.querySelector('[data-placeholder]');
-        const description = label(editor) + ' ' + (placeholder ? label(placeholder) : '');
-        return /评论/.test(description) && !/回复|搜索|查找/.test(description);
+        const composer = editor.closest(composerSelector);
+        const placeholder = editor.querySelector('[data-placeholder]') ||
+            composer?.querySelector('[id^="placeholder-"], [data-placeholder]');
+        const description = label(editor) + ' ' + (placeholder ? label(placeholder) + ' ' + placeholder.textContent : '');
+        const markedEditor = editor.matches('[data-e2e="comment-input"]');
+        return (composer || markedEditor || /评论/.test(description)) && !/回复|搜索|查找/.test(description);
     });
     return matches.length === 1 ? matches[0] : null;
 };
@@ -37,9 +48,24 @@ const textIn = editor => (editor.value ?? editor.innerText ?? '').trim();
 const commentSendButton = editor => {
     for (let group = editor.parentElement, depth = 0; group && depth < 5; group = group.parentElement, ++depth) {
         if ([...group.querySelectorAll(editorSelector)].filter(visible).length !== 1) return null;
-        const candidates = [...group.querySelectorAll(buttonSelector)].filter(button =>
-            enabled(button) && /^(?:发送|发表|发布)(?:评论)?$/.test((label(button) || button.value || button.textContent).trim()));
+        const composer = group.matches(composerSelector);
+        const controls = composer ? buttonSelector + ', [data-e2e="comment-send"]'
+            : buttonSelector;
+        const candidates = [...group.querySelectorAll(controls)].filter(button => {
+            if (!enabled(button)) return false;
+            const title = (label(button) || button.value || button.textContent).trim();
+            if (/^(?:发送|发表|发布)(?:评论)?$/.test(title)) return true;
+            if (title) return false;
+            if (editor.form && button.form === editor.form && button.type === 'submit') return true;
+            return composer && button.matches('[data-e2e="comment-send"]');
+        });
         if (candidates.length) return candidates.length === 1 ? candidates[0] : null;
+        if (composer) {
+            const tools = group.querySelectorAll('.commentInput-right-ct');
+            const button = tools.length === 1 ? tools[0].lastElementChild : null;
+            return button?.tagName === 'SPAN' && enabled(button) && !label(button) && !button.textContent.trim()
+                ? button : null;
+        }
     }
     return null;
 };
@@ -47,10 +73,10 @@ const commentSendButton = editor => {
 
 constexpr char FindOfficialCommentEditor[] = R"JS(
 let opened = false;
-for (let attempt = 0; attempt < 23 && onWork(); ++attempt) {
+for (let attempt = 0; attempt < 40 && onWork(); ++attempt) {
     const editor = commentBox();
     if (editor) {
-        editor.scrollIntoView({block: 'center', inline: 'center'});
+        reveal(editor, 'center', 'center');
         if (!draft || !unobscured(editor) || textIn(editor)) return 'located';
         editor.focus({preventScroll: true});
         if (document.activeElement !== editor) return 'located';
@@ -59,22 +85,32 @@ for (let attempt = 0; attempt < 23 && onWork(); ++attempt) {
         return textIn(editor) === draft.trim() ? 'filled' : 'located';
     }
     if (!opened) {
-        const buttons = [...document.querySelectorAll('button, [role="button"]')].filter(button =>
-            visible(button) && !button.disabled && button.getAttribute('aria-disabled') !== 'true' &&
+        const composerPrompts = [...document.querySelectorAll(
+            '#comment-input-container span, #comment-input-container div, .comment-input-container span, .comment-input-container div'
+        )].filter(element => !element.children.length && /^留下你的精彩评论吧[！!…]*$/.test(element.textContent.trim()) &&
+            enabled(element) && !element.closest(editorSelector));
+        const buttons = [...document.querySelectorAll('button, [role="button"], ' + openerSelector)].filter(button =>
+            enabled(button) &&
             !(button.form && button.type === 'submit') &&
-            /^(?:打开|展开|查看)?评论(?:区)?$/.test((label(button) || button.textContent).trim()) && unobscured(button));
-        if (buttons.length === 1) {
-            buttons[0].click();
+            (button.matches(openerSelector) ||
+                /^(?:打开|展开|查看)?评论(?:区)?(?:\s*[\d,.万]+)?$/.test((label(button) || button.textContent).trim())));
+        const controls = composerPrompts.length === 1 ? composerPrompts : buttons;
+        if (controls.length === 1 && !unobscured(controls[0])) {
+            reveal(controls[0], 'nearest', 'nearest');
+        }
+        const usable = controls.filter(unobscured);
+        if (usable.length === 1) {
+            usable[0].click();
             opened = true;
         }
     }
     await new Promise(resolve => setTimeout(resolve, 150));
 }
 if (onWork()) {
-    const headings = [...document.querySelectorAll('h1, h2, h3, h4, [role="heading"]')].filter(element =>
-        visible(element) && /^全部评论\s*(?:[（(]\d+[）)])?$/.test(element.textContent.trim()));
+    const headings = [...document.querySelectorAll('h1, h2, h3, h4, [role="heading"], [data-e2e="comment-list-title"]')]
+        .filter(element => visible(element) && commentHeading(element));
     if (headings.length === 1) {
-        headings[0].scrollIntoView({block: 'center', inline: 'start'});
+        reveal(headings[0], 'center', 'start');
         return 'comments';
     }
 }
@@ -87,7 +123,7 @@ for (let attempt = 0; attempt < 6 && onWork() && document.visibilityState === 'v
     if (!editor || !unobscured(editor) || textIn(editor) !== draft.trim()) return false;
     const button = commentSendButton(editor);
     if (button) {
-        button.scrollIntoView({block: 'nearest', inline: 'nearest'});
+        reveal(button, 'nearest', 'nearest');
         if (!unobscured(button)) return false;
         button.click();
         return true;
@@ -111,6 +147,7 @@ NSString *OfficialCommentScript(const char *operation) {
 @property(nonatomic) BOOL commentPhoto;
 @property(nonatomic) BOOL officialCommentVerification;
 @property(nonatomic,copy) NSString *commentDraft;
+@property(nonatomic) BOOL fillCommentDraft;
 @property(nonatomic) BOOL sendCommentDraft;
 @property(nonatomic) BOOL users;
 @property(nonatomic,copy) void (^imported)(NSArray<NSDictionary *> *items);
@@ -192,7 +229,9 @@ NSString *OfficialCommentScript(const char *operation) {
  if(!_officialPageVisible||!_officialPageLoaded||_findingCommentEditor)return;
  _findingCommentEditor=YES;
  const NSUInteger revision=_officialNavigationRevision;
- NSString *draft=self.sendCommentDraft?(self.commentDraft?:@""):@"";
+ NSString *draft=self.fillCommentDraft?(self.commentDraft?:@""):@"";
+ const BOOL sendDraft=self.sendCommentDraft;
+ self.fillCommentDraft=NO;
  self.sendCommentDraft=NO;
  NSDictionary *arguments=@{@"workPath":[self commentWorkPath],@"draft":draft};
  __weak DGSearchPage *weak=self;
@@ -203,8 +242,12 @@ NSString *OfficialCommentScript(const char *operation) {
   page->_findingCommentEditor=NO;
   page->_officialPageLoaded=NO;
   if(!page->_officialPageVisible)return;
-  if(!error&&[value isEqual:@"filled"]){
+  NSString *outcome=error?@"script_error":[value isKindOfClass:NSString.class]?value:@"unknown";
+  DGDiagnostic(@"comments.web_composer",outcome);
+  if(!error&&[value isEqual:@"filled"]&&sendDraft){
    [page sendOfficialCommentWithArguments:arguments revision:revision];
+  }else if(!error&&[value isEqual:@"filled"]){
+   page->_hint.text=@"草稿已填好。请先核对评论是否已发布，再决定是否发送。";
   }else if(!error&&[value isEqual:@"located"]){
    page->_hint.text=@"已定位评论框。请核对评论内容，点网页里的发送后按提示验证。";
   }else if(!error&&[value isEqual:@"comments"]){
@@ -221,6 +264,7 @@ NSString *OfficialCommentScript(const char *operation) {
   DGSearchPage *page=weak;
   if(!page||page->_officialNavigationRevision!=revision||!page->_officialPageVisible)return;
   const BOOL clicked=!error&&[value isKindOfClass:NSNumber.class]&&[value boolValue];
+  DGDiagnostic(@"comments.web_send",clicked?@"clicked":error?@"script_error":@"button_unavailable");
   page->_hint.text=clicked?@"已点击网页发送。请按抖音提示验证，或查看评论是否已发布。":
       @"草稿已填好。请点网页里的发送，再按抖音提示验证。";
  }];
@@ -361,12 +405,13 @@ UIViewController *DGMakeCommentWebPage(NSString *identifier,BOOL photo,void (^im
  page.commentWorkID=identifier;page.commentPhoto=photo;page.commentsImported=imported;
  return page;
 }
-UIViewController *DGMakeCommentVerificationPage(NSString *identifier,BOOL photo,NSString *draft,BOOL sendDraft){
+UIViewController *DGMakeCommentVerificationPage(NSString *identifier,BOOL photo,NSString *draft,BOOL fillDraft,BOOL sendDraft){
  DGSearchPage *page=[DGSearchPage new];
  page.commentWorkID=identifier;
  page.commentPhoto=photo;
  page.officialCommentVerification=YES;
  page.commentDraft=draft;
+ page.fillCommentDraft=fillDraft;
  page.sendCommentDraft=sendDraft;
  return page;
 }

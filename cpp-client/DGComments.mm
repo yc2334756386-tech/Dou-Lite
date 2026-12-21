@@ -1578,7 +1578,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
             if(!panel)return;
             if(error||![scope isEqualToString:DGCurrentFeedScope()]){
                 [panel finishCommentSend];
-                if(![panel showCommentWebVerification:result draft:text sendDraft:NO])
+                if(![panel showCommentWebVerification:result draft:text fillDraft:NO sendDraft:NO])
                     DGToast(panel,error?:@"账号已切换，请重新发送");
                 return;
             }
@@ -1594,13 +1594,13 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     _commentPhoto.enabled=_photoDrafts.count<9;
     _commentInput.editable=YES;
 }
-- (BOOL)showCommentWebVerification:(NSDictionary *)result draft:(NSString *)draft sendDraft:(BOOL)sendDraft {
+- (BOOL)showCommentWebVerification:(NSDictionary *)result draft:(NSString *)draft fillDraft:(BOOL)fillDraft sendDraft:(BOOL)sendDraft {
     if(![result[@"verificationRequired"] boolValue])return NO;
     UIViewController *host=self.parentViewController;
     if(!self.viewIfLoaded.window||!host||host.presentedViewController)return YES;
     if(!_workID.length||[_workID rangeOfString:@"^[1-9][0-9]{0,31}$" options:NSRegularExpressionSearch].location==NSNotFound)return NO;
     [self suspendComposerInput];
-    UIViewController *page=DGMakeCommentVerificationPage(_workID,self.photoWork,draft,sendDraft);
+    UIViewController *page=DGMakeCommentVerificationPage(_workID,self.photoWork,draft,fillDraft,sendDraft);
     DGNavigationController *navigation=[[DGNavigationController alloc]initWithRootViewController:page];
     DGConfigurePageTransition(navigation);
     [host presentViewController:navigation animated:YES completion:nil];
@@ -1614,8 +1614,9 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
         DGComments *panel=weak;
         if(!panel)return;
         [panel finishCommentSend];
-        const BOOL sendInBrowser=[result[@"commentSendBlocked"] boolValue]&&!parent.length&&!images.count;
-        if([panel showCommentWebVerification:result draft:text sendDraft:sendInBrowser])return;
+        const BOOL plainComment=!parent.length&&!images.count;
+        const BOOL sendInBrowser=plainComment&&[result[@"commentSendBlocked"] boolValue];
+        if([panel showCommentWebVerification:result draft:text fillDraft:plainComment sendDraft:sendInBrowser])return;
         auto rows=DGNativeComments(result);
         if(error||!rows||rows->empty()){DGToast(panel,error?:@"平台未返回评论，请刷新核对");return;}
         NSString *identifier=Text(rows->front().id);

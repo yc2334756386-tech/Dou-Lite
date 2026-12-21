@@ -223,7 +223,7 @@ void DGConfirmAvatarSave(UIViewController *host, NSString *url);
 UIViewController *DGMakeSearchPage(NSString *keyword, BOOL users, void (^imported)(NSArray<NSDictionary *> *items));
 UIViewController *DGMakeMusicWebPage(NSString *identifier, NSString *shareURL, void (^imported)(NSArray<NSDictionary *> *items));
 UIViewController *DGMakeCommentWebPage(NSString *identifier, BOOL photo, void (^imported)(NSDictionary *page));
-UIViewController *DGMakeCommentVerificationPage(NSString *identifier, BOOL photo, NSString *draft, BOOL sendDraft);
+UIViewController *DGMakeCommentVerificationPage(NSString *identifier, BOOL photo, NSString *draft, BOOL fillDraft, BOOL sendDraft);
 UIViewController *DGMakeOptions(DGBridge *bridge, NSDictionary *work, NSDictionary *account, dispatch_block_t login);
 UIViewController *DGMakeActions(DGBridge *bridge, NSDictionary *work,void (^saveFrame)(void));
 BOOL DGOptionsKeepsPlayback(UIViewController *controller);

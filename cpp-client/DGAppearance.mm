@@ -194,7 +194,7 @@ void DGApplyAppearance(void) {
  _thanks.textColor = UIColor.labelColor;
  _thanks.textAlignment = NSTextAlignmentCenter;
  _thanks.numberOfLines = 0;
- _thanks.text = @"感谢使用 DOU Lite，本项目永久开源，感谢支持！";
+ _thanks.text = @"感谢使用 Dou Lite，本项目永久开源，感谢支持！";
  [_previewScroll addSubview:_thanks];
  _donationOptions = [[UISegmentedControl alloc] initWithItems:@[@"微信赞赏", @"支付宝收款"]];
  _donationOptions.selectedSegmentIndex = 0;

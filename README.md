@@ -6,7 +6,7 @@
 
 <p align="center">在 iPhone 和 iPad 上刷视频，主打极简流畅的第三方抖音客户端。</p>
 
-<p align="center"><a href="https://github.com/yc2334756386-tech/Dou-Lite/releases/download/v0.24.2/DouGlass-0.24.2-unsigned.ipa"><strong>下载 0.24.2 未签名 IPA</strong></a>  <a href="https://github.com/yc2334756386-tech/Dou-Lite/releases/tag/v0.24.2">发行说明与校验文件</a> · <a href="CHANGELOG.md">完整更新日志</a> · <a href="PRIVACY.md">隐私说明</a></p>
+<p align="center"><a href="https://github.com/yc2334756386-tech/Dou-Lite/releases/download/v0.24.2/DouGlass-0.24.2-unsigned.ipa"><strong>下载 0.24.2 未签名 IPA</strong></a> · <a href="https://github.com/yc2334756386-tech/Dou-Lite/releases/tag/v0.24.2">发行说明与校验文件</a> · <a href="CHANGELOG.md">完整更新日志</a> · <a href="PRIVACY.md">隐私说明</a></p>
 
 Dou Lite 是基于 [DouDuo](https://github.com/81199000/DouDuo) 独立维护的 iOS 和 iPadOS 客户端，保留推荐、关注、搜索、点赞和收藏。安装需要 iOS 或 iPadOS 18 及以上，系统液态玻璃需要 26 及以上。
 

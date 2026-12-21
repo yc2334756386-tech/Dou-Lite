@@ -10,6 +10,8 @@
 
 Dou Lite 是基于 [DouDuo](https://github.com/81199000/DouDuo) 独立维护的 iOS 和 iPadOS 客户端，保留推荐、关注、搜索、点赞和收藏。安装需要 iOS 或 iPadOS 18 及以上，系统液态玻璃需要 26 及以上。
 
+**GitHub 下载太慢？** 试试[点击这里下载](https://yuyunapi.online/downloads/v0.24.2/DouGlass-0.24.2-unsigned.ipa)。
+
 ## 0.24.2 更新日志
 
 - 新增圣诞节主题样式，2026 年 12 月 26 日零点（北京时间）自动关闭。
@@ -86,6 +88,6 @@ Dou Lite 是基于 [DouDuo](https://github.com/81199000/DouDuo) 独立维护的 
 
 ## 源码与许可
 
-项目使用 C++20 实现播放策略、搜索索引和交互逻辑，并通过 Objective-C++ 接入 iOS 系统框架。 [0.24.2 源码](https://github.com/yc2334756386-tech/Dou-Lite/tree/v0.24.2)
+项目使用 C++20 实现播放策略、搜索索引和交互逻辑，并通过 Objective-C++ 接入 iOS 系统框架。 [0.24.2 源码](https://github.com/yc2334756386-tech/Dou-Lite/tree/source-0.24.2)
 
 Dou Lite 基于 DouDuo 的 MIT 版本独立维护，与抖音无隶属关系。 [上游项目](https://github.com/81199000/DouDuo) · [LICENSE](LICENSE) · [NOTICE](NOTICE.md)

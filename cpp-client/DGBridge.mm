@@ -17,6 +17,7 @@ NSString *DGUserAgent(void) {
     NSMutableArray *_waiters;
     NSMutableArray *_profileWaiters;
     NSUInteger _profileToken;
+    BOOL _profileAllowsVerification;
     NSString *_script, *_failure;
     douglass::ReadRequestFlights _readFlights;
     NSMutableDictionary<NSNumber *,NSMutableArray *> *_readCallbacks;
@@ -120,10 +121,12 @@ NSString *DGUserAgent(void) {
 }
 - (void)finishProfile:(NSDictionary *)result error:(NSString *)error{
     ++_profileToken;NSArray *callbacks=_profileWaiters.copy;[_profileWaiters removeAllObjects];
+    _profileAllowsVerification=NO;
     for(DGResult callback in callbacks)callback(result,error);
 }
-- (void)readProfile:(DGResult)completion{
+- (void)readProfile:(DGResult)completion quietVerification:(BOOL)quietVerification{
     if(_failure)[self reload];
+    if(!quietVerification)_profileAllowsVerification=YES;
     [_profileWaiters addObject:[completion copy]];if(_profileWaiters.count>1)return;
     NSUInteger token=++_profileToken;__weak DGBridge *weak=self;
     DGSessionRestore(^{DGBridge *self=weak;if(self&&token==self->_profileToken)[self lookupProfile:token attempt:0];});
@@ -131,7 +134,8 @@ NSString *DGUserAgent(void) {
 }
 - (void)lookupProfile:(NSUInteger)token attempt:(NSUInteger)attempt{
     if(token!=_profileToken)return;__weak DGBridge *weak=self;
-    [self request:@"profile" parameters:@{@"_profileRaw":@YES} completion:^(NSDictionary *result,NSString *error){
+    NSDictionary *parameters=@{@"_profileRaw":@YES,@"_quietVerification":@(!_profileAllowsVerification)};
+    [self request:@"profile" parameters:parameters completion:^(NSDictionary *result,NSString *error){
         DGBridge *self=weak;if(!self||token!=self->_profileToken)return;
         const auto state=douglass::assessAccount(!error,[result[@"loggedIn"]boolValue],String(result[@"uid"]),[result[@"authenticationExpired"]boolValue],DGSessionMayBeSignedIn(),static_cast<unsigned>(attempt));
         if(state==douglass::AccountState::authenticated){DGDiagnostic(@"session.profile",@"state=authenticated");[self finishProfile:result error:nil];return;}
@@ -154,7 +158,10 @@ NSString *DGUserAgent(void) {
 }
 - (void)request:(NSString *)operation parameters:(NSDictionary *)parameters completion:(DGResult)completion {
     if(!NSThread.isMainThread){dispatch_async(dispatch_get_main_queue(),^{[self request:operation parameters:parameters completion:completion];});return;}
-    if([operation isEqualToString:@"profile"]&&![parameters[@"_profileRaw"]boolValue]){[self readProfile:completion];return;}
+    if([operation isEqualToString:@"profile"]&&![parameters[@"_profileRaw"]boolValue]){
+        [self readProfile:completion quietVerification:[parameters[@"_quietVerification"] boolValue]];
+        return;
+    }
     if([operation isEqualToString:@"musicWorks"]||[operation isEqualToString:@"musicDetail"]){DGReadMobileMusic(self,operation,parameters,completion);return;}
     if (_failure) { completion(nil, _failure); return; }
     if([@[@"danmaku",@"comments",@"replies"]containsObject:operation]){NSMutableDictionary *withCatalog=[parameters mutableCopy]?:[NSMutableDictionary dictionary];withCatalog[@"emojiCatalogKnown"]=@(DGWebEmojiCatalogKnown());parameters=withCatalog;}

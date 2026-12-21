@@ -1015,7 +1015,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     [self installComposer];
     _table.backgroundView=_empty; [self loadMore];
     if(DGSessionMayBeSignedIn()){
-        [_bridge request:@"profile" parameters:@{} completion:^(NSDictionary *profile,NSString *error){
+        [_bridge request:@"profile" parameters:@{@"_quietVerification":@YES} completion:^(NSDictionary *profile,NSString *error){
             DGComments *panel=weak;
             if(!panel||error||![profile[@"loggedIn"] boolValue])return;
             panel->_viewerUID=Text(String(profile[@"uid"]));

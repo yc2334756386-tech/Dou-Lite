@@ -220,11 +220,12 @@ NSString *DGUserAgent(void) {
                     if(rawWorks&&!message)DGIndexMusicWorks(Array(native[@"items"]));
                     if(raw||[operation isEqualToString:@"searchUsers"]||[operation isEqualToString:@"suggest"])DGDiagnostic([operation isEqualToString:@"danmaku"]?@"danmaku.bridge":@"search.bridge",[NSString stringWithFormat:@"operation=%@ queue_ms=%.1f web_ms=%.1f native_ms=%.1f rows=%lu success=%d",operation,(sent-started)*1000,(received-sent)*1000,(CACurrentMediaTime()-received)*1000,(unsigned long)DGCommentRowCount(native),!message]);
                     const BOOL verificationRequired=[native[@"verificationRequired"] boolValue];
-                    const BOOL commentOperation=[@[@"comments",@"replies",@"commentPublish",@"commentUploadAuth",@"commentDelete",@"commentDigg",@"noticeReply"] containsObject:operation];
+                    const BOOL commentSend=[operation isEqualToString:@"commentPublish"]||[operation isEqualToString:@"commentUploadAuth"];
+                    const BOOL commentOperation=commentSend||[@[@"comments",@"replies",@"commentDelete",@"commentDigg",@"noticeReply"] containsObject:operation];
                     const BOOL quietVerification=[parameters[@"_quietVerification"] boolValue];
                     if(verificationRequired&&(commentOperation||quietVerification))message=@"抖音要求安全验证，本次操作未完成";
                     deliver(native,message);
-                    if(verificationRequired&&!quietVerification&&![operation isEqualToString:@"suggest"]&&![parameters[@"_backgroundSearch"] boolValue]){
+                    if(verificationRequired&&!commentSend&&!quietVerification&&![operation isEqualToString:@"suggest"]&&![parameters[@"_backgroundSearch"] boolValue]){
                         dispatch_async(dispatch_get_main_queue(),^{
                             if(generation!=self->_generation)return;
                             if(commentOperation)DGOpenVisibleVerification(self,operation,parameters);

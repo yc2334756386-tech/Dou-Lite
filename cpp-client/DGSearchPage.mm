@@ -8,6 +8,7 @@
 @property(nonatomic,copy) NSString *musicURL;
 @property(nonatomic,copy) NSString *commentWorkID;
 @property(nonatomic) BOOL commentPhoto;
+@property(nonatomic) BOOL officialCommentVerification;
 @property(nonatomic) BOOL users;
 @property(nonatomic,copy) void (^imported)(NSArray<NSDictionary *> *items);
 @property(nonatomic,copy) void (^commentsImported)(NSDictionary *page);
@@ -17,6 +18,10 @@
 }
 - (void)viewDidLoad{
  [super viewDidLoad];_webOpened=CACurrentMediaTime();self.title=self.musicID.length?@"原声作品网页":@"网页翻页";DGStyleSurface(self.view,NO,1);
+ if(self.officialCommentVerification){
+  [self loadOfficialCommentBrowser];
+  return;
+ }
  WKWebViewConfiguration *config=[WKWebViewConfiguration new];DGSessionConfigure(config);config.allowsInlineMediaPlayback=YES;config.mediaTypesRequiringUserActionForPlayback=WKAudiovisualMediaTypeAll;config.defaultWebpagePreferences.preferredContentMode=self.musicID.length?WKContentModeMobile:WKContentModeDesktop;
  NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"keyword":self.keyword?:@"",@"users":@(self.users),@"musicID":self.musicID?:@"",@"commentWorkID":self.commentWorkID?:@""} options:0 error:nil];NSString *json=[[NSString alloc]initWithData:data encoding:NSUTF8StringEncoding];
  NSString *capture=DGWebScript(@"search-page");
@@ -41,8 +46,37 @@
  }
  __weak DGSearchPage *weak=self;DGSessionPrepare(_web,NO,^{[weak loadSearch];});
 }
+- (void)loadOfficialCommentBrowser {
+ self.title=@"抖音官方网页";
+ self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"返回草稿" style:UIBarButtonItemStylePlain target:self action:@selector(closeCommentsWeb)];
+ self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh target:self action:@selector(reload)];
+ self.navigationItem.rightBarButtonItem.accessibilityLabel=@"重新加载抖音网页";
+ WKWebViewConfiguration *config=[WKWebViewConfiguration new];
+ config.websiteDataStore=WKWebsiteDataStore.defaultDataStore;
+ config.defaultWebpagePreferences.preferredContentMode=WKContentModeDesktop;
+ config.allowsInlineMediaPlayback=YES;
+ config.mediaTypesRequiringUserActionForPlayback=WKAudiovisualMediaTypeAll;
+ _web=[[WKWebView alloc] initWithFrame:CGRectZero configuration:config];
+ _web.navigationDelegate=self;
+ _web.allowsBackForwardNavigationGestures=YES;
+ [self.view addSubview:_web];
+ _hint=Label(12,UIFontWeightRegular);
+ _hint.numberOfLines=2;
+ _hint.textAlignment=NSTextAlignmentCenter;
+ _hint.textColor=UIColor.secondaryLabelColor;
+ _hint.text=@"展开网页评论区，按抖音页面提示完成验证。草稿已保留。";
+ [self.view addSubview:_hint];
+ __weak DGSearchPage *weak=self;
+ DGSessionRestore(^{[weak loadSearch];});
+}
 - (void)viewDidLayoutSubviews{
  [super viewDidLayoutSubviews];CGRect b=self.view.bounds;CGFloat top=self.view.safeAreaInsets.top,bottom=self.view.safeAreaInsets.bottom,tools=94;
+ if(self.officialCommentVerification){
+  const CGFloat hintHeight=44;
+  _hint.frame=CGRectMake(12,top,MAX(0,b.size.width-24),hintHeight);
+  _web.frame=CGRectMake(0,top+hintHeight,b.size.width,MAX(0,b.size.height-top-hintHeight-bottom));
+  return;
+ }
  _web.frame=CGRectMake(0,top,b.size.width,MAX(0,b.size.height-top-bottom-tools));_tools.frame=CGRectMake(0,b.size.height-bottom-tools,b.size.width,tools+bottom);_hint.frame=CGRectMake(16,8,b.size.width-32,36);_import.frame=CGRectMake(44,46,b.size.width-100,42);_reload.frame=CGRectMake(b.size.width-48,46,40,42);_spinner.frame=CGRectMake(10,54,28,28);
 }
 - (void)loadSearch{
@@ -60,12 +94,20 @@
  if(![url.scheme.lowercaseString isEqual:@"https"]||![url.host.lowercaseString isEqual:@"www.iesdouyin.com"]||!matching)url=[NSURL URLWithString:[NSString stringWithFormat:@"https://www.iesdouyin.com/share/music/%@/",self.musicID]];
  _musicFallback=[url.host.lowercaseString isEqual:@"www.iesdouyin.com"];[_web loadRequest:[NSURLRequest requestWithURL:url]];
 }
-- (void)reload{if(self.musicID.length){_musicFallback=!_musicFallback;NSString *url=_musicFallback?[NSString stringWithFormat:@"https://www.iesdouyin.com/share/music/%@/",self.musicID]:[@"https://www.douyin.com/music/" stringByAppendingString:self.musicID];[_web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:url]]];_hint.text=@"已重新打开这首原声的官网页面。作品出现后可导回。";}else[_web reload];}
+- (void)reload{if(self.musicID.length){_musicFallback=!_musicFallback;NSString *url=_musicFallback?[NSString stringWithFormat:@"https://www.iesdouyin.com/share/music/%@/",self.musicID]:[@"https://www.douyin.com/music/" stringByAppendingString:self.musicID];[_web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:url]]];_hint.text=@"已重新打开这首原声的官网页面。作品出现后可导回。";}else if(self.officialCommentVerification&&!_web.URL)[self loadSearch];else[_web reload];}
 - (void)webBack{if(_web.canGoBack)[_web goBack];else [self loadSearch];}
 - (void)closeCommentsWeb{[self dismissViewControllerAnimated:YES completion:nil];}
 - (BOOL)dgHasPreviousPage{return _web.canGoBack;}
-- (void)viewWillAppear:(BOOL)animated{[super viewWillAppear:animated];[self.navigationController setNavigationBarHidden:NO animated:animated];}
-- (void)viewWillDisappear:(BOOL)animated{[super viewWillDisappear:animated];[_web evaluateJavaScript:@"document.querySelectorAll('video,audio').forEach(media=>media.pause())" completionHandler:nil];}
+- (void)viewWillAppear:(BOOL)animated{
+ [super viewWillAppear:animated];
+ [self.navigationController setNavigationBarHidden:NO animated:animated];
+ if(self.officialCommentVerification)[_web setAllMediaPlaybackSuspended:NO completionHandler:nil];
+}
+- (void)viewWillDisappear:(BOOL)animated{
+ [super viewWillDisappear:animated];
+ if(self.officialCommentVerification)[_web setAllMediaPlaybackSuspended:YES completionHandler:nil];
+ else [_web evaluateJavaScript:@"document.querySelectorAll('video,audio').forEach(media=>media.pause())" completionHandler:nil];
+}
 - (void)importResults{
  if(_reading)return;_reading=YES;_import.enabled=NO;[_spinner startAnimating];__weak DGSearchPage *weak=self;
  if(self.commentWorkID.length){
@@ -92,8 +134,31 @@
 }
 - (void)webView:(WKWebView *)web didStartProvisionalNavigation:(WKNavigation *)navigation{_navigationStarted=CACurrentMediaTime();DGDiagnostic(@"search.web_start",[NSString stringWithFormat:@"prepare_ms=%.1f",(_navigationStarted-_webOpened)*1000]);[_spinner startAnimating];}
 - (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)navigation{DGDiagnostic(@"search.web_ready",[NSString stringWithFormat:@"load_ms=%.1f",(CACurrentMediaTime()-_navigationStarted)*1000]);if(!_reading)[_spinner stopAnimating];if(self.musicID.length){__weak DGSearchPage *weak=self;[web evaluateJavaScript:@"(document.body?.innerText||'').includes('服务出现异常')" completionHandler:^(id result,NSError *error){DGSearchPage *self=weak;if(!self||![result boolValue])return;self->_hint.text=@"官网原声服务未返回作品，可重新加载；已有作品会保留。";}];}}
-- (void)webView:(WKWebView *)web didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error{[_spinner stopAnimating];if(error.code!=NSURLErrorCancelled)DGToast(self,@"网页加载失败，可点击右下角重新加载");}
+- (void)webView:(WKWebView *)web didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error{
+ [_spinner stopAnimating];
+ if(error.code==NSURLErrorCancelled)return;
+ NSString *message=self.officialCommentVerification?@"网页加载失败，请点击右上角重新加载":@"网页加载失败，可点击右下角重新加载";
+ if(self.officialCommentVerification)_hint.text=message;
+ else DGToast(self,message);
+}
 - (void)webView:(WKWebView *)web decidePolicyForNavigationAction:(WKNavigationAction *)action decisionHandler:(void (^)(WKNavigationActionPolicy))decision{
+ if(self.officialCommentVerification){
+  NSURL *url=action.request.URL;
+  NSString *host=url.host.lowercaseString;
+  BOOL officialHost=[host isEqualToString:@"douyin.com"]||[host hasSuffix:@".douyin.com"]||[host isEqualToString:@"www.iesdouyin.com"];
+  BOOL https=[url.scheme.lowercaseString isEqualToString:@"https"];
+  if(action.targetFrame&&!action.targetFrame.isMainFrame){
+   decision(https||[url.absoluteString isEqualToString:@"about:blank"]?WKNavigationActionPolicyAllow:WKNavigationActionPolicyCancel);
+   return;
+  }
+  if(https&&officialHost&&!action.targetFrame){
+   decision(WKNavigationActionPolicyCancel);
+   [web loadRequest:action.request];
+   return;
+  }
+  decision(https&&officialHost?WKNavigationActionPolicyAllow:WKNavigationActionPolicyCancel);
+  return;
+ }
  NSString *scheme=action.request.URL.scheme.lowercaseString,*host=action.request.URL.host.lowercaseString;BOOL allowed=[scheme isEqualToString:@"about"]||([@[@"http",@"https"]containsObject:scheme]&&([host isEqualToString:@"douyin.com"]||[host hasSuffix:@".douyin.com"]||[host isEqualToString:@"www.iesdouyin.com"]||[host hasSuffix:@".bytedance.com"]));if(allowed&&!action.targetFrame){decision(WKNavigationActionPolicyCancel);[web loadRequest:action.request];return;}decision(allowed?WKNavigationActionPolicyAllow:WKNavigationActionPolicyCancel);
 }
 @end
@@ -102,5 +167,12 @@ UIViewController *DGMakeMusicWebPage(NSString *identifier,NSString *shareURL,voi
 UIViewController *DGMakeCommentWebPage(NSString *identifier,BOOL photo,void (^imported)(NSDictionary *result)){
  DGSearchPage *page=[DGSearchPage new];
  page.commentWorkID=identifier;page.commentPhoto=photo;page.commentsImported=imported;
+ return page;
+}
+UIViewController *DGMakeCommentVerificationPage(NSString *identifier,BOOL photo){
+ DGSearchPage *page=[DGSearchPage new];
+ page.commentWorkID=identifier;
+ page.commentPhoto=photo;
+ page.officialCommentVerification=YES;
  return page;
 }

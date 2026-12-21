@@ -10,8 +10,6 @@
 NSNotificationName const DGSeasonalThemeChanged = @"DGSeasonalThemeChanged";
 
 namespace {
-constexpr NSUInteger ThemeImageByteLimit = 1024 * 1024;
-
 NSURL *ThemeImageURL(id value) {
     if (![value isKindOfClass:NSString.class] || [value length] > 1400) return nil;
     NSURL *url = [NSURL URLWithString:value];
@@ -21,7 +19,7 @@ NSURL *ThemeImageURL(id value) {
 }
 
 UIImage *DecodeThemePNG(NSData *data) {
-    if (!data.length) return nil;
+    if (!data.length || data.length > douglass::ThemeImageByteLimit) return nil;
     CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, nullptr);
     if (!source) return nil;
     UIImage *result = nil;
@@ -61,12 +59,14 @@ UIImage *DecodeThemePNG(NSData *data) {
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task
     didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))completion {
     const BOOL allowed = [response isKindOfClass:NSHTTPURLResponse.class] &&
-        ((NSHTTPURLResponse *)response).statusCode == 200 && response.expectedContentLength <= (int64_t)ThemeImageByteLimit;
+        ((NSHTTPURLResponse *)response).statusCode == 200 &&
+        response.expectedContentLength <= static_cast<int64_t>(douglass::ThemeImageByteLimit);
     if (allowed) self.data = [NSMutableData data];
     completion(allowed ? NSURLSessionResponseAllow : NSURLSessionResponseCancel);
 }
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
-    if (data.length > ThemeImageByteLimit - self.data.length) {
+    if (!self.data) return;
+    if (!douglass::canAppendThemeImageBytes(self.data.length, data.length)) {
         self.data = nil;
         [task cancel];
         return;
@@ -135,6 +135,7 @@ NSTimer *BoundaryTimer;
 douglass::SeasonalTheme CurrentTheme;
 NSString *CurrentBadge, *CurrentParticle;
 UIImage *CurrentBadgeImage, *CurrentParticleImage;
+UIImage *MixedBadgeImage, *MixedBadgePNG;
 DGThemePNG *BadgePNG, *ParticlePNG;
 
 douglass::ThemeKind ThemeFromName(NSString *name) {
@@ -191,6 +192,15 @@ UIImage *GlyphImage(NSString *glyph, CGSize size) {
             text = [glyph sizeWithAttributes:attributes];
         }
         [glyph drawAtPoint:CGPointMake((size.width - text.width) * .5, (size.height - text.height) * .5) withAttributes:attributes];
+    }];
+}
+
+UIImage *MixBadge(UIImage *png, NSString *glyph) {
+    UIImage *emoji = GlyphImage(glyph, CGSizeMake(16, 22));
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(36, 26)];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [png drawInRect:CGRectMake(0, 5, 22, 16)];
+        [emoji drawInRect:CGRectMake(20, 2, 16, 22)];
     }];
 }
 
@@ -251,11 +261,8 @@ void DGRefreshSeasonalTheme(void) {
         }];
         [NSRunLoop.mainRunLoop addTimer:BoundaryTimer forMode:NSRunLoopCommonModes];
     }
-    NSString *badge = nil, *particle = nil;
-    if (next.kind == ThemeKind::Spring || next.kind == ThemeKind::Custom) {
-        badge = configuration[@"badge"] ?: (next.kind == ThemeKind::Spring ? @"🧧" : @"✨");
-        particle = configuration[@"particle"] ?: (next.kind == ThemeKind::Spring ? @"🌸" : @"✨");
-    }
+    NSString *badge = next.hat ? configuration[@"badge"] : nil;
+    NSString *particle = next.snow ? configuration[@"particle"] : nil;
     const bool badgeChanged = !SameGlyph(CurrentBadge, badge);
     const bool particleChanged = !SameGlyph(CurrentParticle, particle);
     UIImage *previousBadge = BadgePNG.image, *previousParticle = ParticlePNG.image;
@@ -267,9 +274,13 @@ void DGRefreshSeasonalTheme(void) {
     [ParticlePNG updateURL:particleURL size:CGSizeMake(20, 20)];
     if (next == CurrentTheme && !badgeChanged && !particleChanged &&
         previousBadge == BadgePNG.image && previousParticle == ParticlePNG.image) return;
+    const bool kindChanged = next.kind != CurrentTheme.kind;
     CurrentTheme = next;
-    if (badgeChanged) { CurrentBadge = badge; CurrentBadgeImage = nil; }
-    if (particleChanged) { CurrentParticle = particle; CurrentParticleImage = nil; }
+    CurrentBadge = badge;
+    CurrentParticle = particle;
+    if (badgeChanged || kindChanged) CurrentBadgeImage = nil;
+    if (badgeChanged || previousBadge != BadgePNG.image) { MixedBadgeImage = nil; MixedBadgePNG = nil; }
+    if (particleChanged || kindChanged) CurrentParticleImage = nil;
     [NSNotificationCenter.defaultCenter postNotificationName:DGSeasonalThemeChanged object:nil];
 }
 
@@ -311,55 +322,78 @@ static UIImage *ChristmasHatImage(void) {
 
 UIImage *DGSeasonalBadgeImage(void) {
     if (!CurrentTheme.hat) return nil;
-    if (BadgePNG.image) return BadgePNG.image;
-    if (!CurrentBadge.length) return ChristmasHatImage();
-    if (!CurrentBadgeImage) CurrentBadgeImage = GlyphImage(CurrentBadge, CGSizeMake(36, 26));
+    UIImage *png = BadgePNG.image;
+    if (png) {
+        if (!CurrentBadge.length) return png;
+        if (MixedBadgePNG != png) {
+            MixedBadgeImage = MixBadge(png, CurrentBadge);
+            MixedBadgePNG = png;
+        }
+        return MixedBadgeImage;
+    }
+    NSString *glyph = CurrentBadge;
+    if (!glyph && CurrentTheme.kind == douglass::ThemeKind::Spring) glyph = @"🧧";
+    if (!glyph && CurrentTheme.kind == douglass::ThemeKind::Custom) glyph = @"✨";
+    if (!glyph) return ChristmasHatImage();
+    if (!CurrentBadgeImage) CurrentBadgeImage = GlyphImage(glyph, CGSizeMake(36, 26));
     return CurrentBadgeImage;
+}
+
+static NSArray<UIImage *> *ParticleImages(void) {
+    UIImage *png = ParticlePNG.image;
+    if (png && !CurrentParticle.length) return @[png];
+    NSString *glyph = CurrentParticle;
+    if (!glyph && CurrentTheme.kind == douglass::ThemeKind::Spring) glyph = @"🌸";
+    if (!glyph && CurrentTheme.kind == douglass::ThemeKind::Custom) glyph = @"✨";
+    if (glyph && !CurrentParticleImage) CurrentParticleImage = GlyphImage(glyph, CGSizeMake(20, 20));
+    if (png && CurrentParticleImage) return @[png, CurrentParticleImage];
+    return @[CurrentParticleImage ?: SnowflakeImage()];
 }
 
 @implementation DGSeasonalSnowView {
     CAEmitterLayer *_snow;
-    UIImage *_flakeImage;
+    NSArray<UIImage *> *_flakeImages;
     BOOL _fullScreen;
 }
 - (void)setSnowIntensity:(NSInteger)intensity fullScreen:(BOOL)fullScreen {
     if (!intensity) {
         [_snow removeFromSuperlayer];
         _snow = nil;
-        _flakeImage = nil;
+        _flakeImages = nil;
         return;
     }
-    UIImage *image = ParticlePNG.image;
-    if (!image) {
-        if (CurrentParticle.length && !CurrentParticleImage) CurrentParticleImage = GlyphImage(CurrentParticle, CGSizeMake(20, 20));
-        image = CurrentParticleImage ?: SnowflakeImage();
-    }
-    if (_snow && (_flakeImage != image || _fullScreen != fullScreen)) {
+    NSArray<UIImage *> *images = ParticleImages();
+    if (_snow && (![_flakeImages isEqualToArray:images] || _fullScreen != fullScreen)) {
         [_snow removeFromSuperlayer];
         _snow = nil;
     }
     if (!_snow) {
-        _flakeImage = image;
+        _flakeImages = images;
         _fullScreen = fullScreen;
-        CAEmitterCell *flake = [CAEmitterCell emitterCell];
-        flake.contents = (__bridge id)image.CGImage;
-        flake.contentsScale = image.scale;
-        flake.birthRate = 2.4;
-        flake.lifetime = fullScreen ? 22 : 12;
-        flake.lifetimeRange = 1.5;
-        flake.velocity = fullScreen ? 82 : 72;
-        flake.velocityRange = 14;
-        flake.yAcceleration = 3;
-        flake.emissionLongitude = std::numbers::pi / 2;
-        flake.emissionRange = fullScreen ? .20 : .30;
-        flake.scale = .49;
-        flake.scaleRange = .24;
-        flake.spinRange = .65;
-        flake.alphaRange = .24;
-        flake.alphaSpeed = fullScreen ? -.024 : -.047;
         _snow = [CAEmitterLayer layer];
         _snow.emitterShape = kCAEmitterLayerLine;
-        _snow.emitterCells = @[flake];
+        _snow.masksToBounds = fullScreen;
+        NSMutableArray<CAEmitterCell *> *cells = [NSMutableArray arrayWithCapacity:images.count];
+        for (UIImage *image in images) {
+            CAEmitterCell *cell = [CAEmitterCell emitterCell];
+            cell.contents = (__bridge id)image.CGImage;
+            cell.contentsScale = image.scale;
+            cell.birthRate = 2.4 / images.count;
+            cell.lifetime = fullScreen ? 36 : 12;
+            cell.lifetimeRange = fullScreen ? 0 : 1.5;
+            cell.velocity = fullScreen ? 60 : 72;
+            cell.velocityRange = fullScreen ? 12 : 14;
+            cell.yAcceleration = fullScreen ? 0 : 3;
+            cell.emissionLongitude = std::numbers::pi / 2;
+            cell.emissionRange = fullScreen ? 0 : .30;
+            cell.scale = .49;
+            cell.scaleRange = .24;
+            cell.spinRange = .65;
+            cell.alphaRange = .24;
+            cell.alphaSpeed = fullScreen ? 0 : -.047;
+            [cells addObject:cell];
+        }
+        _snow.emitterCells = cells;
         [self.layer addSublayer:_snow];
         [self setNeedsLayout];
     }
@@ -371,8 +405,8 @@ UIImage *DGSeasonalBadgeImage(void) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _snow.frame = self.bounds;
-    _snow.emitterSize = CGSizeMake(self.bounds.size.width + 32, 1);
-    _snow.emitterPosition = CGPointMake(CGRectGetMidX(self.bounds), -8);
+    _snow.emitterSize = CGSizeMake(self.bounds.size.width + (_fullScreen ? 0 : 32), 1);
+    _snow.emitterPosition = CGPointMake(CGRectGetMidX(self.bounds), _fullScreen ? -14 : -8);
     [CATransaction commit];
 }
 @end

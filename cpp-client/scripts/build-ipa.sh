@@ -86,6 +86,7 @@ xcrun --sdk iphoneos clang++ \
   -o "$APP/DouGlass"
 cp "$CLIENT/current-changelog.md" "$APP/current-changelog.md"
 cp "$CLIENT/Assets/IconOriginal.png" "$APP/DouLitePreview.png"
+cp "$CLIENT/Assets/DonationWeChat.png" "$CLIENT/Assets/DonationAlipay.png" "$APP/"
 cp "$CLIENT/bridge.js" "$APP/bridge.js"
 cp "$CLIENT/messages.js" "$APP/messages.js"
 cp "$CLIENT/music-page.js" "$APP/music-page.js"

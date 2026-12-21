@@ -1,6 +1,7 @@
 #import "DGAppearance.h"
 #import "DGCommon.h"
 #import <objc/runtime.h>
+#include <cmath>
 static NSString *const DGLightLevel=@"douglass.appearance.light";
 static NSString *const DGDarkLevel=@"douglass.appearance.dark";
 static NSString *const DGGlassLevel=@"douglass.appearance.glass";
@@ -111,7 +112,10 @@ void DGApplyAppearance(void) {
  NSArray<DGImage *> *_tiles;
  NSMutableDictionary<NSString *,NSArray *> *_previewWorks;
  NSArray<UILabel *> *_letters;
- UIImageView *_easterImage;
+ UIImageView *_easterImage,*_donationImage;
+ UILabel *_thanks;
+ UISegmentedControl *_donationOptions;
+ UIButton *_donationImageButton;
  UISelectionFeedbackGenerator *_letterFeedback;
  CGFloat _gridEnd;
  NSInteger _revealedLetters;
@@ -184,6 +188,29 @@ void DGApplyAppearance(void) {
  _easterImage.contentMode=UIViewContentModeScaleAspectFit;
  _easterImage.clipsToBounds=YES;_easterImage.layer.cornerRadius=16;_easterImage.alpha=0;
  [_previewScroll addSubview:_easterImage];
+ _thanks = [UILabel new];
+ _thanks.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+ _thanks.adjustsFontForContentSizeCategory = YES;
+ _thanks.textColor = UIColor.labelColor;
+ _thanks.textAlignment = NSTextAlignmentCenter;
+ _thanks.numberOfLines = 0;
+ _thanks.text = @"感谢使用Double Lite，本项目永久开源，感谢支持！";
+ [_previewScroll addSubview:_thanks];
+ _donationOptions = [[UISegmentedControl alloc] initWithItems:@[@"微信赞赏", @"支付宝收款"]];
+ _donationOptions.selectedSegmentIndex = 0;
+ _donationOptions.accessibilityIdentifier = @"appearance.donation.method";
+ [_donationOptions addTarget:self action:@selector(donationMethodChanged) forControlEvents:UIControlEventValueChanged];
+ [_previewScroll addSubview:_donationOptions];
+ _donationImageButton = [UIButton buttonWithType:UIButtonTypeCustom];
+ _donationImageButton.accessibilityIdentifier = @"appearance.donation.code";
+ _donationImageButton.accessibilityHint = @"放大收款码";
+ [_donationImageButton addTarget:self action:@selector(showDonationImage) forControlEvents:UIControlEventTouchUpInside];
+ [_previewScroll addSubview:_donationImageButton];
+ _donationImage = [UIImageView new];
+ _donationImage.contentMode = UIViewContentModeScaleAspectFit;
+ _donationImage.userInteractionEnabled = NO;
+ _donationImage.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+ [_donationImageButton addSubview:_donationImage];
  _tabsGlass=Glass(19);
  [_preview addSubview:_tabsGlass];
  _tabs=[[UISegmentedControl alloc]initWithItems:@[@"作品",@"喜欢",@"收藏"]];
@@ -243,7 +270,7 @@ void DGApplyAppearance(void) {
   _name.text=Text(String(self.profile[@"nickname"]));
   _bio.text=Text(String(self.profile[@"signature"]));
  }
- [self previewTabChanged];
+ [self loadPreviewWorks];
 }
 - (void)showPreviewWorks:(NSArray *)records {
  for(NSUInteger index=0;index<_tiles.count;++index){
@@ -253,6 +280,9 @@ void DGApplyAppearance(void) {
 }
 - (void)previewTabChanged {
  [_previewScroll setContentOffset:CGPointZero animated:NO];
+ [self loadPreviewWorks];
+}
+- (void)loadPreviewWorks {
  NSString *key=@[@"works",@"likes",@"collections"][MAX(0,_tabs.selectedSegmentIndex)];
  NSArray *saved=_previewWorks[key];
  [self showPreviewWorks:saved];
@@ -288,14 +318,56 @@ void DGApplyAppearance(void) {
  }
  _revealedLetters=shown;
  _easterImage.alpha=std::clamp((reveal-76.)/95.,0.,1.);
+ if (!_donationImage.image && CGRectIntersectsRect(scrollView.bounds, _donationImageButton.frame)) {
+  [self donationMethodChanged];
+ }
+}
+- (void)donationMethodChanged {
+ const BOOL wechat = _donationOptions.selectedSegmentIndex == 0;
+ NSString *resource = wechat ? @"DonationWeChat" : @"DonationAlipay";
+ NSString *path = [NSBundle.mainBundle pathForResource:resource ofType:@"png"];
+ _donationImage.image = path ? [UIImage imageWithContentsOfFile:path] : nil;
+ NSString *title = [_donationOptions titleForSegmentAtIndex:_donationOptions.selectedSegmentIndex];
+ _donationImageButton.accessibilityLabel = [title stringByAppendingString:@"二维码"];
+}
+- (void)showDonationImage {
+ UIImage *image = _donationImage.image;
+ if (!image) return;
+ NSString *title = [_donationOptions titleForSegmentAtIndex:_donationOptions.selectedSegmentIndex];
+ UIViewController *page = [UIViewController new];
+ page.title = title;
+ page.view.backgroundColor = UIColor.systemBackgroundColor;
+ page.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+    initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(closeDonationImage)];
+ UIImageView *art = [[UIImageView alloc] initWithImage:image];
+ art.contentMode = UIViewContentModeScaleAspectFit;
+ art.isAccessibilityElement = YES;
+ art.accessibilityLabel = [title stringByAppendingString:@"二维码"];
+ art.translatesAutoresizingMaskIntoConstraints = NO;
+ [page.view addSubview:art];
+ UILayoutGuide *safe = page.view.safeAreaLayoutGuide;
+ [NSLayoutConstraint activateConstraints:@[
+    [art.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:12],
+    [art.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-12],
+    [art.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8],
+    [art.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-8]
+ ]];
+ UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:page];
+ nav.modalPresentationStyle = UIModalPresentationFullScreen;
+ [self presentViewController:nav animated:YES completion:nil];
+}
+- (void)closeDonationImage {
+ [self.presentedViewController dismissViewControllerAnimated:YES completion:nil];
 }
 - (void)viewDidLayoutSubviews {
  [super viewDidLayoutSubviews];
  _scroll.frame=self.view.bounds;
  const CGFloat width=MIN(470,self.view.bounds.size.width-36);
  const CGFloat left=(self.view.bounds.size.width-width)*.5;
- const CGFloat topSpace=14;
- _preview.frame=CGRectMake(left,14+topSpace,width,244);
+ const UIEdgeInsets insets = _scroll.adjustedContentInset;
+ const CGFloat availableHeight = CGRectGetHeight(_scroll.bounds) - insets.top - insets.bottom;
+ const CGFloat previewHeight = MIN(std::clamp(width * 1.28, 335.0, 510.0), MAX(250, availableHeight - 84));
+ _preview.frame = CGRectMake(left, 28, width, previewHeight);
  _previewScroll.frame=_preview.bounds;
  _avatar.frame=CGRectMake(16,16,50,50);
  _name.frame=CGRectMake(78,17,width-96,26);
@@ -308,12 +380,23 @@ void DGApplyAppearance(void) {
   _letters[index].frame=CGRectMake(width*.5-72+index*36,_gridEnd+9,36,48);
  const CGFloat imageSize=MIN(width-32,230);
  _easterImage.frame=CGRectMake((width-imageSize)*.5,_gridEnd+73,imageSize,imageSize);
- _previewScroll.contentSize=CGSizeMake(width,CGRectGetMaxY(_easterImage.frame)+65);
- [self scrollViewDidScroll:_previewScroll];
- _tabsGlass.frame=CGRectMake(16,181,width-32,42);
+ const CGFloat textWidth = width - 32;
+ const CGFloat textHeight = std::ceil([_thanks sizeThatFits:CGSizeMake(textWidth, CGFLOAT_MAX)].height);
+ _thanks.frame = CGRectMake(16, CGRectGetMaxY(_easterImage.frame)+12, textWidth, textHeight);
+ const CGFloat switchHeight = 34, donationGap = 12, bottomPadding = 76;
+ const CGFloat optionWidth = MIN(textWidth, 300);
+ _donationOptions.frame = CGRectMake((width-optionWidth)*.5, CGRectGetMaxY(_thanks.frame)+donationGap,
+                                     optionWidth, switchHeight);
+ const CGFloat codeSize = MIN(MIN(textWidth, 336), previewHeight - bottomPadding - switchHeight - donationGap - 10);
+ _donationImageButton.frame = CGRectMake((width-codeSize)*.5, CGRectGetMaxY(_donationOptions.frame)+donationGap,
+                                        codeSize, codeSize);
+ _donationImage.frame = _donationImageButton.bounds;
+ _previewScroll.contentSize = CGSizeMake(width, CGRectGetMaxY(_donationImageButton.frame)+bottomPadding);
+ _tabsGlass.frame=CGRectMake(16,previewHeight-63,width-32,42);
  _tabs.frame=CGRectInset(_tabsGlass.bounds,5,5);
- _modes.frame=CGRectMake(left,278+topSpace,width,34);
- CGFloat y=333+topSpace;
+ [self scrollViewDidScroll:_previewScroll];
+ _modes.frame=CGRectMake(left,CGRectGetMaxY(_preview.frame)+20,width,34);
+ CGFloat y=CGRectGetMaxY(_modes.frame)+21;
  for(NSUInteger index=0;index<_sliders.count;++index){
   if(_sliders[index].hidden)continue;
   _captions[index].frame=CGRectMake(left+2,y,width-4,21);

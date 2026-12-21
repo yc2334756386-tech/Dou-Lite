@@ -1,7 +1,33 @@
 #import "DGSession.h"
 #import "DGInboxCache.h"
 #import "DGDiagnostics.h"
+#import "DGFeedCache.h"
 #import <Security/Security.h>
+static NSString *const DGAccountPreviewKey = @"douglass.account.preview";
+
+NSDictionary *DGCachedAccountPreview(void) {
+    if (!DGSessionMayBeSignedIn()) return nil;
+    NSDictionary *preview = [NSUserDefaults.standardUserDefaults dictionaryForKey:DGAccountPreviewKey];
+    return [preview[@"uid"] isEqual:DGCurrentFeedScope()] ? preview : nil;
+}
+
+void DGSaveAccountPreview(NSDictionary *profile) {
+    NSString *uid = profile[@"uid"];
+    if (![profile[@"loggedIn"] boolValue] || ![uid isKindOfClass:NSString.class] ||
+        ![uid isEqualToString:DGCurrentFeedScope()]) return;
+    NSMutableDictionary *preview = [@{@"uid": uid} mutableCopy];
+    for (NSString *key in @[@"nickname", @"avatar"]) {
+        if ([profile[key] isKindOfClass:NSString.class]) preview[key] = profile[key];
+    }
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if (![preview isEqual:[defaults dictionaryForKey:DGAccountPreviewKey]]) {
+        [defaults setObject:preview forKey:DGAccountPreviewKey];
+    }
+}
+
+void DGClearAccountPreview(void) {
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:DGAccountPreviewKey];
+}
 static NSDictionary *DGKey(void){return @{(__bridge id)kSecClass:(__bridge id)kSecClassGenericPassword,(__bridge id)kSecAttrService:@"io.github.yc2334756386.douglass.session",(__bridge id)kSecAttrAccount:@"website"};}
 static BOOL DGDomain(NSString *domain){return [domain isEqualToString:@"douyin.com"]||[domain hasSuffix:@".douyin.com"];}
 static BOOL DGHasSession(NSArray<NSHTTPCookie *> *cookies){for(NSHTTPCookie *cookie in cookies)if(DGDomain(cookie.domain)&&[cookie.name isEqualToString:@"sessionid"]&&cookie.value.length&&(!cookie.expiresDate||cookie.expiresDate.timeIntervalSinceNow>0))return YES;return NO;}
@@ -20,22 +46,50 @@ void DGSessionConfigure(WKWebViewConfiguration *configuration){
  NSString *trust=@"(()=>{if(window.__dgTrust)return;window.__dgTrust=1;const tick=()=>{const b=document.querySelector('.trust-login-dialog-button-confirm')||[...document.querySelectorAll('[class*=trust-login-menu] button,[class*=trust-login-menu] [class*=confirm]')].find(e=>(e.innerText||'').trim()==='保存');if(b&&!b.__dgSaved){b.__dgSaved=1;b.click();window.__dgTrustSaved=Date.now()}};const start=()=>{tick();let pending=false;new MutationObserver(()=>{if(pending)return;pending=true;setTimeout(()=>{pending=false;tick()},200)}).observe(document.documentElement,{childList:true,subtree:true})};if(document.documentElement)start();else document.addEventListener('DOMContentLoaded',start)})();";
  [configuration.userContentController addUserScript:[[WKUserScript alloc]initWithSource:trust injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
 }
-void DGSessionPrepare(WKWebView *web,BOOL blockMedia,void (^completion)(void)){
+static void DGPrepareSessionRule(BOOL blockMedia, void (^completion)(WKContentRuleList *)) {
  NSString *identifier=blockMedia?@"douglass-session-media-v3":@"douglass-session-v3";
  NSString *rules=blockMedia?@"[{\"trigger\":{\"url-filter\":\"douyin[.]com/passport/web/logout\"},\"action\":{\"type\":\"block\"}},{\"trigger\":{\"url-filter\":\".*\",\"resource-type\":[\"media\"]},\"action\":{\"type\":\"block\"}}]":@"[{\"trigger\":{\"url-filter\":\"douyin[.]com/passport/web/logout\"},\"action\":{\"type\":\"block\"}}]";
- DGSessionRestore(^{
-  static NSMutableDictionary<NSString *,WKContentRuleList *> *cached;static NSMutableDictionary<NSString *,NSMutableArray *> *pending;static dispatch_once_t once;
-  dispatch_once(&once,^{cached=[NSMutableDictionary dictionary];pending=[NSMutableDictionary dictionary];});
-  void (^apply)(WKContentRuleList *)=^(WKContentRuleList *list){if(list)[web.configuration.userContentController addContentRuleList:list];if(completion)completion();};
-  if(cached[identifier]){apply(cached[identifier]);return;}
-  if(pending[identifier]){[pending[identifier]addObject:[apply copy]];return;}
-  pending[identifier]=[NSMutableArray arrayWithObject:[apply copy]];
-  void (^finish)(WKContentRuleList *)=^(WKContentRuleList *list){if(list)cached[identifier]=list;NSArray *callbacks=pending[identifier].copy;[pending removeObjectForKey:identifier];for(void (^callback)(WKContentRuleList *) in callbacks)callback(list);};
+  static NSMutableDictionary<NSString *, WKContentRuleList *> *cached;
+  static NSMutableDictionary<NSString *, NSMutableArray *> *pending;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ cached = [NSMutableDictionary new]; pending = [NSMutableDictionary new]; });
+  if (cached[identifier]) { completion(cached[identifier]); return; }
+  if (pending[identifier]) { [pending[identifier] addObject:[completion copy]]; return; }
+  pending[identifier] = [NSMutableArray arrayWithObject:[completion copy]];
+  void (^finish)(WKContentRuleList *) = ^(WKContentRuleList *list) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+          if (list) cached[identifier] = list;
+          NSArray *callbacks = pending[identifier].copy;
+          [pending removeObjectForKey:identifier];
+          for (void (^callback)(WKContentRuleList *) in callbacks) callback(list);
+      });
+  };
   [WKContentRuleListStore.defaultStore lookUpContentRuleListForIdentifier:identifier completionHandler:^(WKContentRuleList *list,NSError *error){
    if(list){finish(list);return;}
    [WKContentRuleListStore.defaultStore compileContentRuleListForIdentifier:identifier encodedContentRuleList:rules completionHandler:^(WKContentRuleList *compiled,NSError *failure){finish(compiled);}];
   }];
- });
+}
+void DGSessionPrepare(WKWebView *web, BOOL blockMedia, void (^completion)(void)) {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ DGSessionPrepare(web, blockMedia, completion); });
+        return;
+    }
+    __block BOOL restored = NO, hasRuleResult = NO;
+    __block WKContentRuleList *ruleList;
+    void (^loadWhenReady)(void) = ^{
+        if (!restored || !hasRuleResult) return;
+        if (ruleList) [web.configuration.userContentController addContentRuleList:ruleList];
+        if (completion) completion();
+    };
+    DGPrepareSessionRule(blockMedia, ^(WKContentRuleList *list) {
+        ruleList = list;
+        hasRuleResult = YES;
+        loadWhenReady();
+    });
+    DGSessionRestore(^{
+        restored = YES;
+        loadWhenReady();
+    });
 }
 void DGSessionCapture(void (^completion)(void)){
  if(!NSThread.isMainThread){dispatch_async(dispatch_get_main_queue(),^{DGSessionCapture(completion);});return;}NSUInteger epoch=DGSessionEpoch;
@@ -66,4 +120,4 @@ void DGSessionRestore(void (^completion)(void)){
   dispatch_group_notify(group,dispatch_get_main_queue(),^{if(epoch!=DGSessionEpoch)return;[WKWebsiteDataStore.defaultDataStore.httpCookieStore getAllCookies:^(NSArray<NSHTTPCookie *> *stored){if(epoch!=DGSessionEpoch)return;DGFinishRestore(epoch,DGHasSession(stored));}];});
  }];
 }
-void DGSessionForget(void){++DGSessionEpoch;DGRestoreInFlight=NO;DGRestoreComplete=YES;DGMayHaveSession=NO;NSArray *callbacks=DGRestoreWaiters().copy;[DGRestoreWaiters()removeAllObjects];dispatch_async(dispatch_get_main_queue(),^{for(void (^callback)(void) in callbacks)callback();});DGClearInboxCache();SecItemDelete((__bridge CFDictionaryRef)DGKey());}
+void DGSessionForget(void){++DGSessionEpoch;DGRestoreInFlight=NO;DGRestoreComplete=YES;DGMayHaveSession=NO;DGClearAccountPreview();NSArray *callbacks=DGRestoreWaiters().copy;[DGRestoreWaiters()removeAllObjects];dispatch_async(dispatch_get_main_queue(),^{for(void (^callback)(void) in callbacks)callback();});DGClearInboxCache();SecItemDelete((__bridge CFDictionaryRef)DGKey());}

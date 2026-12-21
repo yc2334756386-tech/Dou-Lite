@@ -41,12 +41,6 @@ NSString *DGUserAgent(void) {
         _web.userInteractionEnabled = NO;
         [_web setAllMediaPlaybackSuspended:YES completionHandler:nil];
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(applicationActive) name:UIApplicationDidBecomeActiveNotification object:nil];
-        NSString *rules = @"[{\"trigger\":{\"url-filter\":\".*\",\"resource-type\":[\"media\"]},\"action\":{\"type\":\"block\"}}]";
-        __weak DGBridge *weakSelf = self;
-        [WKContentRuleListStore.defaultStore compileContentRuleListForIdentifier:@"douglass-signer-media-v2" encodedContentRuleList:rules completionHandler:^(WKContentRuleList *list, NSError *error) {
-            DGBridge *strongSelf = weakSelf;
-            if (strongSelf && list) [strongSelf->_web.configuration.userContentController addContentRuleList:list];
-        }];
     }
     return self;
 }
@@ -81,7 +75,11 @@ NSString *DGUserAgent(void) {
     [self flush:@"登录状态已更新，请刷新重试"];
     _ready = NO; _failure = nil;
     NSUInteger generation = _generation;
-    DGSessionRestore(^{if(generation!=self->_generation)return;DGSessionPrepare(self->_web,YES,^{if(generation==self->_generation)[self->_web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"https://www.douyin.com/jingxuan"] cachePolicy:NSURLRequestUseProtocolCachePolicy timeoutInterval:25]];});});
+    DGSessionPrepare(_web, YES, ^{
+        if (generation != self->_generation) return;
+        NSURL *url = [NSURL URLWithString:@"https://www.douyin.com/jingxuan"];
+        [self->_web loadRequest:[NSURLRequest requestWithURL:url cachePolicy:NSURLRequestUseProtocolCachePolicy timeoutInterval:25]];
+    });
     __weak DGBridge *weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 28 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         DGBridge *self = weakSelf;
@@ -135,8 +133,8 @@ NSString *DGUserAgent(void) {
         DGBridge *self=weak;if(!self||token!=self->_profileToken)return;
         const auto state=douglass::assessAccount(!error,[result[@"loggedIn"]boolValue],String(result[@"uid"]),[result[@"authenticationExpired"]boolValue],DGSessionMayBeSignedIn(),static_cast<unsigned>(attempt));
         if(state==douglass::AccountState::authenticated){DGDiagnostic(@"session.profile",@"state=authenticated");[self finishProfile:result error:nil];return;}
-        if(state==douglass::AccountState::expired){DGDiagnostic(@"session.profile",@"state=expired");[self finishProfile:@{@"loggedIn":@NO,@"authConfirmed":@YES} error:nil];return;}
-        if(state==douglass::AccountState::signedOut){DGDiagnostic(@"session.profile",@"state=signed_out");NSMutableDictionary *confirmed=[result mutableCopy];confirmed[@"authConfirmed"]=@YES;[self finishProfile:confirmed error:nil];return;}
+        if(state==douglass::AccountState::expired){DGClearAccountPreview();DGDiagnostic(@"session.profile",@"state=expired");[self finishProfile:@{@"loggedIn":@NO,@"authConfirmed":@YES} error:nil];return;}
+        if(state==douglass::AccountState::signedOut){DGClearAccountPreview();DGDiagnostic(@"session.profile",@"state=signed_out");NSMutableDictionary *confirmed=[result mutableCopy];confirmed[@"authConfirmed"]=@YES;[self finishProfile:confirmed error:nil];return;}
         DGDiagnostic(@"session.profile",[NSString stringWithFormat:@"state=unconfirmed attempt=%lu",(unsigned long)attempt]);
         if(attempt<2){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)((attempt+1)*NSEC_PER_SEC)),dispatch_get_main_queue(),^{DGBridge *self=weak;if(!self||token!=self->_profileToken)return;DGSessionRestore(^{DGBridge *self=weak;if(self&&token==self->_profileToken)[self lookupProfile:token attempt:attempt+1];});});}
         else [self finishProfile:nil error:@"账号状态暂未确认，请稍后重试或打开安全验证"];

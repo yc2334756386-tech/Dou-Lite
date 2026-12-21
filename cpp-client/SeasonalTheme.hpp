@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 namespace douglass {
@@ -7,6 +8,11 @@ namespace douglass {
 // December 1 through December 25, 2026 in Asia/Shanghai.
 inline constexpr std::int64_t ChristmasStart = 1796054400;
 inline constexpr std::int64_t ChristmasEnd = 1798214400;
+inline constexpr std::size_t ThemeImageByteLimit = 5 * 1024 * 1024;
+
+inline constexpr bool canAppendThemeImageBytes(std::size_t received, std::size_t incoming) {
+    return received <= ThemeImageByteLimit && incoming <= ThemeImageByteLimit - received;
+}
 
 enum class ThemeKind { Default, Christmas, Spring, Custom };
 

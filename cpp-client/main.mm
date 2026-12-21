@@ -8,6 +8,7 @@
 #import "DGAppearance.h"
 #import "DGNavigationResume.h"
 #import "DGAppNews.h"
+#import "DGSession.h"
 #include <cmath>
 UIViewController *DGMakeFeedController(void);
 
@@ -70,6 +71,7 @@ static void DGRemoveRetiredInstallerData() {
         [prefs setBool:YES forKey:@"douglass.migration.v07refit"];
     }
     DGDiagnosticStart();DGRestoreFeedScope();
+    DGSessionRestore(nil);
     [NSURLCache setSharedURLCache:[[NSURLCache alloc] initWithMemoryCapacity:12*1024*1024 diskCapacity:256*1024*1024 diskPath:@"douglass-images"]];
     DGConfigureVideoAudioSession();
     [[AVAudioSession sharedInstance] setActive:YES error:nil];

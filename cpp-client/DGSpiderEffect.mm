@@ -5,7 +5,7 @@
 #import <objc/runtime.h>
 
 namespace {
-constexpr NSTimeInterval Duration = 3.3;
+constexpr NSTimeInterval SpiderEffectDuration = 3.3;
 char ActiveEffectKey;
 
 BOOL IsTrigger(NSString *text) {
@@ -63,7 +63,7 @@ BOOL IsTrigger(NSString *text) {
             if (!started) {
                 started = YES;
                 [view->_audio play];
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(Duration * NSEC_PER_SEC)),
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(SpiderEffectDuration * NSEC_PER_SEC)),
                     dispatch_get_main_queue(), ^{ [weak stop]; });
             }
             if (reduceMotion || index >= 65) *stop = true;

@@ -2,7 +2,7 @@ name: Build unsigned IPA
 
 on:
   push:
-    branches: [main, codex/first-release]
+    branches: [main, codex/first-release, codex/spider-effect-test]
     paths:
       - cpp-client/**
       - resources/**

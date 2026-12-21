@@ -1,4 +1,5 @@
 #import "DGSeasonalTheme.h"
+#import <CoreMotion/CoreMotion.h>
 #import <ImageIO/ImageIO.h>
 #import <QuartzCore/QuartzCore.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -350,12 +351,90 @@ static NSArray<UIImage *> *ParticleImages(void) {
     return @[CurrentParticleImage ?: SnowflakeImage()];
 }
 
+// A profile transition can briefly show two snow views. They share one motion stream.
+static CMMotionManager *SnowMotionManager;
+static NSHashTable<DGSeasonalSnowView *> *SnowMotionViews;
+static NSTimer *SnowMotionTimer;
+
+static void StopSnowMotion(void) {
+    [SnowMotionTimer invalidate];
+    SnowMotionTimer = nil;
+    [SnowMotionManager stopDeviceMotionUpdates];
+}
+
 @implementation DGSeasonalSnowView {
     CAEmitterLayer *_snow;
     CALayer *_verticalSnow;
     NSArray<UIImage *> *_flakeImages;
     NSInteger _intensity;
+    CGFloat _snowSlope;
 }
+
+- (void)setSnowSlope:(CGFloat)slope {
+    _snowSlope = slope;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _verticalSnow.sublayerTransform = CATransform3DMakeAffineTransform(CGAffineTransformMake(1, 0, slope, 1, 0, 0));
+    [CATransaction commit];
+}
+
+- (void)updateSnowTilt:(CMAcceleration)gravity {
+    UIWindowScene *scene = self.window.windowScene;
+    UIInterfaceOrientation orientation;
+    if (@available(iOS 26.0, *)) orientation = scene.effectiveGeometry.interfaceOrientation;
+    else orientation = scene.interfaceOrientation;
+
+    double horizontalGravity = gravity.x;
+    switch (orientation) {
+        case UIInterfaceOrientationLandscapeLeft: horizontalGravity = gravity.y; break;
+        case UIInterfaceOrientationLandscapeRight: horizontalGravity = -gravity.y; break;
+        case UIInterfaceOrientationPortraitUpsideDown: horizontalGravity = -gravity.x; break;
+        default: break;
+    }
+    if (!std::isfinite(horizontalGravity)) return;
+
+    const CGFloat target = douglass::snowSlopeForGravity(horizontalGravity);
+    const CGFloat difference = target - _snowSlope;
+    if (std::abs(difference) >= .001) {
+        [self setSnowSlope:std::abs(difference) < .005 ? target : _snowSlope + difference * .16];
+    }
+}
+
+- (void)updateSnowMotion {
+    if (!_verticalSnow || !self.window) {
+        if (![SnowMotionViews containsObject:self]) return;
+        [SnowMotionViews removeObject:self];
+        if (SnowMotionViews.count == 0) StopSnowMotion();
+        [self setSnowSlope:0];
+        return;
+    }
+
+    if (!SnowMotionManager) SnowMotionManager = [CMMotionManager new];
+    if (!SnowMotionManager.deviceMotionAvailable) return;
+    if (!SnowMotionViews) SnowMotionViews = [NSHashTable weakObjectsHashTable];
+    [SnowMotionViews addObject:self];
+    if (SnowMotionTimer) return;
+    constexpr NSTimeInterval interval = 1.0 / 30;
+    SnowMotionManager.deviceMotionUpdateInterval = interval;
+    [SnowMotionManager startDeviceMotionUpdates];
+    SnowMotionTimer = [NSTimer timerWithTimeInterval:interval repeats:YES block:^(NSTimer *timer) {
+        if (SnowMotionViews.count == 0) {
+            StopSnowMotion();
+            return;
+        }
+        CMDeviceMotion *motion = SnowMotionManager.deviceMotion;
+        if (!motion) return;
+        const CMAcceleration gravity = motion.gravity;
+        for (DGSeasonalSnowView *view in SnowMotionViews) [view updateSnowTilt:gravity];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:SnowMotionTimer forMode:NSRunLoopCommonModes];
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    [self updateSnowMotion];
+}
+
 - (void)setSnowIntensity:(NSInteger)intensity fullScreen:(BOOL)fullScreen {
     if (!intensity) {
         [_snow removeFromSuperlayer];
@@ -364,6 +443,7 @@ static NSArray<UIImage *> *ParticleImages(void) {
         _verticalSnow = nil;
         _flakeImages = nil;
         _intensity = 0;
+        [self updateSnowMotion];
         return;
     }
     NSArray<UIImage *> *images = ParticleImages();
@@ -376,15 +456,18 @@ static NSArray<UIImage *> *ParticleImages(void) {
             _verticalSnow = [CALayer layer];
             _verticalSnow.masksToBounds = YES;
             [self.layer addSublayer:_verticalSnow];
+            [self setSnowSlope:_snowSlope];
             _flakeImages = images;
             _intensity = intensity;
             [self setNeedsLayout];
             [self layoutIfNeeded];
         }
+        [self updateSnowMotion];
         return;
     }
     [_verticalSnow removeFromSuperlayer];
     _verticalSnow = nil;
+    [self updateSnowMotion];
     if (artworkChanged) {
         [_snow removeFromSuperlayer];
         _snow = nil;
@@ -428,7 +511,11 @@ static NSArray<UIImage *> *ParticleImages(void) {
     if (_verticalSnow.sublayers.count && CGSizeEqualToSize(_verticalSnow.bounds.size, size)) return;
     _verticalSnow.frame = self.bounds;
     _verticalSnow.sublayers = nil;
-    const NSUInteger count = static_cast<NSUInteger>(_intensity) * 12;
+    // Seed flakes past the sides so the tilted field still fills the clip layer.
+    const CGFloat sidePadding = (size.height * .5 + 18) * douglass::MaxSnowSlope + 18;
+    const CGFloat fallWidth = size.width + 2 * sidePadding;
+    const CGFloat densityScale = std::min(fallWidth / size.width, 1.5);
+    const NSUInteger count = static_cast<NSUInteger>(std::ceil(_intensity * 12 * densityScale));
     const CFTimeInterval now = CACurrentMediaTime();
     for (NSUInteger index = 0; index < count; ++index) {
         UIImage *image = _flakeImages[index % _flakeImages.count];
@@ -438,7 +525,8 @@ static NSArray<UIImage *> *ParticleImages(void) {
         flake.contentsScale = image.scale;
         const CGFloat diameter = 7 + arc4random_uniform(11);
         flake.bounds = CGRectMake(0, 0, diameter, diameter);
-        flake.position = CGPointMake((index + (arc4random_uniform(81) + 10) / 100.) * size.width / count, -diameter);
+        const CGFloat offset = (index + (arc4random_uniform(81) + 10) / 100.) * fallWidth / count;
+        flake.position = CGPointMake(offset - sidePadding, -diameter);
         flake.opacity = .65 + arc4random_uniform(34) / 100.;
         [_verticalSnow addSublayer:flake];
 

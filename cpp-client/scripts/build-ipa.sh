@@ -117,6 +117,7 @@ info={
   'NSPhotoLibraryAddUsageDescription':'保存你选择的视频、图集和评论图片到相册',
   'NSPhotoLibraryUsageDescription':'选择要随评论或私信发送的照片、GIF 和视频',
   'NSCameraUsageDescription':'在私信中拍摄要发送的照片',
+  'NSMotionUsageDescription':'让个人主页和信息页的飘落方向随设备轻微倾斜',
   'CFBundleVersion':sys.argv[3],
   'LSRequiresIPhoneOS':True,
   'CADisableMinimumFrameDurationOnPhone':True,

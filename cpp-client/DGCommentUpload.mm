@@ -213,7 +213,11 @@ void DGUploadCommentPhotos(NSArray<DGCommentPhoto *> *photos,DGBridge *bridge,DG
         return;
     }
     [bridge request:@"commentUploadAuth" parameters:@{} completion:^(NSDictionary *auth,NSString *error){
-        if(error){completion(nil,error);return;}
+        if(error){
+            NSDictionary *status=[auth[@"verificationRequired"] boolValue]?@{@"verificationRequired":@YES}:nil;
+            completion(status,error);
+            return;
+        }
         for(NSString *field in @[@"accessKey",@"secretKey",@"sessionToken",@"serviceID",@"uid"]){
             if(!Field(auth[field]).length){completion(nil,@"平台未返回评论图片上传凭证");return;}
         }

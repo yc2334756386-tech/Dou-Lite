@@ -933,7 +933,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     else if(_mode==DGExploreMusic){[self seedKnownMusicWorks];[self updateMusicHeader];if([self.music[@"contextWork"]isKindOfClass:NSDictionary.class])[self resolveMusicIdentifier];else{[self loadMusicDetail];[self loadPage];}}
     else [self loadPage];
 }
-- (void)viewDidAppear:(BOOL)animated{[super viewDidAppear:animated];if(_mode==DGExploreProfile){_profileOnScreen=YES;[self updateProfileSeasonalDecorations];}if(_mode==DGExploreSearch&&!_searchFlow.showingResults())[self resumeDiscovery];DGSaveNavigationResume(self.view.window);[self locateIfNeeded];if(_libraryQuery.length&&_page.hasMore())[self loadPage];__weak DGExplore *weak=self;dispatch_async(dispatch_get_main_queue(),^{DGAfterAnimations(^{DGExplore *view=weak;if(view&&view->_workCountsChanged&&view.navigationController.topViewController==view){view->_workCountsChanged=NO;[view reloadList];}});});}
+- (void)viewDidAppear:(BOOL)animated{[super viewDidAppear:animated];if(_mode==DGExploreSearch&&!_searchFlow.showingResults())[self resumeDiscovery];DGSaveNavigationResume(self.view.window);[self locateIfNeeded];if(_libraryQuery.length&&_page.hasMore())[self loadPage];__weak DGExplore *weak=self;dispatch_async(dispatch_get_main_queue(),^{DGAfterAnimations(^{DGExplore *view=weak;if(view&&view->_workCountsChanged&&view.navigationController.topViewController==view){view->_workCountsChanged=NO;[view reloadList];}});});}
 - (void)stopProfileSnow {
     [_profileSnow setSnowIntensity:0 fullScreen:YES];
     [_profileSnow removeFromSuperview];
@@ -952,7 +952,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
     const BOOL animate=_profileOnScreen&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&!UIAccessibilityIsReduceMotionEnabled();
     const NSInteger intensity=animate?theme.snow:0;
     if(!intensity){[self stopProfileSnow];return;}
-    UIView *host = self.navigationController.view ?: self.view;
+    UIView *host = self.view;
     if(!_profileSnow){
         _profileSnow = [DGSeasonalSnowView new];
         _profileSnow.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -1391,6 +1391,10 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 }
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    if(_mode==DGExploreProfile){
+        _profileOnScreen=YES;
+        [self updateProfileSeasonalDecorations];
+    }
     if(_libraryQuery.length)[self updateLibraryProgress];
     [self.navigationController setNavigationBarHidden:_mode==DGExploreSearch animated:animated];
     [self layoutProfileInsets];
@@ -1470,8 +1474,6 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
 }
 - (void)viewWillDisappear:(BOOL)animated {
  [super viewWillDisappear:animated];
- _profileOnScreen=NO;
- [self stopProfileSnow];
  [self cancelAvatarSnap];
  [self finishAvatarOpening];
  if(animated)[self animateProfileBackground:NO];
@@ -1483,7 +1485,14 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
   self->_table.transform=CGAffineTransformMakeScale(.975,.975);
  } completion:^(id<UIViewControllerTransitionCoordinatorContext> context){if(context.isCancelled&&self->_zoomPlayer==entering)self->_table.transform=CGAffineTransformIdentity;}];
 }
-- (void)viewDidDisappear:(BOOL)animated{[super viewDidDisappear:animated];if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive)DGMusicStopOwned(self);}
+- (void)viewDidDisappear:(BOOL)animated{
+ [super viewDidDisappear:animated];
+ if(_mode==DGExploreProfile){
+  _profileOnScreen=NO;
+  [self stopProfileSnow];
+ }
+ if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive)DGMusicStopOwned(self);
+}
 - (void)dealloc{[NSNotificationCenter.defaultCenter removeObserver:self];}
 - (void)didReceiveMemoryWarning{
  [super didReceiveMemoryWarning];[_history purge];_listIndex.clear();_indexChanges.reset();_filteredWorks=nil;

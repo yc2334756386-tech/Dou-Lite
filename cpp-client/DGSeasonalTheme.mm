@@ -379,6 +379,7 @@ static NSArray<UIImage *> *ParticleImages(void) {
             _flakeImages = images;
             _intensity = intensity;
             [self setNeedsLayout];
+            [self layoutIfNeeded];
         }
         return;
     }

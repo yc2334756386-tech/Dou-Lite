@@ -3,6 +3,7 @@
 #import "DGFeedCache.h"
 #import "DGDiagnostics.h"
 #import "DGChatAttachments.h"
+#import "DGSeasonalTheme.h"
 #import "DGSpiderEffect.h"
 #import <QuartzCore/QuartzCore.h>
 @interface DGChatScriptHandler : NSObject <WKScriptMessageHandler>
@@ -198,6 +199,7 @@
  NSUInteger _openFailures,_retryRevision;
  CFTimeInterval _snapshotAt;
  BOOL _pollPaused;
+ DGSeasonalSnowView *_messageSnow;
 }
 - (void)viewDidLoad{
  _scope=[DGCurrentFeedScope() copy];
@@ -223,12 +225,37 @@
  if(_rows.count)_empty.text=@"";
  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateUnreadIndicators) name:@"DGInboxUnreadChanged" object:nil];
  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(inboxPreferencesChanged) name:@"DGInboxPreferencesChanged" object:nil];[self updateUnreadIndicators];
+ if(!self.embedded){
+  NSNotificationCenter *notifications=NSNotificationCenter.defaultCenter;
+  [notifications addObserver:self selector:@selector(updateMessageSnow) name:DGSeasonalThemeChanged object:nil];
+  [notifications addObserver:self selector:@selector(updateMessageSnow) name:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
+  [notifications addObserver:self selector:@selector(updateMessageSnow) name:UIApplicationDidBecomeActiveNotification object:nil];
+  [notifications addObserver:self selector:@selector(stopMessageSnow) name:UIApplicationWillResignActiveNotification object:nil];
+ }
+}
+- (void)stopMessageSnow {
+ [_messageSnow setSnowIntensity:0 fullScreen:YES];
+}
+- (void)updateMessageSnow {
+ if(self.embedded)return;
+ const BOOL animate=_visible&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&!UIAccessibilityIsReduceMotionEnabled();
+ const NSInteger intensity=animate?DGCurrentSeasonalTheme().snow:0;
+ if(intensity&&!_messageSnow){
+  _messageSnow=[[DGSeasonalSnowView alloc] initWithFrame:self.view.bounds];
+  _messageSnow.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+  _messageSnow.userInteractionEnabled=NO;
+  _messageSnow.accessibilityElementsHidden=YES;
+  [self.view addSubview:_messageSnow];
+ }
+ [_messageSnow setSnowIntensity:intensity fullScreen:YES];
 }
 - (NSString *)cacheKey{return self.conversation?[@"thread:" stringByAppendingString:Text(String(self.conversation[@"id"]))]:@"conversations";}
 - (void)noticeCategory:(UIButton *)button{UIViewController *page=DGMakeNoticesGroup(self.bridge,button.tag?0:4);if(self.navigate)self.navigate(page);else[self.navigationController pushViewController:page animated:YES];}
 - (void)setChannelVisible:(BOOL)visible{
  if(_visible==visible)return;
- _visible=visible;if(!self.embedded){[_timer invalidate];_timer=nil;}
+ _visible=visible;
+ [self updateMessageSnow];
+ if(!self.embedded){[_timer invalidate];_timer=nil;}
  if(!visible){[self updateSyncStatus];return;}
  [self updateUnreadIndicators];
  if(self.embedded){

@@ -903,7 +903,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     douglass::CursorPage _page;
     NSUInteger _duplicateCommentPages;
     BOOL _canRescanAfterPosting,_commentPrefetchQueued;
-    BOOL _loading,_failed,_remembered;CGPoint _savedOffset;
+    BOOL _loading,_failed,_remembered,_commentVerificationRequired;CGPoint _savedOffset;
     BOOL _previewOpen,_previewReturning,_previewUserMoved;NSMutableDictionary *_previewUpdates;douglass::ReadingPosition _previewPosition;
     BOOL _mediaLayoutDirty,_mediaLayoutScheduled,_updatingMediaLayout;
     CFTimeInterval _replyRevealUntil;
@@ -1296,7 +1296,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     if(_loadingEmojis)return;
     _loadingEmojis=YES;
     __weak DGComments *weak=self;
-    [_bridge request:@"emoji" parameters:@{} completion:^(NSDictionary *result,NSString *error){
+    [_bridge request:@"emoji" parameters:@{@"_quietVerification":@YES} completion:^(NSDictionary *result,NSString *error){
         DGComments *panel=weak;
         if(!panel)return;
         panel->_loadingEmojis=NO;
@@ -1578,7 +1578,9 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
             if(!panel)return;
             if(error||![scope isEqualToString:DGCurrentFeedScope()]){
                 [panel finishCommentSend];
-                DGToast(panel,error?:@"账号已切换，请重新发送");
+                if(![panel showCommentVerification:result message:@"本次评论未发送，草稿仍在输入框。请在抖音完成验证，再回来手动发送。"]){
+                    DGToast(panel,error?:@"账号已切换，请重新发送");
+                }
                 return;
             }
             [panel publishComment:text parent:parent target:target images:Array(result[@"images"])];
@@ -1593,6 +1595,29 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     _commentPhoto.enabled=_photoDrafts.count<9;
     _commentInput.editable=YES;
 }
+- (void)openOfficialCommentWork {
+    NSString *workType=self.photoWork?@"note":@"video";
+    BOOL validID=_workID.length&&[_workID rangeOfString:@"^[0-9]{8,24}$" options:NSRegularExpressionSearch].location!=NSNotFound;
+    NSString *url=validID?[NSString stringWithFormat:@"https://www.douyin.com/%@/%@",workType,_workID]:@"https://www.douyin.com/";
+    __weak DGComments *weak=self;
+    [UIApplication.sharedApplication openURL:[NSURL URLWithString:url] options:@{} completionHandler:^(BOOL opened){
+        if(!opened)DGToast(weak,@"无法打开抖音，请打开官方抖音 App 完成验证");
+    }];
+}
+- (BOOL)showCommentVerification:(NSDictionary *)result message:(NSString *)message {
+    if(![result[@"verificationRequired"] boolValue])return NO;
+    UIViewController *host=self.parentViewController;
+    if(!self.viewIfLoaded.window||!host||host.presentedViewController)return YES;
+    [self suspendComposerInput];
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"抖音要求安全验证" message:message preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"返回评论" style:UIAlertActionStyleCancel handler:nil]];
+    __weak DGComments *weak=self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"去抖音验证" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+        [weak openOfficialCommentWork];
+    }]];
+    [host presentViewController:alert animated:YES completion:nil];
+    return YES;
+}
 - (void)publishComment:(NSString *)text parent:(NSString *)parent target:(NSString *)target images:(NSArray *)images {
     NSMutableDictionary *parameters=[@{@"id":_workID,@"parent":parent,@"target":target,@"text":text} mutableCopy];
     if(images.count)parameters[@"images"]=images;
@@ -1601,6 +1626,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
         DGComments *panel=weak;
         if(!panel)return;
         [panel finishCommentSend];
+        if([panel showCommentVerification:result message:@"本次评论未发送，草稿仍在输入框。请在抖音完成验证，再回来手动发送。"])return;
         auto rows=DGNativeComments(result);
         if(error||!rows||rows->empty()){DGToast(panel,error?:@"平台未返回评论，请刷新核对");return;}
         NSString *identifier=Text(rows->front().id);
@@ -1693,6 +1719,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
         DGComments *panel=weak;
         if(!panel)return;
         [panel->_pendingDeletes removeObject:identifier];
+        if([panel showCommentVerification:result message:@"请在抖音完成验证，再回来重试删除。"])return;
         if(error||![result[@"ok"] boolValue]){DGToast(panel,error?:@"平台未确认删除");return;}
         [panel->_rowHeights removeObjectForKey:identifier];
         [panel->_localLikes removeObjectForKey:identifier];
@@ -1734,7 +1761,9 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
         if(success){
             if(!panel->_localLikes)panel->_localLikes=[NSMutableDictionary dictionary];
             panel->_localLikes[identifier]=@[@(likes),@(selected)];
-        }else DGToast(panel,error?:@"平台未确认评论点赞");
+        }else if(![panel showCommentVerification:result message:@"请在抖音完成验证，再回来重试点赞。"]){
+            DGToast(panel,error?:@"平台未确认评论点赞");
+        }
         for(DGCommentCell *cell in panel->_table.visibleCells)
             if([cell isKindOfClass:DGCommentCell.class]&&[cell.commentID isEqualToString:identifier])
                 [cell showLikes:likes liked:selected enabled:YES];
@@ -1747,7 +1776,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     _handle.frame=CGRectMake((width-50)/2,8,50,5); _titleLabel.frame=CGRectMake(68,24,MAX(0,width-136),30);
     _handleHit.frame=CGRectMake((width-140)/2,0,140,26);
     _modeLabel.frame=CGRectMake(20,35,40,18); _closeBackground.frame=CGRectMake(MAX(0,width-54),26,32,32); _close.frame=_closeBackground.bounds;
-    CGFloat header=_parent.length?77:111;_sort.frame=CGRectMake(18,68,130,30);_sortHint.frame=CGRectMake(160,73,MAX(0,width-178),20);
+    CGFloat header=_parent.length&&!_commentVerificationRequired?77:111;_sort.frame=CGRectMake(18,68,130,30);_sortHint.frame=CGRectMake(160,73,MAX(0,width-178),20);
     _webRead.frame=CGRectMake(152,68,MIN(132,MAX(0,width-168)),30);
     _separator.frame=CGRectMake(20,header-4,MAX(0,width-40),.5);
     const CGFloat composerY=CGRectGetMinY(_composer.frame);
@@ -2101,6 +2130,7 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     }];
 }
 - (void)readOfficialComments {
+    if(_commentVerificationRequired){[self openOfficialCommentWork];return;}
     if(_loading||_previewOpen||self.parentViewController.presentedViewController||
        [_workID rangeOfString:@"^[0-9]{8,24}$" options:NSRegularExpressionSearch].location==NSNotFound)return;
     __weak DGComments *weak=self;
@@ -2118,14 +2148,23 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     [_loadSpinner stopAnimating];
     DGLogCommentMotion(result,_parent.length>0);
 
-        if(error) {self->_loading=NO; self->_failed=YES; if(self->_comments.empty())self->_empty.text=error;
+        if(error) {
+            _loading=NO;
+            _failed=YES;
+            if(_comments.empty())_empty.text=error;
+            _commentVerificationRequired=[result[@"verificationRequired"] boolValue];
             const BOOL missing=[@[@"missing_rows",@"unreadable_rows"] containsObject:result[@"commentStage"]?:@""];
-            if(missing&&!self->_parent.length&&self->_comments.empty()){
-                self->_webRead.hidden=NO;
-                self->_sortHint.hidden=YES;
-            }
-            [self->_footer setTitle:@"加载失败，轻点重试" forState:UIControlStateNormal]; self->_footer.enabled=YES;[self advanceFocus];return; }
+            _webRead.hidden=!_commentVerificationRequired&&!(missing&&!_parent.length&&_comments.empty());
+            _sortHint.hidden=_sort.hidden||!_webRead.hidden;
+            [_webRead setTitle:_commentVerificationRequired?@"去抖音验证":@"从官网读取评论" forState:UIControlStateNormal];
+            [self.view setNeedsLayout];
+            [self updateCommentFooter];
+            [self advanceFocus];
+            return;
+        }
          self->_failed=NO;
+         _commentVerificationRequired=NO;
+         [self.view setNeedsLayout];
          self->_webRead.hidden=YES;
          self->_sortHint.hidden=self->_sort.hidden;
          NSIndexPath *anchor=self->_table.indexPathsForVisibleRows.firstObject;NSString *anchorID=anchor&&anchor.section<(NSInteger)self->_comments.size()?Text(self->_comments[anchor.section].id):@"";CGFloat anchorOffset=anchor?self->_table.contentOffset.y-CGRectGetMinY([self->_table rectForRowAtIndexPath:anchor]):0;
@@ -2341,7 +2380,13 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
  auto thread=_replyStates.find(key);if(thread==_replyStates.end())return;
  DGReplyState &state=thread->second; state.loading=false;
         DGLogCommentMotion(result,YES);
-        if(error) {state.failed=true;[self reloadThread:identifier];DGToast(self,error);[self advanceFocus];return;}
+        if(error) {
+            state.failed=true;
+            [self reloadThread:identifier];
+            if(![self showCommentVerification:result message:@"请在抖音完成验证，再回来重试加载回复。"])DGToast(self,error);
+            [self advanceFocus];
+            return;
+        }
         state.loaded=true;
         const auto first=DGAppendCommentPage(state.items,result);
         NSIndexPath *anchor=_table.indexPathsForVisibleRows.firstObject;

@@ -67,7 +67,6 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     DGImage *_accountImage;UIActivityIndicatorView *_accountSpinner;
     UIImageView *_seasonalBadge;
     DGSeasonalSnowView *_seasonalSnow;
-    BOOL _seasonalSnowFullScreen;
     __weak UINavigationController *_anchoredPage;
     BOOL _anchoredPageReturning;
     UILabel *_state,*_subtitle;
@@ -410,11 +409,10 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   _seasonalSnow=[[DGSeasonalSnowView alloc] initWithFrame:self.view.bounds];
   _seasonalSnow.userInteractionEnabled=NO;
   _seasonalSnow.accessibilityElementsHidden=YES;
-  [self.view insertSubview:_seasonalSnow belowSubview:_bar];
  }
- if(_seasonalSnow&&_seasonalSnowFullScreen!=_showingMessages){
-  _seasonalSnowFullScreen=_showingMessages;
-  if(_showingMessages)[self.view bringSubviewToFront:_seasonalSnow];
+ if(intensity){
+  UIView *messages=_showingMessages?_messageChannel.viewIfLoaded:nil;
+  if(messages.superview==self.view)[self.view insertSubview:_seasonalSnow aboveSubview:messages];
   else [self.view insertSubview:_seasonalSnow belowSubview:_bar];
  }
  [_seasonalSnow setSnowIntensity:intensity fullScreen:_showingMessages];
@@ -1715,7 +1713,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  for(DGFeedCell *cell in _collection.visibleCells)[cell active:NO];
  _collection.hidden=YES;_empty.hidden=YES;_account.hidden=YES;_search.hidden=YES;
  [self prepareMessageChannel];
- [self addChildViewController:_messageChannel];[self.view insertSubview:_messageChannel.view belowSubview:(_seasonalSnow?:_bar)];[_messageChannel didMoveToParentViewController:self];DGSetEmbeddedMessagesVisible(_messageChannel,YES);
+ [self addChildViewController:_messageChannel];[self.view insertSubview:_messageChannel.view belowSubview:_bar];[_messageChannel didMoveToParentViewController:self];DGSetEmbeddedMessagesVisible(_messageChannel,YES);
  _messageRefreshGlass=DGGlassCard(20);UIButton *refresh=Symbol(@"arrow.clockwise",self,@selector(refreshMessages));refresh.accessibilityLabel=@"刷新信息";refresh.frame=CGRectMake(0,0,40,40);[_messageRefreshGlass.contentView addSubview:refresh];[self.view addSubview:_messageRefreshGlass];[self syncCleanScreen];
  [self.view setNeedsLayout];
 }

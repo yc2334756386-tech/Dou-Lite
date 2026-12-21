@@ -212,8 +212,14 @@ NSString *DGUserAgent(void) {
                     if(!message)self->_readFlights.completed(String(operation));
                     if(rawWorks&&!message)DGIndexMusicWorks(Array(native[@"items"]));
                     if(raw||[operation isEqualToString:@"searchUsers"]||[operation isEqualToString:@"suggest"])DGDiagnostic([operation isEqualToString:@"danmaku"]?@"danmaku.bridge":@"search.bridge",[NSString stringWithFormat:@"operation=%@ queue_ms=%.1f web_ms=%.1f native_ms=%.1f rows=%lu success=%d",operation,(sent-started)*1000,(received-sent)*1000,(CACurrentMediaTime()-received)*1000,(unsigned long)DGCommentRowCount(native),!message]);
+                    const BOOL verificationRequired=[native[@"verificationRequired"] boolValue];
+                    const BOOL commentOperation=[@[@"comments",@"replies",@"commentPublish",@"commentUploadAuth",@"commentDelete",@"commentDigg"] containsObject:operation];
+                    const BOOL quietVerification=[parameters[@"_quietVerification"] boolValue];
+                    if(verificationRequired&&(commentOperation||quietVerification))message=@"抖音要求安全验证，请在抖音完成后重试";
                     deliver(native,message);
-                    if([native[@"verificationRequired"]boolValue]&&![operation isEqualToString:@"suggest"]&&![parameters[@"_backgroundSearch"] boolValue])dispatch_async(dispatch_get_main_queue(),^{DGOpenVerification(self,operation,parameters);});
+                    if(verificationRequired && !commentOperation && !quietVerification &&
+                       ![operation isEqualToString:@"suggest"]&&![parameters[@"_backgroundSearch"] boolValue])
+                        dispatch_async(dispatch_get_main_queue(),^{DGOpenVerification(self,operation,parameters);});
                     if(!message&&[operation isEqualToString:@"profile"]&&[native[@"loggedIn"]boolValue])DGSessionCapture(nil);
                 });
             }];

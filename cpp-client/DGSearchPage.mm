@@ -45,6 +45,17 @@ const unobscured = element => {
     return top && element.contains(top);
 };
 const textIn = editor => (editor.value ?? editor.innerText ?? '').trim();
+const revealCommentBox = async () => {
+    for (let attempt = 0; attempt < 3 && onWork(); ++attempt) {
+        const editor = commentBox();
+        if (editor) reveal(editor, 'center', 'center');
+        await new Promise(resolve => setTimeout(resolve, 120));
+        if (!onWork()) return null;
+        const current = commentBox();
+        if (current && unobscured(current)) return current;
+    }
+    return null;
+};
 const commentSendButton = editor => {
     for (let group = editor.parentElement, depth = 0; group && depth < 5; group = group.parentElement, ++depth) {
         if ([...group.querySelectorAll(editorSelector)].filter(visible).length !== 1) return null;
@@ -77,12 +88,18 @@ for (let attempt = 0; attempt < 40 && onWork(); ++attempt) {
     const editor = commentBox();
     if (editor) {
         reveal(editor, 'center', 'center');
-        if (!draft || !unobscured(editor) || textIn(editor)) return 'located';
+        if (!unobscured(editor)) {
+            return await revealCommentBox() ? 'located' : 'missing';
+        }
+        if (!draft || textIn(editor)) return 'located';
         editor.focus({preventScroll: true});
         if (document.activeElement !== editor) return 'located';
         document.execCommand('insertText', false, draft);
-        editor.blur();
-        return textIn(editor) === draft.trim() ? 'filled' : 'located';
+        // The page can collapse the composer on blur or move it when the keyboard opens.
+        await new Promise(resolve => setTimeout(resolve, 180));
+        const current = await revealCommentBox();
+        if (!current) return 'missing';
+        return textIn(current) === draft.trim() ? 'filled' : 'located';
     }
     if (!opened) {
         const composerPrompts = [...document.querySelectorAll(
@@ -155,7 +172,8 @@ NSString *OfficialCommentScript(const char *operation) {
 @end
 @implementation DGSearchPage{
  WKWebView *_web;UIView *_tools;UILabel *_hint;UIButton *_import,*_reload;UIActivityIndicatorView *_spinner;BOOL _reading,_musicFallback;CFTimeInterval _webOpened,_navigationStarted;
- BOOL _officialPageLoaded,_officialPageVisible,_findingCommentEditor;
+ UIButton *_locateCommentButton;
+ BOOL _officialPageLoaded,_officialPageVisible,_findingCommentEditor,_didLocateCommentEditor;
  NSUInteger _officialNavigationRevision;
 }
 - (void)viewDidLoad{
@@ -214,6 +232,12 @@ NSString *OfficialCommentScript(const char *operation) {
  _hint.textColor=UIColor.secondaryLabelColor;
  _hint.text=@"正在打开作品网页，草稿已保留。";
  [self.view addSubview:_hint];
+ _locateCommentButton=[UIButton buttonWithType:UIButtonTypeSystem];
+ [_locateCommentButton setTitle:@"定位评论框" forState:UIControlStateNormal];
+ _locateCommentButton.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+ [_locateCommentButton addTarget:self action:@selector(relocateOfficialCommentEditor) forControlEvents:UIControlEventTouchUpInside];
+ _locateCommentButton.enabled=NO;
+ [self.view addSubview:_locateCommentButton];
  __weak DGSearchPage *weak=self;
  DGSessionRestore(^{[weak loadSearch];});
 }
@@ -226,11 +250,20 @@ NSString *OfficialCommentScript(const char *operation) {
  return [NSString stringWithFormat:@"/%@/%@",self.commentPhoto?@"note":@"video",self.commentWorkID];
 }
 - (void)locateOfficialCommentEditor {
+ if(_didLocateCommentEditor)return;
+ [self locateOfficialCommentEditorForUser:NO];
+}
+- (void)relocateOfficialCommentEditor {
+ [self locateOfficialCommentEditorForUser:YES];
+}
+- (void)locateOfficialCommentEditorForUser:(BOOL)requested {
  if(!_officialPageVisible||!_officialPageLoaded||_findingCommentEditor)return;
  _findingCommentEditor=YES;
+ _didLocateCommentEditor=YES;
+ _locateCommentButton.enabled=NO;
  const NSUInteger revision=_officialNavigationRevision;
- NSString *draft=self.fillCommentDraft?(self.commentDraft?:@""):@"";
- const BOOL sendDraft=self.sendCommentDraft;
+ NSString *draft=!requested&&self.fillCommentDraft?(self.commentDraft?:@""):@"";
+ const BOOL sendDraft=!requested&&self.sendCommentDraft;
  self.fillCommentDraft=NO;
  self.sendCommentDraft=NO;
  NSDictionary *arguments=@{@"workPath":[self commentWorkPath],@"draft":draft};
@@ -239,21 +272,27 @@ NSString *OfficialCommentScript(const char *operation) {
      inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld completionHandler:^(id value,NSError *error){
   DGSearchPage *page=weak;
   if(!page||page->_officialNavigationRevision!=revision)return;
-  page->_findingCommentEditor=NO;
-  page->_officialPageLoaded=NO;
-  if(!page->_officialPageVisible)return;
+  if(!page->_officialPageVisible){
+   page->_findingCommentEditor=NO;
+   page->_locateCommentButton.enabled=YES;
+   return;
+  }
   NSString *outcome=error?@"script_error":[value isKindOfClass:NSString.class]?value:@"unknown";
   DGDiagnostic(@"comments.web_composer",outcome);
   if(!error&&[value isEqual:@"filled"]&&sendDraft){
    [page sendOfficialCommentWithArguments:arguments revision:revision];
-  }else if(!error&&[value isEqual:@"filled"]){
+   return;
+  }
+  page->_findingCommentEditor=NO;
+  page->_locateCommentButton.enabled=YES;
+  if(!error&&[value isEqual:@"filled"]){
    page->_hint.text=@"草稿已填好。请先核对评论是否已发布，再决定是否发送。";
   }else if(!error&&[value isEqual:@"located"]){
    page->_hint.text=@"已定位评论框。请核对评论内容，点网页里的发送后按提示验证。";
   }else if(!error&&[value isEqual:@"comments"]){
    page->_hint.text=@"已定位评论区。请在网页评论框发送，再按抖音提示验证。";
   }else{
-   page->_hint.text=@"请在作品网页找到评论框，点发送后按抖音提示验证。";
+   page->_hint.text=@"暂未找到可见的评论框，草稿已保留。";
   }
  }];
 }
@@ -262,18 +301,23 @@ NSString *OfficialCommentScript(const char *operation) {
  [_web callAsyncJavaScript:OfficialCommentScript(SendOfficialComment) arguments:arguments
      inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld completionHandler:^(id value,NSError *error){
   DGSearchPage *page=weak;
-  if(!page||page->_officialNavigationRevision!=revision||!page->_officialPageVisible)return;
+  if(!page||page->_officialNavigationRevision!=revision)return;
+  page->_findingCommentEditor=NO;
+  page->_locateCommentButton.enabled=YES;
+  if(!page->_officialPageVisible)return;
   const BOOL clicked=!error&&[value isKindOfClass:NSNumber.class]&&[value boolValue];
   DGDiagnostic(@"comments.web_send",clicked?@"clicked":error?@"script_error":@"button_unavailable");
   page->_hint.text=clicked?@"已点击网页发送。请按抖音提示验证，或查看评论是否已发布。":
-      @"草稿已填好。请点网页里的发送，再按抖音提示验证。";
+      @"请定位评论框，核对评论后按网页提示操作。";
  }];
 }
 - (void)viewDidLayoutSubviews{
  [super viewDidLayoutSubviews];CGRect b=self.view.bounds;CGFloat top=self.view.safeAreaInsets.top,bottom=self.view.safeAreaInsets.bottom,tools=94;
  if(self.officialCommentVerification){
   const CGFloat hintHeight=44;
-  _hint.frame=CGRectMake(12,top,MAX(0,b.size.width-24),hintHeight);
+  const CGFloat buttonWidth=94;
+  _hint.frame=CGRectMake(12,top,MAX(0,b.size.width-buttonWidth-24),hintHeight);
+  _locateCommentButton.frame=CGRectMake(MAX(12,b.size.width-buttonWidth-8),top,buttonWidth,hintHeight);
   _web.frame=CGRectMake(0,top+hintHeight,b.size.width,MAX(0,b.size.height-top-hintHeight-bottom));
   return;
  }
@@ -347,6 +391,8 @@ NSString *OfficialCommentScript(const char *operation) {
   ++_officialNavigationRevision;
   _officialPageLoaded=NO;
   _findingCommentEditor=NO;
+  _didLocateCommentEditor=NO;
+  _locateCommentButton.enabled=NO;
  }
  _navigationStarted=CACurrentMediaTime();
  DGDiagnostic(@"search.web_start",[NSString stringWithFormat:@"prepare_ms=%.1f",(_navigationStarted-_webOpened)*1000]);

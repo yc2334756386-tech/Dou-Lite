@@ -4,7 +4,7 @@
 
 <p align="center">项目原名 DouGlass，现已更名为 Dou Lite。</p>
 
-<p align="center">在 iPhone 和 iPad 上刷视频、同屏读评论，也能搜回以前收藏的作品。</p>
+<p align="center">在 iPhone 和 iPad 上刷视频，主打极简流畅的第三方抖音客户端。</p>
 
 <p align="center"><a href="https://github.com/yc2334756386-tech/Dou-Lite/releases/download/v0.23.9/DouGlass-0.23.9-unsigned.ipa"><strong>下载 0.23.9 未签名 IPA</strong></a> · <a href="https://yuyunapi.online/downloads/v0.23.9/DouGlass-0.23.9-unsigned.ipa">镜像下载</a> · <a href="https://github.com/yc2334756386-tech/Dou-Lite/releases/tag/v0.23.9">发行说明与校验文件</a> · <a href="CHANGELOG.md">完整更新日志</a> · <a href="PRIVACY.md">隐私说明</a></p>
 

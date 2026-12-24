@@ -1,0 +1,26 @@
+name: Check Swift interop
+on:
+  push:
+    branches: [codex/swift-typecheck]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: macos-26-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile Swift and check the generated interface
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios18.0 -sdk "$sdk" \
+            -module-name DouLiteSwift -swift-version 5 -parse-as-library -O -whole-module-optimization \
+            -import-objc-header cpp-client/DGSwiftInterop.h \
+            -emit-objc-header -emit-objc-header-path "$RUNNER_TEMP/DouLiteSwift-Swift.h" \
+            -emit-object cpp-client/*.swift -o "$RUNNER_TEMP/DouLiteSwift.o"
+          for source in DGSwiftInterop DGAppearance; do
+            xcrun --sdk iphoneos clang++ -std=c++20 -fobjc-arc -fmodules -fsyntax-only \
+              -target arm64-apple-ios18.0 -isysroot "$sdk" -I"$RUNNER_TEMP" "cpp-client/$source.mm"
+          done

@@ -10,7 +10,7 @@
 #import <UIKit/UIGestureRecognizerSubclass.h>
 #import "DGAmbient.h"
 #import "DGTimeline.h"
-#import "DGDanmaku.h"
+#import "DouLiteSwift-Swift.h"
 #import "DGImageMotion.h"
 #import "DGAppNews.h"
 #include "InteractionState.hpp"
@@ -377,7 +377,7 @@ static void SaveDanmakuReceipt(NSString *identifier,BOOL own){
  __weak DGFeedCell *geometryCell=self;
  _playerLayer.presentationSizeChanged=^{[geometryCell applyVideoGravityAnimated:NO];};
  _photos=[UIScrollView new];_photos.pagingEnabled=YES;_photos.panGestureRecognizer.maximumNumberOfTouches=1;_photos.scrollsToTop=NO;_photos.clipsToBounds=YES;_photos.directionalLockEnabled=YES;_photos.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;_photos.alwaysBounceVertical=NO;_photos.showsHorizontalScrollIndicator=NO;_photos.delegate=self;[self.contentView addSubview:_photos];_photoBrowse=[UIImageView new];_photoBrowse.contentMode=UIViewContentModeScaleAspectFit;_photoBrowse.clipsToBounds=YES;_photoBrowse.hidden=YES;[self.contentView addSubview:_photoBrowse];_photoNavigator=[DGPhotoNavigator new];__weak DGFeedCell *photoCell=self;_photoNavigator.onThumbnailReady=^(UIImage *image){DGFeedCell *cell=photoCell;if(cell&&cell->_photoNavigator.browsing&&cell->_photoIndex>=0&&cell->_photoIndex<(NSInteger)cell->_images.count&&!cell->_images[cell->_photoIndex].image)cell->_photoBrowse.image=image;};_photoNavigator.onSelect=^(NSInteger index){DGFeedCell *self=photoCell;if(!self)return;[UIView performWithoutAnimation:^{[self->_photos.layer removeAnimationForKey:@"bounds"];[self->_photos setContentOffset:CGPointMake(index*self->_photos.bounds.size.width,0) animated:NO];[self loadPhotos];}];if(self->_photoNavigator.browsing)[self refreshPhotoBrowse];};_photoNavigator.onBrowsingChanged=^(BOOL browsing){DGFeedCell *self=photoCell;if(!self)return;if(browsing)[self refreshPhotoBrowse];self->_photoBrowse.hidden=!browsing;self->_photos.hidden=browsing||!self->_work.photo();if(!browsing)self->_photoBrowse.image=nil;[self setNeedsLayout];DGAnimate(.18,^{[self layoutIfNeeded];},nil);};[self.contentView addSubview:_photoNavigator];
- _danmaku=[DGDanmakuOverlay new];__weak DGDanmakuOverlay *contrastOverlay=_danmaku;__weak DGAmbient *contrastAmbient=_ambient;_danmaku.samplingChanged=^(BOOL enabled){[contrastAmbient adaptive:enabled];};_ambient.contrastReady=^(UIImage *white,UIImage *black){[contrastOverlay whiteMask:white blackMask:black];};_danmaku.clipsToBounds=YES;_danmakuTap=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(copyDanmaku:)];_danmakuTap.delegate=self;[_danmaku addGestureRecognizer:_danmakuTap];_danmakuViewport=[UIView new];
+ _danmaku=[[DGDanmakuOverlay alloc] initWithFrame:CGRectZero];__weak DGDanmakuOverlay *contrastOverlay=_danmaku;__weak DGAmbient *contrastAmbient=_ambient;_danmaku.samplingChanged=^(BOOL enabled){[contrastAmbient adaptive:enabled];};_ambient.contrastReady=^(UIImage *white,UIImage *black){[contrastOverlay whiteMask:white blackMask:black];};_danmaku.clipsToBounds=YES;_danmakuTap=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(copyDanmaku:)];_danmakuTap.delegate=self;[_danmaku addGestureRecognizer:_danmakuTap];_danmakuViewport=[UIView new];
  _danmakuViewport.clipsToBounds=YES;
  [_danmakuViewport addSubview:_danmaku];
  _captionDim=[UIView new];
@@ -2045,7 +2045,7 @@ static void SaveDanmakuReceipt(NSString *identifier,BOOL own){
  if(_danmaku.hidden||area<=0)return;
  double font=[NSUserDefaults.standardUserDefaults doubleForKey:@"douglass.danmaku.size"];
  if(font<12||font>28)font=14;
- DGDanmakuLabel *label=[DGDanmakuLabel new];
+ DGDanmakuLabel *label=[[DGDanmakuLabel alloc] initWithFrame:CGRectZero];
  label.own=own;
  label.ownIdentifier=own?identifier:nil;
  label.plain=row[@"text"];

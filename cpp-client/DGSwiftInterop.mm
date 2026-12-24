@@ -4,6 +4,7 @@
 #import "DGDiagnostics.h"
 #import "DGFeedCache.h"
 #import "DGNavigationResume.h"
+#import "DGPreferences.h"
 #import "DouLiteSwift-Swift.h"
 
 UIViewController *DGMakeFeedController(void);
@@ -85,6 +86,40 @@ void DGSwiftStopAppNews(void) {
 
 void DGSwiftSaveNavigationResume(UIWindow *window) {
     DGSaveNavigationResume(window);
+}
+
+void DGSwiftApplyDisplayLinkRate(CADisplayLink *link, UIView *view) {
+    DGApplyDisplayLinkRate(link, view);
+}
+
+NSString *DGSwiftWebUserAgent(void) {
+    return DGUserAgent();
+}
+
+NSAttributedString *DGRichText(NSString *plain, NSArray *emoticons, UIFont *font, UIColor *color) {
+    return [DGSwiftRichText render:plain emoticons:emoticons font:font color:color];
+}
+
+NSString *const DGCleanShortcutKey = @"douglass.clean.shortcut";
+NSString *const DGCommentMaterialKey = @"douglass.comments.material";
+NSString *const DGPlaybackControlsGlassKey = @"douglass.playback.controlsGlass";
+NSString *const DGCommentRGBKey = @"douglass.comments.rgb";
+NSString *const DGDanmakuRGBKey = @"douglass.danmaku.rgb";
+
+UIColor *DGColorFromRGB(NSArray *values) {
+    return [DGSwiftPreferences colorFromRGB:values];
+}
+
+NSArray<NSNumber *> *DGCommentRGB(void) {
+    return [DGSwiftPreferences commentRGB];
+}
+
+double DGHoldSpeed(void) {
+    return [DGSwiftPreferences holdSpeed];
+}
+
+void DGRenderDanmaku(UILabel *label, NSString *plain, NSArray *emoticons) {
+    [DGSwiftPreferences renderDanmaku:label plain:plain emoticons:emoticons];
 }
 
 void DGShowFullCaption(UIViewController *host, NSString *text) {

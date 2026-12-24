@@ -26,6 +26,8 @@ void DGSwiftPrepareProjectPrompt(BOOL firstInstall);
 void DGSwiftStartAppNews(UIWindow * _Nullable window);
 void DGSwiftStopAppNews(void);
 void DGSwiftSaveNavigationResume(UIWindow * _Nullable window);
+void DGSwiftApplyDisplayLinkRate(CADisplayLink * _Nullable link, UIView *view);
+NSString *DGSwiftWebUserAgent(void);
 NS_ASSUME_NONNULL_END
 
 #ifdef __cplusplus

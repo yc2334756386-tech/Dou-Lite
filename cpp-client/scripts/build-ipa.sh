@@ -71,13 +71,24 @@ for source in "$CLIENT"/*.cpp; do
   OBJECTS+=("$object")
 done
 OBJCXX_SOURCES=("$CLIENT"/*.mm)
-echo "Translation units: ${#OBJECTS[@]} C++20, ${#OBJCXX_SOURCES[@]} Objective-C++, 0 Swift"
+SWIFT_SOURCES=("$CLIENT"/*.swift)
+SWIFT_MODULE=DouLiteSwift
+SWIFT_OBJECT="$OUTPUT/$SWIFT_MODULE.o"
+SWIFT_LIBRARY="$(xcrun --sdk iphoneos --find swiftc)"
+SWIFT_LIBRARY="$(dirname "$(dirname "$SWIFT_LIBRARY")")/lib/swift/iphoneos"
+echo "Translation units: ${#OBJECTS[@]} Clang objects, ${#OBJCXX_SOURCES[@]} Objective-C++, ${#SWIFT_SOURCES[@]} Swift"
+xcrun --sdk iphoneos swiftc -target arm64-apple-ios18.0 -sdk "$SDK" \
+  -module-name "$SWIFT_MODULE" -swift-version 5 -parse-as-library -O -whole-module-optimization \
+  -import-objc-header "$CLIENT/DGSwiftInterop.h" \
+  -emit-objc-header -emit-objc-header-path "$OUTPUT/$SWIFT_MODULE-Swift.h" \
+  -emit-object "${SWIFT_SOURCES[@]}" -o "$SWIFT_OBJECT"
 xcrun --sdk iphoneos clang++ \
   -std=c++20 -O2 -DNDEBUG -fobjc-arc -fmodules -fvisibility=hidden \
   -Wno-deprecated-declarations -arch arm64 -isysroot "$SDK" \
   -miphoneos-version-min=18.0 -Wl,-dead_strip \
-  -I"$SGPLAYER/include" -I"$SGPLAYER/include/SGPlayer" -I"$SGPLAYER/ffmpeg/include" -I"$TZ_SOURCE" \
-  "${OBJECTS[@]}" "${OBJCXX_SOURCES[@]}" \
+  -I"$OUTPUT" -I"$SGPLAYER/include" -I"$SGPLAYER/include/SGPlayer" -I"$SGPLAYER/ffmpeg/include" -I"$TZ_SOURCE" \
+  "${OBJECTS[@]}" "${OBJCXX_SOURCES[@]}" "$SWIFT_OBJECT" \
+  -L"$SWIFT_LIBRARY" -Wl,-rpath,/usr/lib/swift \
   "$SGPLAYER/libSGPlayer.a" -L"$SGPLAYER/ffmpeg/lib" \
   -lavformat -lavcodec -lavfilter -lswresample -lswscale -lavutil \
   -framework VideoToolbox -framework Metal -framework MetalKit -framework Accelerate -framework CoreFoundation -framework CoreMotion -framework GLKit -liconv -lbz2 \

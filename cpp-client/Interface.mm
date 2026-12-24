@@ -1,5 +1,5 @@
 #import "DGCommon.h"
-#import "DGSearchEntry.h"
+#import "DouLiteSwift-Swift.h"
 #import "DGInboxCache.h"
 #import "DGMedia.h"
 #import "DGFeedCache.h"
@@ -193,7 +193,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     _bar=Glass(27);_bar.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;[self.view addSubview:_bar];_settings=Symbol(@"gearshape",self,@selector(settings));
     _follow=[UIButton buttonWithType:UIButtonTypeSystem];[_follow setTitle:@"关注" forState:UIControlStateNormal];_follow.titleLabel.font=[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];[_follow addTarget:self action:@selector(followFeed) forControlEvents:UIControlEventTouchUpInside];[_follow addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(followList:)]];
     _recommend=[UIButton buttonWithType:UIButtonTypeSystem];[_recommend setTitle:@"推荐" forState:UIControlStateNormal];_recommend.titleLabel.font=[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];[_recommend addTarget:self action:@selector(recommend) forControlEvents:UIControlEventTouchUpInside];
-    _search=[DGSearchEntry new];_search.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
+    _search=[[DGSearchEntry alloc] initWithFrame:CGRectZero];_search.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
     [_search setCompact:YES animated:NO];
     [_search.icon addTarget:self action:@selector(search) forControlEvents:UIControlEventTouchUpInside];
     _messages=Symbol(@"bubble.left.and.bubble.right",self,@selector(messages));_account=Symbol(@"person.crop.circle",self,@selector(account));_account.tintColor=UIColor.whiteColor;

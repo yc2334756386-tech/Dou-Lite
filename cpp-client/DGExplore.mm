@@ -13,7 +13,7 @@
 #import "DGWorkDetails.h"
 #import "DGAnimation.h"
 #import "DGFeedCache.h"
-#import "DGSearchEntry.h"
+#import "DouLiteSwift-Swift.h"
 
 UIViewController *DGMakeFollowing(DGBridge *, NSString *, NSString *);
 
@@ -1800,7 +1800,7 @@ typedef NS_ENUM(NSInteger,DGExploreMode){DGExploreProfile,DGExploreSearch,DGExpl
             _name.textColor=_stats.textColor=UIColor.whiteColor;
             _tabs=[[UISegmentedControl alloc] initWithItems:_own?@[@"作品",@"喜欢",@"收藏",@"收藏音乐"]:@[@"作品",@"喜欢"]];_tabs.apportionsSegmentWidthsByContent=YES;_tabs.selectedSegmentIndex=0;
             [_tabs addTarget:self action:@selector(tabChanged) forControlEvents:UIControlEventValueChanged];[_header addSubview:_tabs];
-            _libraryEntry=[DGSearchEntry new];
+            _libraryEntry=[[DGSearchEntry alloc] initWithFrame:CGRectZero];
             _libraryEntry.field.placeholder=@"搜索作品文案或话题";
             _libraryEntry.field.delegate=self;
             [_libraryEntry.field addTarget:self action:@selector(libraryEntryChanged) forControlEvents:UIControlEventEditingChanged];

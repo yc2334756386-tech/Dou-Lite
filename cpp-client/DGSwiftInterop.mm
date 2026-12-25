@@ -3,8 +3,10 @@
 #import "DGAppNews.h"
 #import "DGDiagnostics.h"
 #import "DGFeedCache.h"
+#import "DGMedia.h"
 #import "DGNavigationResume.h"
 #import "DGPreferences.h"
+#import "DGSpiderEffect.h"
 #import "DouLiteSwift-Swift.h"
 
 UIViewController *DGMakeFeedController(void);
@@ -161,6 +163,54 @@ float DGSwiftRelativeProgress(float initial, CGFloat displacement, CGFloat width
 
 NSString *DGSwiftWebUserAgent(void) {
     return DGUserAgent();
+}
+
+CGFloat DGSwiftFeedNotificationTop(UIViewController *host) {
+    return DGFeedNotificationTop(host);
+}
+
+void DGSwiftHaptic(void) {
+    DGHaptic();
+}
+
+void DGPlaySpiderEffect(UIView *source, NSString *text) {
+    [DGSpiderEffectView playFrom:source text:text];
+}
+
+void DGToast(UIViewController *host, NSString *message) {
+    [DGSwiftToast show:message from:host];
+}
+
+void DGSaveURL(UIViewController *host, NSString *url, BOOL video) {
+    [DGSwiftStorage saveURL:url from:host video:video];
+}
+
+void DGSaveImage(UIViewController *host, UIImage *image) {
+    [DGSwiftStorage saveImage:image from:host];
+}
+
+void DGSaveAudioDirect(UIViewController *host, NSString *url, NSString *name) {
+    [DGSwiftStorage saveAudioDirect:url from:host];
+}
+
+void DGSaveAudio(UIViewController *host, NSString *url, NSString *name) {
+    [DGSwiftStorage confirmAudio:url from:host name:name];
+}
+
+void DGConfirmTextCopy(UIViewController *host, NSString *text, NSString *title, NSString *success) {
+    [DGSwiftStorage confirmTextCopy:text from:host title:title success:success];
+}
+
+void DGConfirmCopy(UIViewController *host, NSString *text) {
+    DGConfirmTextCopy(host, text, @"复制作品文案？", @"文案已复制");
+}
+
+void DGConfirmAvatarSave(UIViewController *host, NSString *url) {
+    [DGSwiftStorage confirmImageSave:url from:host avatar:YES];
+}
+
+void DGConfirmImageSave(UIViewController *host, NSString *url) {
+    [DGSwiftStorage confirmImageSave:url from:host avatar:NO];
 }
 
 NSAttributedString *DGRichText(NSString *plain, NSArray *emoticons, UIFont *font, UIColor *color) {

@@ -31,6 +31,8 @@ void DGSwiftApplyDisplayLinkRate(CADisplayLink * _Nullable link, UIView *view);
 UIView *DGSwiftMakeTimelineThumb(void);
 float DGSwiftRelativeProgress(float initial, CGFloat displacement, CGFloat width, float minimum, float maximum);
 NSString *DGSwiftWebUserAgent(void);
+CGFloat DGSwiftFeedNotificationTop(UIViewController *host);
+void DGSwiftHaptic(void);
 NS_ASSUME_NONNULL_END
 
 #ifdef __cplusplus

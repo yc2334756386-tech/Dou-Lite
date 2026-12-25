@@ -9,6 +9,58 @@
 
 UIViewController *DGMakeFeedController(void);
 
+CGFloat DGAppearanceLevel(NSString *key, CGFloat fallback) {
+    return [DGSwiftAppearance levelForKey:key fallback:fallback];
+}
+
+UIUserInterfaceStyle DGPreferredStyle(void) {
+    return [DGSwiftAppearance preferredStyle];
+}
+
+UIColor *DGSurfaceColor(BOOL card, CGFloat alpha) {
+    return [DGSwiftAppearance surfaceColorForCard:card alpha:alpha];
+}
+
+UIColor *DGPageBackground(void) {
+    return DGSurfaceColor(NO, 1);
+}
+
+UIColor *DGCardBackground(void) {
+    return DGSurfaceColor(YES, 1);
+}
+
+UIColor *DGCommentBackground(void) {
+    return [DGSwiftAppearance commentColor];
+}
+
+UIColor *DGSelectedControlBackground(void) {
+    return [DGSwiftAppearance selectedControlColor];
+}
+
+void DGStyleSurface(UIView *view, BOOL card, CGFloat alpha) {
+    [DGSwiftAppearance styleSurface:view card:card alpha:alpha];
+}
+
+void DGUnstyleSurface(UIView *view) {
+    [DGSwiftAppearance unstyleSurface:view];
+}
+
+void DGStyleGlass(UIVisualEffectView *view, BOOL card) {
+    [DGSwiftAppearance styleGlass:view card:card];
+}
+
+void DGUnstyleGlass(UIVisualEffectView *view) {
+    [DGSwiftAppearance unstyleGlass:view];
+}
+
+void DGApplyAppearance(void) {
+    [DGSwiftAppearance apply];
+}
+
+UIViewController *DGMakeAppearanceSettings(NSDictionary *profile, DGBridge *bridge) {
+    return [DGAppearanceSettings makeWithProfile:profile bridge:bridge];
+}
+
 UIUserInterfaceStyle DGSwiftPreferredStyle(void) {
     return DGPreferredStyle();
 }
@@ -90,6 +142,21 @@ void DGSwiftSaveNavigationResume(UIWindow *window) {
 
 void DGSwiftApplyDisplayLinkRate(CADisplayLink *link, UIView *view) {
     DGApplyDisplayLinkRate(link, view);
+}
+
+UIView *DGSwiftMakeTimelineThumb(void) {
+    if (@available(iOS 26.0, *)) {
+        UIGlassEffect *glass = [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
+        glass.tintColor = [UIColor colorWithWhite:1 alpha:0.45];
+        return [[UIVisualEffectView alloc] initWithEffect:glass];
+    }
+    UIView *thumb = [UIView new];
+    thumb.backgroundColor = UIColor.whiteColor;
+    return thumb;
+}
+
+float DGSwiftRelativeProgress(float initial, CGFloat displacement, CGFloat width, float minimum, float maximum) {
+    return douglass::relativeProgress(initial, displacement, width, minimum, maximum);
 }
 
 NSString *DGSwiftWebUserAgent(void) {

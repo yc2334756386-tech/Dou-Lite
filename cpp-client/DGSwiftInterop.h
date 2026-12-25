@@ -1,6 +1,7 @@
 #pragma once
 #import <UIKit/UIKit.h>
 #import "DGBridge.h"
+#import "DGVideoPlayer.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -27,6 +28,8 @@ void DGSwiftStartAppNews(UIWindow * _Nullable window);
 void DGSwiftStopAppNews(void);
 void DGSwiftSaveNavigationResume(UIWindow * _Nullable window);
 void DGSwiftApplyDisplayLinkRate(CADisplayLink * _Nullable link, UIView *view);
+UIView *DGSwiftMakeTimelineThumb(void);
+float DGSwiftRelativeProgress(float initial, CGFloat displacement, CGFloat width, float minimum, float maximum);
 NSString *DGSwiftWebUserAgent(void);
 NS_ASSUME_NONNULL_END
 

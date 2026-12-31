@@ -20,7 +20,7 @@ void DGCacheConsume(NSString *identifier);
 NSURL *DGCacheLocalVideo(NSString *identifier);
 NSURL *DGListCacheLocalVideo(NSString *identifier, NSString *source);
 extern NSNotificationName const DGListVideoCached;
-void DGListCachePrefetch(NSArray<NSDictionary *> *upcoming, NSArray<NSString *> *retained);
+void DGListCachePrefetch(NSArray<NSDictionary *> *works, BOOL enableTransfers, BOOL prefetchRecommendation);
 void DGCacheSetIdle(BOOL idle);
 
 void DGCacheCancelPrefetch(void);

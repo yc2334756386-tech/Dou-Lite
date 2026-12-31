@@ -177,9 +177,9 @@ void DGSuspendPrerolls(void){
 }
 void DGDeferPrerolls(void){DGPrewarmAllowed=NO;}
 static NSString *PlayerURL(const Work &work){
- if(work.originalQualityRequested)return Text(work.play);
  NSString *identifier=Text(work.id);
- NSURL *file=DGListCacheLocalVideo(identifier,Text(work.play))?:DGCacheLocalVideo(identifier)?:DGPlaybackResumeLocalVideo(identifier);
+ NSURL *file=DGListCacheLocalVideo(identifier,Text(work.play));
+ if(!file&&!work.originalQualityRequested)file=DGCacheLocalVideo(identifier)?:DGPlaybackResumeLocalVideo(identifier);
  return file.absoluteString?:Text(work.play);
 }
 static NSString *PoolKey(const Work &work,NSString *url){return [NSString stringWithFormat:@"%@|%@",Text(work.id),url];}
@@ -217,7 +217,7 @@ static DGPrepared *Obtain(const Work &work,bool exclusive=false){
  if(DGDiagnosticEnabled())DGDiagnostic(@"playback.prepare",[NSString stringWithFormat:@"reuse=%d source=%@ ready=%d warmed=%d pool=%lu",reused,prepared.sourceKind,prepared.player.status==AVPlayerItemStatusReadyToPlay,prepared.warmed,(unsigned long)ResourcePolicy.counts().total]);
  return prepared;
 }
-void DGWarmWorks(const std::vector<Work>&works,NSInteger index,BOOL listPlayback){
+void DGWarmWorks(const std::vector<Work>&works,NSInteger index){
  if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||index<0||index>=(NSInteger)works.size())return;
  if(NSProcessInfo.processInfo.lowPowerModeEnabled){
   DGDeferPrerolls();
@@ -225,15 +225,14 @@ void DGWarmWorks(const std::vector<Work>&works,NSInteger index,BOOL listPlayback
   return;
  }
  DGPrewarmAllowed=YES;
+ const auto window=douglass::PlaybackWindow::around(index,works.size());
  std::vector<std::string> nearby;
- nearby.reserve(3);
- const NSInteger first=listPlayback?index:MAX(0,index-1);
- const NSInteger last=MIN((NSInteger)works.size()-1,index+(listPlayback?2:1));
- for(NSInteger row=first;row<=last;++row)nearby.push_back(works[row].id);
+ nearby.reserve(window.end-window.first);
+ for(auto row=window.first;row<window.end;++row)nearby.push_back(works[row].id);
  ReleaseResources(ResourcePolicy.retainWindow(nearby));
- for(NSInteger row=index+1;row<=last;++row){
+ for(auto row=static_cast<std::size_t>(index)+1;row<window.end;++row){
   const Work &work=works[row];
-  if(work.photo()||(listPlayback&&work.isLive)||work.play.empty())continue;
+  if(work.photo()||work.isLive||work.play.empty())continue;
   DGPrepared *prepared=Obtain(work);
   [prepared requestWarm];
   if(!prepared.warmed)break;

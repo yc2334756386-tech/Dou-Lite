@@ -34,6 +34,10 @@ void VideoCacheBudget::reset() {
     sizes_.clear();
     used_ = 0;
 }
+std::uint64_t VideoCacheBudget::sizeOf(const std::string &identifier) const noexcept {
+    const auto entry = sizes_.find(identifier);
+    return entry == sizes_.end() ? 0 : entry->second;
+}
 bool VideoCacheBudget::canFit(std::uint64_t bytes) const noexcept {
     return bytes > 0 && bytes <= fileLimit && bytes <= diskLimit - used_;
 }

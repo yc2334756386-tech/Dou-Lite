@@ -24,6 +24,11 @@ jobs:
         run: |
           xcrun swiftc -swift-version 5 cpp-client/DGAccountProfile.swift cpp-client/tests/AccountProfileTests.swift -o "$RUNNER_TEMP/dou-lite-account-tests"
           "$RUNNER_TEMP/dou-lite-account-tests"
+      - name: Test playback cache window
+        shell: bash
+        run: |
+          xcrun clang++ -std=c++20 -I cpp-client cpp-client/PlaybackResources.cpp cpp-client/tests/PlaybackWindowTests.cpp -o "$RUNNER_TEMP/dou-lite-cache-tests"
+          "$RUNNER_TEMP/dou-lite-cache-tests"
       - name: Restore FFmpeg build
         uses: actions/cache/restore@v4
         id: ffmpeg

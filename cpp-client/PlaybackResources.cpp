@@ -4,6 +4,12 @@
 #include <utility>
 
 namespace douglass {
+PlaybackWindow PlaybackWindow::around(std::size_t center, std::size_t count) noexcept {
+    if (center >= count) return {};
+    return {center >= previous ? center - previous : 0,
+            center + 1 + std::min(upcoming, count - center - 1)};
+}
+
 bool PreparedPlaybackState::acquire() noexcept {
     if(retired_||leases_==std::numeric_limits<std::size_t>::max())return false;
     ++leases_;

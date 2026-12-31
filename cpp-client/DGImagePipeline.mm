@@ -124,6 +124,7 @@ DGDecodedImage *DGDecodeDraftImage(NSData *data,NSUInteger pixels,BOOL animated)
         lowPriority:(BOOL)lowPriority completion:(void (^)(DGDecodedImage *))completion;
 - (void)cancel:(uint64_t)ticket;
 - (DGDecodedImage *)cached:(NSString *)key;
+- (void)retainWorkPhotoPosters:(NSArray<NSString *> *)urls;
 - (void)purge;
 @end
 
@@ -133,6 +134,8 @@ DGDecodedImage *DGDecodeDraftImage(NSData *data,NSUInteger pixels,BOOL animated)
     NSMutableDictionary<NSNumber *,DGImageJob *> *_jobs;
     NSMutableDictionary<NSNumber *,id> *_callbacks;
     NSMutableDictionary<NSString *,DGDecodedImage *> *_cache;
+    NSMutableDictionary<NSString *,DGDecodedImage *> *_workPosters;
+    NSSet<NSString *> *_workPosterKeys;
     NSURLSession *_session;
     NSOperationQueue *_decodeQueue;
     uint64_t _requested,_joined,_cancelled,_failed,_hits,_cacheEpoch;
@@ -141,6 +144,7 @@ DGDecodedImage *DGDecodeDraftImage(NSData *data,NSUInteger pixels,BOOL animated)
 - (instancetype)init {
     if((self=[super init])){
         _jobs=[NSMutableDictionary dictionary];_callbacks=[NSMutableDictionary dictionary];_cache=[NSMutableDictionary dictionary];
+        _workPosters=[NSMutableDictionary dictionary];
         _decodeQueue=[NSOperationQueue new];
         _decodeQueue.name=@"com.douglass.image-decode";
         _decodeQueue.maxConcurrentOperationCount=2;
@@ -159,9 +163,21 @@ DGDecodedImage *DGDecodeDraftImage(NSData *data,NSUInteger pixels,BOOL animated)
     return self;
 }
 - (DGDecodedImage *)cached:(NSString *)key {
+    DGDecodedImage *poster=_workPosters[key];
+    if(poster){++_hits;return poster;}
     if(!_cacheBudget.touch(String(key)))return nil;
     ++_hits;
     return _cache[key];
+}
+- (void)retainWorkPhotoPosters:(NSArray<NSString *> *)urls {
+    NSMutableSet *keys=[NSMutableSet setWithCapacity:urls.count];
+    for(NSString *url in urls){
+        NSString *key=[NSString stringWithFormat:@"%@|480|0",url];
+        [keys addObject:key];
+        if(!_workPosters[key]&&_cache[key])_workPosters[key]=_cache[key];
+    }
+    for(NSString *key in _workPosters.allKeys)if(![keys containsObject:key])[_workPosters removeObjectForKey:key];
+    _workPosterKeys=keys;
 }
 - (void)trace {
     if(!DGDiagnosticEnabled()||CACurrentMediaTime()-_lastTrace<5)return;
@@ -238,6 +254,7 @@ DGDecodedImage *DGDecodeDraftImage(NSData *data,NSUInteger pixels,BOOL animated)
     const auto subscribers=_requests.finish(job.identifier);
     [_jobs removeObjectForKey:@(job.identifier)];
     if(image&&!image.animationDeferred&&job.cacheEpoch==_cacheEpoch&&douglass::cacheDecodedImage(job.pixels,image.cost)){
+        if([_workPosterKeys containsObject:job.key])_workPosters[job.key]=image;
         const auto admission=_cacheBudget.insert(String(job.key),image.cost);
         for(const std::string &key:admission.evicted)[_cache removeObjectForKey:Text(key)];
         if(admission.accepted)_cache[job.key]=image;
@@ -252,7 +269,7 @@ DGDecodedImage *DGDecodeDraftImage(NSData *data,NSUInteger pixels,BOOL animated)
 }
 - (void)purge {
     if(!NSThread.isMainThread){dispatch_async(dispatch_get_main_queue(),^{[self purge];});return;}
-    ++_cacheEpoch;_cacheBudget.clear();[_cache removeAllObjects];
+    ++_cacheEpoch;_cacheBudget.clear();[_cache removeAllObjects];[_workPosters removeAllObjects];
     [self trace];
 }
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task
@@ -316,4 +333,5 @@ void DGCancelImageRequest(uint64_t ticket){
 DGDecodedImage *DGCachedImage(NSString *url,NSUInteger pixels,BOOL animated){
     return [Pipeline() cached:[NSString stringWithFormat:@"%@|%lu|%d",url,(unsigned long)pixels,animated]];
 }
+void DGRetainWorkPhotoPosters(NSArray<NSString *> *urls){[Pipeline() retainWorkPhotoPosters:urls];}
 void DGPurgeDecodedImages(void){[Pipeline() purge];}

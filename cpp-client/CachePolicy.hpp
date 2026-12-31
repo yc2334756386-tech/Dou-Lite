@@ -45,6 +45,7 @@ public:
     void reset();
     bool canFit(std::uint64_t bytes) const noexcept;
     bool contains(const std::string &identifier) const { return sizes_.contains(identifier); }
+    std::uint64_t sizeOf(const std::string &identifier) const noexcept;
     bool insert(std::string identifier, std::uint64_t bytes);
     bool remove(const std::string &identifier);
     std::size_t count() const noexcept { return sizes_.size(); }

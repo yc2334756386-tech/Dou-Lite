@@ -214,6 +214,14 @@ void DGSwiftAfterAnimations(void (^action)(void)) {
     DGAfterAnimations(action);
 }
 
+UIViewController *DGSwiftMakeResumedExplore(DGBridge *bridge, NSDictionary *state) {
+    return DGMakeResumedExplore(bridge, state);
+}
+
+UIViewController *DGSwiftMakeResumedWorkPlayer(DGBridge *bridge, NSDictionary *state) {
+    return DGMakeResumedWorkPlayer(bridge, state);
+}
+
 void DGSwiftInstallRightEdgeBack(UIViewController *owner, UIView *view, BOOL (^canReturn)(void), void (^returnAction)(void)) {
     DGInstallRightEdgeBack(owner, view, canReturn, returnAction);
 }

@@ -41,6 +41,8 @@ NSString *DGSwiftFeedScope(void);
 void DGSwiftConfigurePageTransition(UIViewController *controller);
 BOOL DGSwiftAnimationActive(void);
 void DGSwiftAfterAnimations(void (^action)(void));
+UIViewController * _Nullable DGSwiftMakeResumedExplore(DGBridge *bridge, NSDictionary *state);
+UIViewController * _Nullable DGSwiftMakeResumedWorkPlayer(DGBridge *bridge, NSDictionary *state);
 void DGSwiftInstallRightEdgeBack(UIViewController *owner, UIView *view, BOOL (^canReturn)(void), void (^returnAction)(void));
 BOOL DGSwiftDiagnosticsEnabled(void);
 void DGSwiftReadRecentDiagnosticLog(void (^completion)(NSString *tail));

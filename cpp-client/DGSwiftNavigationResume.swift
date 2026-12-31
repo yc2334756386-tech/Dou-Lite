@@ -95,9 +95,9 @@ public final class DGSwiftNavigationResume: NSObject {
         for state in group {
             switch state["kind"] as? String {
             case "explore":
-                if let page = DGMakeResumedExplore(bridge, state) { pages.append(page) }
+                if let page = DGSwiftMakeResumedExplore(bridge, state) { pages.append(page) }
             case "player":
-                if let page = DGMakeResumedWorkPlayer(bridge, state) { pages.append(page) }
+                if let page = DGSwiftMakeResumedWorkPlayer(bridge, state) { pages.append(page) }
             default:
                 continue
             }

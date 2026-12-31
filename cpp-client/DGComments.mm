@@ -1014,16 +1014,20 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     __weak DGComments *weak=self;
     [self installComposer];
     _table.backgroundView=_empty; [self loadMore];
-    if(DGSessionMayBeSignedIn()){
-        [_bridge request:@"profile" parameters:@{@"_quietVerification":@YES} completion:^(NSDictionary *profile,NSString *error){
-            DGComments *panel=weak;
-            if(!panel||error||![profile[@"loggedIn"] boolValue])return;
-            panel->_viewerUID=Text(String(profile[@"uid"]));
-            panel->_viewerSec=Text(String(profile[@"sec"]));
-            for(UITableViewCell *row in panel->_table.visibleCells)
-                if([row isKindOfClass:DGCommentCell.class])[panel updateDeleteForCell:(DGCommentCell *)row at:[panel->_table indexPathForCell:row]];
-        }];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(accountProfileChanged:) name:DGAccountProfileChanged object:_bridge];
+    [self accountProfileChanged:nil];
+}
+- (void)accountProfileChanged:(NSNotification *)note {
+    NSDictionary *profile=_bridge.accountProfile;
+    NSString *uid=[profile[@"loggedIn"] boolValue]?Text(String(profile[@"uid"])):nil;
+    NSString *sec=uid.length?Text(String(profile[@"sec"])):nil;
+    if(uid==_viewerUID||[uid isEqualToString:_viewerUID]){
+        if(sec==_viewerSec||[sec isEqualToString:_viewerSec])return;
     }
+    _viewerUID=uid;
+    _viewerSec=sec;
+    for(UITableViewCell *row in _table.visibleCells)
+        if([row isKindOfClass:DGCommentCell.class])[self updateDeleteForCell:(DGCommentCell *)row at:[_table indexPathForCell:row]];
 }
 - (void)installComposer {
     _composer=Glass(22);
@@ -1571,8 +1575,31 @@ static void LoadCommentPhotos(NSArray<PHAsset *> *picks,NSUInteger index,NSMutab
     _commentPhoto.enabled=NO;
     _commentInput.editable=NO;
     __weak DGComments *weak=self;
+    NSString *scope=DGCurrentFeedScope();
+    [_bridge request:@"profile" parameters:@{@"_quietVerification":@YES} completion:^(NSDictionary *profile,NSString *error){
+        DGComments *panel=weak;
+        if(!panel)return;
+        if(!panel.viewIfLoaded.window||!panel.parentViewController){
+            [panel finishCommentSend];
+            return;
+        }
+        NSString *message=error;
+        if(!message&&![profile[@"loggedIn"] boolValue])message=[profile[@"authenticationExpired"] boolValue]
+            ? @"抖音登录已失效，请重新登录。评论草稿已保留"
+            : @"请先登录抖音账号";
+        if(!message&&![scope isEqualToString:@"anonymous"]&&![scope isEqualToString:profile[@"uid"]])message=@"账号已切换，请确认后重新发送";
+        if(message){
+            [panel finishCommentSend];
+            DGToast(panel,message);
+            return;
+        }
+        [panel sendConfirmedComment:text parent:parent target:target];
+    }];
+}
+- (void)sendConfirmedComment:(NSString *)text parent:(NSString *)parent target:(NSString *)target {
     if(_photoDrafts.count){
         NSString *scope=DGCurrentFeedScope();
+        __weak DGComments *weak=self;
         DGUploadCommentPhotos(_photoDrafts.copy,_bridge,^(NSDictionary *result,NSString *error){
             DGComments *panel=weak;
             if(!panel)return;

@@ -19,6 +19,11 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - name: Test shared account state
+        shell: bash
+        run: |
+          xcrun swiftc -swift-version 5 cpp-client/DGAccountProfile.swift cpp-client/tests/AccountProfileTests.swift -o "$RUNNER_TEMP/dou-lite-account-tests"
+          "$RUNNER_TEMP/dou-lite-account-tests"
       - name: Restore FFmpeg build
         uses: actions/cache/restore@v4
         id: ffmpeg

@@ -173,6 +173,10 @@ void DGSwiftHaptic(void) {
     DGHaptic();
 }
 
+void DGSwiftSessionDiagnostic(NSString *event, NSString *details) {
+    DGDiagnostic(event, details);
+}
+
 void DGPlaySpiderEffect(UIView *source, NSString *text) {
     [DGSpiderEffectView playFrom:source text:text];
 }

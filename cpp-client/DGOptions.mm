@@ -14,7 +14,6 @@
 @property(nonatomic) BOOL actions;
 @property(nonatomic,copy) void (^saveFrameAction)(void);
 @property(nonatomic,copy) dispatch_block_t loginAction;
-@property(nonatomic,copy) NSDictionary *account;
 - (UIView *)transitionPanel;
 - (CGPoint)transitionOrigin;
 - (BOOL)hasAccount;
@@ -95,17 +94,7 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
 - (void)dealloc{[_refreshStatusTimer invalidate];[NSNotificationCenter.defaultCenter removeObserver:self];}
 - (void)viewDidAppear:(BOOL)animated{
  [super viewDidAppear:animated];if(self.actions)return;
- if(!self.account||DGSessionMayBeSignedIn()!=[self.account[@"loggedIn"] boolValue]){
-  const BOOL wasLoggedIn=[self hasAccount];
-  __weak DGOptions *weak=self;
-  [self.bridge request:@"profile" parameters:@{} completion:^(NSDictionary *profile,NSString *error){
-   DGOptions *options=weak;
-   if(!options||error||!profile)return;
-   options.account=profile;
-   if(wasLoggedIn!=[options hasAccount])
-    [options->_table reloadSections:[NSIndexSet indexSetWithIndex:[options sections].count-2] withRowAnimation:UITableViewRowAnimationNone];
-  }];
- }
+ if(!self.bridge.accountProfile)[self.bridge refreshAccount];
  [_refreshStatusTimer invalidate];__weak DGOptions *weak=self;_refreshStatusTimer=[NSTimer timerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer){[weak refreshRateDetail];}];[NSRunLoop.mainRunLoop addTimer:_refreshStatusTimer forMode:NSRunLoopCommonModes];[self refreshRateDetail];
 }
 - (void)viewWillDisappear:(BOOL)animated{
@@ -117,7 +106,10 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
 }
 - (UIView *)transitionPanel{return _glass;}
 - (BOOL)hasAccount {
- return self.account?[self.account[@"loggedIn"] boolValue]:DGSessionMayBeSignedIn();
+ return [self.bridge.accountProfile[@"loggedIn"] boolValue];
+}
+- (void)accountProfileChanged:(NSNotification *)note {
+ [_table reloadSections:[NSIndexSet indexSetWithIndex:[self sections].count-2] withRowAnimation:UITableViewRowAnimationNone];
 }
 - (CGPoint)transitionOrigin{NSValue *origin=self.work[@"menuOrigin"];return [origin isKindOfClass:NSValue.class]?origin.CGPointValue:CGPointMake(self.view.bounds.size.width-42,self.view.bounds.size.height-100);}
 - (id<UIViewControllerAnimatedTransitioning>)animationControllerForPresentedController:(UIViewController *)presented presentingController:(UIViewController *)presenting sourceController:(UIViewController *)source{DGOptionsAnimator *animation=[DGOptionsAnimator new];animation.presenting=YES;return animation;}
@@ -145,6 +137,7 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
  _table.dataSource=self;
  _table.delegate=self;
  [_glass.contentView addSubview:_table];
+ if(!self.actions)[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(accountProfileChanged:) name:DGAccountProfileChanged object:self.bridge];
  __weak DGOptions *weak=self;
  DGInstallRightEdgeBack(self,_glass.contentView,^BOOL{
   DGOptions *panel=weak;
@@ -166,7 +159,10 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
   @{@"title":@"返回手势",@"rows":@[Switch(@"从右侧滑动返回",@"douglass.navigation.rightBack",@"从右边缘向左滑动，松手后返回",NO)]},
   @{@"title":@"诊断日志",@"rows":@[Switch(@"启用日志",@"douglass.diagnostics",@"记录应用运行、内存和长按变速诊断",NO),Action(@"查看日志",@"logsView",@"在应用内查看最近记录"),Action(@"导出日志",@"logsExport",@"通过系统分享面板保存到文件"),Action(@"清空日志目录",@"logsClear",@"")]}
  ];
- NSDictionary *account=[self hasAccount]?Action(@"退出当前账号",@"logout",@""):Action(@"登录账号",@"login",@"");
+ NSDictionary *account;
+ if(self.bridge.checkingAccount)account=Action(@"正在确认账号",@"accountStatus",@"");
+ else if(!self.bridge.accountProfile)account=Action(@"重新确认账号",@"accountStatus",@"");
+ else account=[self hasAccount]?Action(@"退出当前账号",@"logout",@""):Action(@"登录账号",@"login",@"");
  return [_sections arrayByAddingObjectsFromArray:@[
   @{@"title":@"账号",@"rows":@[account]},
   @{@"title":@"关于",@"rows":@[Action(@"当前版本的更新日志",@"currentChangelog",@""),Action(@"打开 GitHub 项目主页",@"projectPage",@"")]}
@@ -400,7 +396,7 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
  if([action isEqualToString:@"logsExport"]){[self finish:^(UIViewController *host){DGDiagnosticExport(host);}];return;}
  if([action isEqualToString:@"logsClear"]){DGDiagnosticClear(self);return;}
  if([action isEqualToString:@"appearance"]){
-  NSDictionary *profile=self.account;DGBridge *bridge=self.bridge;
+  NSDictionary *profile=self.bridge.accountProfile;DGBridge *bridge=self.bridge;
   [self finish:^(UIViewController *host){
    DGNavigationController *nav=[[DGNavigationController alloc]initWithRootViewController:DGMakeAppearanceSettings(profile,bridge)];
    DGConfigurePageTransition(nav);
@@ -414,14 +410,17 @@ static std::vector<DGWorkAction> DGWorkActions(NSUInteger imageCount, bool selec
   [self finish:^(UIViewController *host){if(login)login();}];
   return;
  }
+ if([action isEqualToString:@"accountStatus"]){
+  if(!self.bridge.checkingAccount)[self.bridge refreshAccount];
+  return;
+ }
  if([action isEqualToString:@"animation"]){[self finish:^(UIViewController *host){DGNavigationController *nav=[[DGNavigationController alloc]initWithRootViewController:DGMakeAnimationSettings()];DGConfigurePageTransition(nav);[host presentViewController:nav animated:YES completion:nil];}];}
  if([action isEqualToString:@"logout"]){DGBridge *bridge=self.bridge;[self finish:^(UIViewController *host){UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"退出当前账号？" message:@"这会清除本机保存的当前登录信息" preferredStyle:UIAlertControllerStyleAlert];[alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];[alert addAction:[UIAlertAction actionWithTitle:@"退出" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action){[bridge signOut:^{DGMusicStop();[NSNotificationCenter.defaultCenter postNotificationName:@"DGAccountChanged" object:nil];}];}]];[host presentViewController:alert animated:YES completion:nil];}];}
 }
 @end
 static UIViewController *DGOptionsController(DGBridge *bridge,NSDictionary *work,BOOL actions){DGOptions *options=[DGOptions new];options.bridge=bridge;options.work=work?:@{};options.actions=actions;options.modalPresentationStyle=UIModalPresentationCustom;options.transitioningDelegate=options;return options;}
-UIViewController *DGMakeOptions(DGBridge *bridge,NSDictionary *work,NSDictionary *account,dispatch_block_t login){
+UIViewController *DGMakeOptions(DGBridge *bridge,NSDictionary *work,dispatch_block_t login){
  DGOptions *options=(DGOptions *)DGOptionsController(bridge,work,NO);
- options.account=account;
  options.loginAction=login;
  return options;
 }

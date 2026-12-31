@@ -33,6 +33,7 @@ float DGSwiftRelativeProgress(float initial, CGFloat displacement, CGFloat width
 NSString *DGSwiftWebUserAgent(void);
 CGFloat DGSwiftFeedNotificationTop(UIViewController *host);
 void DGSwiftHaptic(void);
+void DGSwiftSessionDiagnostic(NSString *event, NSString *details);
 NS_ASSUME_NONNULL_END
 
 #ifdef __cplusplus

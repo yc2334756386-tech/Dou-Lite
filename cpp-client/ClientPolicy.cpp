@@ -64,10 +64,10 @@ double photoScrubPosition(double current,double displacement,double stride,std::
     if(std::isfinite(displacement)&&std::isfinite(stride)&&stride>0)current-=displacement/stride;
     return std::clamp(current,0.,static_cast<double>(count-1));
 }
-AccountState assessAccount(bool requestOK,bool reportedSignedIn,std::string_view uid,bool expired,bool sessionHint,unsigned attempt) noexcept {
+AccountState assessAccount(bool requestOK,bool reportedSignedIn,std::string_view uid,bool expired,bool sessionHint) noexcept {
     if(requestOK&&reportedSignedIn&&!uid.empty()&&uid!="0")return AccountState::authenticated;
     if(expired)return AccountState::expired;
-    if(requestOK&&attempt>=2&&!sessionHint)return AccountState::signedOut;
+    if(requestOK&&!reportedSignedIn&&!sessionHint)return AccountState::signedOut;
     return AccountState::unconfirmed;
 }
 }

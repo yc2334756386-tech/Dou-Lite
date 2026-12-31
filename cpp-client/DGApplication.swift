@@ -73,6 +73,7 @@ final class DGApplication: UIResponder, UIApplicationDelegate {
         }
 
         DGSwiftStartDiagnostics()
+        DGSwiftSession.shared.restore(completion: nil)
         DGSwiftRestoreFeedScope()
         URLCache.shared = URLCache(memoryCapacity: 12 * 1024 * 1024, diskCapacity: 256 * 1024 * 1024,
                                    diskPath: "douglass-images")

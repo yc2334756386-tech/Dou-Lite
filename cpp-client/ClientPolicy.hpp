@@ -23,5 +23,5 @@ private:
 };
 enum class AccountState { authenticated,signedOut,expired,unconfirmed };
 AccountState assessAccount(bool requestOK,bool reportedSignedIn,std::string_view uid,
-                          bool expired,bool sessionHint,unsigned attempt) noexcept;
+                          bool expired,bool sessionHint) noexcept;
 }

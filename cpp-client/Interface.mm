@@ -85,7 +85,6 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     NSUInteger _commentAnimationRevision;
     UIVisualEffectView *_cleanKnob;UIButton *_cleanKnobButton;UIView *_cleanUpdateDot;BOOL _cleanScreen,_newsRetryQueued;UIViewController *_messageChannel;BOOL _showingMessages;UIVisualEffectView *_messageRefreshGlass;UIView *_messageDot;
     NSDictionary *_profile;NSString *_messageScope;
-    BOOL _profileLoading;NSUInteger _accountGeneration,_profileFailures;CFTimeInterval _profileCheckedAt;
     NSString *_operation;
     douglass::FeedPagination _pagination;
     douglass::RecommendationRefill _recommendationRefill;
@@ -257,8 +256,10 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(background) name:UIApplicationDidEnterBackgroundNotification object:nil];[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(foreground) name:UIApplicationDidBecomeActiveNotification object:nil];[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(resume) name:@"DGResumePlayback" object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(workStateChanged:) name:@"DouGlassWorkStateChanged" object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(relationshipChanged:) name:@"DGRelationshipChanged" object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(accountProfileChanged:) name:DGAccountProfileChanged object:_bridge];
+    [self accountProfileChanged:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(musicArtworkChanged:) name:@"DGMusicArtworkChanged" object:nil];
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(playbackPreferencesChanged) name:@"DGPlaybackQualityChanged" object:nil];[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(filtersChanged) name:@"DGFiltersChanged" object:nil];[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(accountChanged:) name:@"DGAccountChanged" object:nil];[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(resume) name:@"DGMusicStateChanged" object:nil];[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(verificationCompleted:) name:@"DGVerificationCompleted" object:nil];if(_staticFeed)[self updateEmpty:nil];else{[self restoreInterruptedPlayback];[self startWithCachedRecommendation];[self loadFeed:YES];[self loadProfile];[self scheduleDiscoveryPrefetch];}
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(playbackPreferencesChanged) name:@"DGPlaybackQualityChanged" object:nil];[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(filtersChanged) name:@"DGFiltersChanged" object:nil];[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(accountChanged:) name:@"DGAccountChanged" object:nil];[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(resume) name:@"DGMusicStateChanged" object:nil];[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(verificationCompleted:) name:@"DGVerificationCompleted" object:nil];if(_staticFeed)[self updateEmpty:nil];else{[self loadProfile];[self restoreInterruptedPlayback];[self startWithCachedRecommendation];[self loadFeed:YES];[self scheduleDiscoveryPrefetch];}
 }
 - (void)dealloc{DGEndAnimationPriority(_pagingPriority);[_pagingClock invalidate];[_commentVideoClock invalidate];[_discoveryPrefetchTimer invalidate];[NSNotificationCenter.defaultCenter removeObserver:self];}
 - (UIStatusBarStyle)preferredStatusBarStyle{
@@ -494,7 +495,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  if(_ownsBridge)DGDiagnosticMemory(@"app.foreground");
  for(DGFeedCell *cell in _collection.visibleCells)[cell leaveBackground];
  [self activate];
- if(_ownsBridge){if(!_profile||CACurrentMediaTime()-_profileCheckedAt>120)[self loadProfile];[self updateMessageSync];[self scheduleDiscoveryPrefetch];[self presentAppNews];}
+ if(_ownsBridge){[self updateMessageSync];[self scheduleDiscoveryPrefetch];[self presentAppNews];}
 }
 - (void)scheduleDiscoveryPrefetch {
  if(!_ownsBridge||_discoveryPrefetchTimer||_inactive||!_foreground)return;
@@ -876,26 +877,30 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 - (void)updateAccountAppearance{
  BOOL loggedIn=[_profile[@"loggedIn"]boolValue];NSString *avatar=loggedIn?Text(String(_profile[@"avatar"])):@"";
  _accountImage.hidden=!avatar.length;[_accountImage remote:avatar];
- BOOL pending=!_profile&&_profileLoading;if(pending)[_accountSpinner startAnimating];else[_accountSpinner stopAnimating];
+ BOOL pending=!_profile&&_bridge.checkingAccount;if(pending)[_accountSpinner startAnimating];else[_accountSpinner stopAnimating];
  [_account setImage:pending||!_accountImage.hidden?nil:[UIImage systemImageNamed:!_profile?@"arrow.clockwise":@"person.crop.circle"] forState:UIControlStateNormal];
  _account.accessibilityLabel=pending?@"正在确认抖音账号":!_profile?@"账号状态暂未确认，轻点重试":loggedIn?@"我的主页":@"登录抖音账号";
 }
 - (void)loadProfile {
- if(_profileLoading)return;_profileLoading=YES;[self updateAccountAppearance];NSUInteger generation=_accountGeneration;__weak DGFeed *weakSelf=self;
- [_bridge request:@"profile" parameters:@{} completion:^(NSDictionary *result,NSString *error){
-  DGFeed *self=weakSelf;if(!self||generation!=self->_accountGeneration)return;self->_profileLoading=NO;
-  if(error){[self updateAccountAppearance];NSUInteger failures=++self->_profileFailures;if(failures<=2){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)((failures==1?2:6)*NSEC_PER_SEC)),dispatch_get_main_queue(),^{DGFeed *self=weakSelf;if(self&&generation==self->_accountGeneration&&self->_profileFailures==failures&&self->_foreground&&!self->_inactive&&self->_visible)[self loadProfile];});}return;}
-  self->_profileFailures=0;self->_profileCheckedAt=CACurrentMediaTime();
-  self->_profile=result;NSString *old=DGCurrentFeedScope();NSString *uid=[result[@"loggedIn"]boolValue]?Text(String(result[@"uid"])):@"";
-  if(uid.length||[old isEqualToString:@"anonymous"]||[result[@"authConfirmed"]boolValue])DGSeenScope(uid);
-  if(uid.length)for(const Work &viewed:self->_beforeProfileViews)DGRecordViewed(viewed);
-  self->_beforeProfileViews.clear();
-  if(![old isEqualToString:DGCurrentFeedScope()]){[self->_channelStates removeAllObjects];self->_channelSessions.clear();self->_channelSessions.setScope(String(DGCurrentFeedScope()));
-   if(![old isEqualToString:@"anonymous"]){[self resetChannel];}
-   else if([self->_operation isEqualToString:@"feed"]){DGCacheIngest(self->_records);[self filtersChanged];}
+ [_bridge refreshAccount];
+}
+- (void)accountProfileChanged:(NSNotification *)note {
+ NSDictionary *profile=_bridge.accountProfile;
+ BOOL changed=profile!=_profile;
+ _profile=profile;
+ [self updateAccountAppearance];
+ if(!changed||!_ownsBridge||!profile)return;
+ NSString *old=DGCurrentFeedScope();
+ NSString *uid=[profile[@"loggedIn"]boolValue]?Text(String(profile[@"uid"])):@"";
+ if(uid.length||[old isEqualToString:@"anonymous"]||[profile[@"authConfirmed"]boolValue])DGSeenScope(uid);
+ if(uid.length)for(const Work &viewed:_beforeProfileViews)DGRecordViewed(viewed);
+ _beforeProfileViews.clear();
+ if(![old isEqualToString:DGCurrentFeedScope()]){
+  [_channelStates removeAllObjects];_channelSessions.clear();_channelSessions.setScope(String(DGCurrentFeedScope()));
+  if(![old isEqualToString:@"anonymous"]){[self resetChannel];}
+  else if([_operation isEqualToString:@"feed"]){DGCacheIngest(_records);[self filtersChanged];}
   }
-  [self activate];[self updateAccountAppearance];[self updateMessageSync];
- }];
+ [self activate];[self updateMessageSync];
 }
 - (NSInteger)collectionView:(UICollectionView *)collectionView numberOfItemsInSection:(NSInteger)section{return _feed.works.size();}
 - (CGSize)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)layout sizeForItemAtIndexPath:(NSIndexPath *)path{return collectionView.bounds.size;}
@@ -1623,8 +1628,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  if(note.object==self)return;
  const BOOL loggedIn=[note.userInfo[@"loggedIn"] boolValue];
  if(_ownsBridge){[self sessionChanged:loggedIn];return;}
- _profile=nil;
- [self loadProfile];
+ [self accountProfileChanged:nil];
 }
 - (void)playbackPreferencesChanged{
  DGClearPlayers();_feed.retainModels({});
@@ -1736,7 +1740,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 - (void)presentMoreSettings {
  if(self.presentedViewController)return;
  __weak DGFeed *weak=self;
- UIViewController *settings=DGMakeOptions(_bridge,@{},_profile,^{[weak openLogin];});
+ UIViewController *settings=DGMakeOptions(_bridge,@{},^{[weak openLogin];});
  [self presentViewController:settings animated:YES completion:^{
   dispatch_async(dispatch_get_main_queue(),^{DGPresentSettingsUpdate(settings);});
  }];
@@ -1759,8 +1763,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   if(owner->_ownsBridge)[owner sessionChanged:YES];
   else{
    [NSNotificationCenter.defaultCenter postNotificationName:@"DGAccountChanged" object:owner userInfo:@{@"loggedIn":@YES}];
-   owner->_profile=nil;
-   [owner loadProfile];
+   [owner accountProfileChanged:nil];
    [owner resume];
   }
  };
@@ -1768,7 +1771,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  DGConfigurePageTransition(nav);
  [self presentViewController:nav animated:YES completion:nil];
 }
-- (void)sessionChanged:(BOOL)reload{[_musicCoverRequests removeAllObjects];[_channelStates removeAllObjects];_channelSessions.clear();++_accountGeneration;_profileLoading=NO;_profileFailures=0;_profileCheckedAt=0;DGClearNavigationResume();[_detailRequested removeAllObjects];[_resolvedDetails removeAllObjects];_restoredWork=nil;_checkpointWork=nil;DGPlaybackResumeClearCheckpoint();_beforeProfileViews.clear();[self cancelRecommendationFeedback];[self finishPaging];_swipedPausePositions.clear();_cachedBootstrap=NO;DGCacheSetIdle(NO);_retainedComments=nil;_retainedCommentWorkID=nil;++_generation;[_locationRequested removeAllObjects];_loading=NO;_failed=NO;_profile=nil;[self closeComments];DGClearPlayers();DGMusicStop();DGResetInteractions();DGResetMusicPages();[self hideMessages];DGSetEmbeddedMessagesActive(_messageChannel,self.view,NO);_messageChannel=nil;_messageScope=nil;[self updateMessageBadge];_feed.clear();[_records removeAllObjects];[_collection reloadData];_pagination.reset();_recommendationRefill.reset();_tailRecoveryRequest=0;_current=0;if(reload)[_bridge reload];if(!reload)DGSeenScope(@"");[self loadFeed:YES];[self loadProfile];}
+- (void)sessionChanged:(BOOL)reload{[_musicCoverRequests removeAllObjects];[_channelStates removeAllObjects];_channelSessions.clear();DGClearNavigationResume();[_detailRequested removeAllObjects];[_resolvedDetails removeAllObjects];_restoredWork=nil;_checkpointWork=nil;DGPlaybackResumeClearCheckpoint();_beforeProfileViews.clear();[self cancelRecommendationFeedback];[self finishPaging];_swipedPausePositions.clear();_cachedBootstrap=NO;DGCacheSetIdle(NO);_retainedComments=nil;_retainedCommentWorkID=nil;++_generation;[_locationRequested removeAllObjects];_loading=NO;_failed=NO;[self closeComments];DGClearPlayers();DGMusicStop();DGResetInteractions();DGResetMusicPages();[self hideMessages];DGSetEmbeddedMessagesActive(_messageChannel,self.view,NO);_messageChannel=nil;_messageScope=nil;[self updateMessageBadge];_feed.clear();[_records removeAllObjects];[_collection reloadData];_pagination.reset();_recommendationRefill.reset();_tailRecoveryRequest=0;_current=0;if(reload){[_bridge resetAccountProfile];[_bridge reload];[self loadProfile];}else{DGSeenScope(@"");[self accountProfileChanged:nil];}[self loadFeed:YES];}
 @end
 UIViewController *DGMakeFeedController(void){return [DGFeed new];}
 UIViewController *DGMakeWorkPlayer(NSArray<NSDictionary *> *works,NSInteger selected,DGBridge *bridge){return [[DGFeed alloc] initWithRecords:works selected:selected bridge:bridge];}

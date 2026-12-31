@@ -480,7 +480,11 @@
         await writeReady();
         const profile=await get('/aweme/v1/web/user/profile/self/',{publish_video_strategy_type:'2',source:'channel_pc_web',personal_center_strategy:'1'});
         const me=user(profile.user||profile.user_info);
-        if(!validID(me.uid))throw new Error('请先登录账号');
+        if(!validID(me.uid)) {
+          const error=new Error('评论图片需要先确认抖音账号');
+          error.accountUnconfirmed=true;
+          throw error;
+        }
         const auth=await get('/aweme/v1/web/comment/upload/auth/',{content_type:'0'},{strict:true});
         return {uid:me.uid,accessKey:auth.access_key||'',secretKey:auth.secret_key||'',sessionToken:auth.session_token||'',
           serviceID:id(auth.service_id),serverTime:Number(auth.current_time)||0};
@@ -580,7 +584,7 @@
         return {items:(await loadEmojis()).filter(value=>!value.hidden)};
       }
       return {error:'暂不支持此操作'};
-    }catch(error){return {error:String(error.message||'请求失败'),verificationRequired:!!error.verificationRequired,authenticationExpired:!!error.authenticationExpired,
+    }catch(error){return {error:String(error.message||'请求失败'),verificationRequired:!!error.verificationRequired,authenticationExpired:!!error.authenticationExpired,accountUnconfirmed:!!error.accountUnconfirmed,
       ...(operation==='commentPublish'?{commentSendBlocked:!!error.commentSendBlocked}:{}),
       ...((operation==='comments'||operation==='replies')?{commentStage:error.verificationRequired?'verification':error.authenticationExpired?'auth':'request',networkMs:Date.now()-operationStarted}:{})};}
   }};

@@ -224,7 +224,7 @@ UIViewController *DGMakeSearchPage(NSString *keyword, BOOL users, void (^importe
 UIViewController *DGMakeMusicWebPage(NSString *identifier, NSString *shareURL, void (^imported)(NSArray<NSDictionary *> *items));
 UIViewController *DGMakeCommentWebPage(NSString *identifier, BOOL photo, void (^imported)(NSDictionary *page));
 UIViewController *DGMakeCommentVerificationPage(NSString *identifier, BOOL photo, NSString *draft, BOOL sendDraft);
-UIViewController *DGMakeOptions(DGBridge *bridge, NSDictionary *work, NSDictionary *account, dispatch_block_t login);
+UIViewController *DGMakeOptions(DGBridge *bridge, NSDictionary *work, dispatch_block_t login);
 UIViewController *DGMakeActions(DGBridge *bridge, NSDictionary *work,void (^saveFrame)(void));
 BOOL DGOptionsKeepsPlayback(UIViewController *controller);
 void DGOptimisticAction(DGBridge *bridge, UIViewController *presenter, NSDictionary *snapshot, NSString *kind, BOOL add);

@@ -4,20 +4,21 @@
 #import "DGVerification.h"
 #import "DGMobileMusic.h"
 #import "DGMusicIndex.h"
+#import "DouLiteSwift-Swift.h"
 #include "ReadRequests.hpp"
 #include "WebPayload.hpp"
 
 NSString *DGUserAgent(void) {
     return @"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
 }
+NSNotificationName const DGAccountProfileChanged = @"DGAccountProfileChanged";
+
 @implementation DGBridge {
     WKWebView *_web;
-    BOOL _ready, _started, _webReloadPending;
+    BOOL _ready, _started, _webReloadPending, _returnedFromBackground, _signingOut;
     NSUInteger _generation;
     NSMutableArray *_waiters;
-    NSMutableArray *_profileWaiters;
-    NSUInteger _profileToken;
-    BOOL _profileAllowsVerification;
+    DGAccountProfile *_accountState;
     NSString *_script, *_failure;
     douglass::ReadRequestFlights _readFlights;
     NSMutableDictionary<NSNumber *,NSMutableArray *> *_readCallbacks;
@@ -26,7 +27,14 @@ NSString *DGUserAgent(void) {
 - (instancetype)init {
     if ((self = [super init])) {
         _waiters = [NSMutableArray array];
-        _profileWaiters=[NSMutableArray array];
+        _accountState = [DGAccountProfile new];
+        __weak DGBridge *weakSelf = self;
+        _accountState.didChange = ^{
+            DGBridge *bridge = weakSelf;
+            if (!bridge) return;
+            if ([bridge.accountProfile[@"authenticationExpired"] boolValue]) DGSessionRejectBackup();
+            [NSNotificationCenter.defaultCenter postNotificationName:DGAccountProfileChanged object:bridge];
+        };
         _readCallbacks=[NSMutableDictionary dictionary];_readDeliveries=[NSMutableDictionary dictionary];
         _script=DGWebScript(@"bridge");
         WKWebViewConfiguration *configuration = [WKWebViewConfiguration new];
@@ -42,12 +50,7 @@ NSString *DGUserAgent(void) {
         _web.userInteractionEnabled = NO;
         [_web setAllMediaPlaybackSuspended:YES completionHandler:nil];
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(applicationActive) name:UIApplicationDidBecomeActiveNotification object:nil];
-        NSString *rules = @"[{\"trigger\":{\"url-filter\":\".*\",\"resource-type\":[\"media\"]},\"action\":{\"type\":\"block\"}}]";
-        __weak DGBridge *weakSelf = self;
-        [WKContentRuleListStore.defaultStore compileContentRuleListForIdentifier:@"douglass-signer-media-v2" encodedContentRuleList:rules completionHandler:^(WKContentRuleList *list, NSError *error) {
-            DGBridge *strongSelf = weakSelf;
-            if (strongSelf && list) [strongSelf->_web.configuration.userContentController addContentRuleList:list];
-        }];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(applicationBackgrounded) name:UIApplicationDidEnterBackgroundNotification object:nil];
     }
     return self;
 }
@@ -76,13 +79,16 @@ NSString *DGUserAgent(void) {
     [self flush:message];
 }
 - (void)reload {
+    [_accountState cancelWithError:@"账号连接正在恢复，请稍后重试"];
+    [self reloadWebPreservingAccountCheck];
+}
+- (void)reloadWebPreservingAccountCheck {
     ++_generation;_ready=NO;_failure=nil;[self cancelReadFlights:@"登录状态已更新，请刷新重试"];
-    [self finishProfile:nil error:@"账号连接正在恢复，请稍后重试"];
     [_web stopLoading];
     [self flush:@"登录状态已更新，请刷新重试"];
     _ready = NO; _failure = nil;
     NSUInteger generation = _generation;
-    DGSessionRestore(^{if(generation!=self->_generation)return;DGSessionPrepare(self->_web,YES,^{if(generation==self->_generation)[self->_web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"https://www.douyin.com/jingxuan"] cachePolicy:NSURLRequestUseProtocolCachePolicy timeoutInterval:25]];});});
+    DGSessionPrepare(_web,YES,^{if(generation==self->_generation)[self->_web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"https://www.douyin.com/jingxuan"] cachePolicy:NSURLRequestUseProtocolCachePolicy timeoutInterval:25]];});
     __weak DGBridge *weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 28 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         DGBridge *self = weakSelf;
@@ -110,41 +116,62 @@ NSString *DGUserAgent(void) {
 }
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView {
     _ready=NO;DGDiagnostic(@"webkit.process_terminated",nil);
-    if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive)[self reload];
+    if(_signingOut)return;
+    if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive){DGSessionInvalidate();[self reload];[self refreshAccount];}
     else _webReloadPending=YES;
 }
-- (void)applicationActive {if(_webReloadPending){_webReloadPending=NO;[self reload];}}
+- (void)applicationBackgrounded { _returnedFromBackground = YES; }
+- (void)applicationActive {
+    BOOL refresh = _webReloadPending || (_returnedFromBackground && _accountState.needsRefresh);
+    _returnedFromBackground = NO;
+    if (_signingOut) return;
+    if (refresh) DGSessionInvalidate();
+    if (_webReloadPending) { _webReloadPending = NO; [self reload]; }
+    if (refresh) [self refreshAccount];
+}
 - (void)dealloc {[NSNotificationCenter.defaultCenter removeObserver:self];}
 - (void)webView:(WKWebView *)webView decidePolicyForNavigationAction:(WKNavigationAction *)action decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
     NSString *scheme = action.request.URL.scheme.lowercaseString;
     decisionHandler(([@[@"http", @"https", @"about"] containsObject:scheme]) ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
 }
-- (void)finishProfile:(NSDictionary *)result error:(NSString *)error{
-    ++_profileToken;NSArray *callbacks=_profileWaiters.copy;[_profileWaiters removeAllObjects];
-    _profileAllowsVerification=NO;
-    for(DGResult callback in callbacks)callback(result,error);
+- (NSDictionary *)accountProfile { return _accountState.verifiedProfile; }
+- (BOOL)checkingAccount { return _accountState.isChecking; }
+- (void)resetAccountProfile { [_accountState resetSignedOut:NO]; }
+- (void)refreshAccount {
+    if (_signingOut) return;
+    [_accountState markForRefresh];
+    [self readProfile:^(NSDictionary *profile, NSString *error) {} quietVerification:YES];
 }
-- (void)readProfile:(DGResult)completion quietVerification:(BOOL)quietVerification{
-    if(_failure)[self reload];
-    if(!quietVerification)_profileAllowsVerification=YES;
-    [_profileWaiters addObject:[completion copy]];if(_profileWaiters.count>1)return;
-    NSUInteger token=++_profileToken;__weak DGBridge *weak=self;
-    DGSessionRestore(^{DGBridge *self=weak;if(self&&token==self->_profileToken)[self lookupProfile:token attempt:0];});
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,30*NSEC_PER_SEC),dispatch_get_main_queue(),^{DGBridge *self=weak;if(self&&token==self->_profileToken)[self finishProfile:nil error:@"账号状态暂未确认，请稍后重试"];});
+- (void)readProfile:(DGResult)completion quietVerification:(BOOL)quietVerification {
+    if (_failure && _accountState.needsRefresh) [self reload];
+    __weak DGBridge *weak = self;
+    [_accountState readUsing:^(NSInteger attempt, BOOL quiet, DGResult reply) {
+        [weak lookupProfile:attempt quiet:quiet completion:reply];
+    } quiet:quietVerification completion:completion];
 }
-- (void)lookupProfile:(NSUInteger)token attempt:(NSUInteger)attempt{
-    if(token!=_profileToken)return;__weak DGBridge *weak=self;
-    NSDictionary *parameters=@{@"_profileRaw":@YES,@"_quietVerification":@(!_profileAllowsVerification)};
-    [self request:@"profile" parameters:parameters completion:^(NSDictionary *result,NSString *error){
-        DGBridge *self=weak;if(!self||token!=self->_profileToken)return;
-        const auto state=douglass::assessAccount(!error,[result[@"loggedIn"]boolValue],String(result[@"uid"]),[result[@"authenticationExpired"]boolValue],DGSessionMayBeSignedIn(),static_cast<unsigned>(attempt));
-        if(state==douglass::AccountState::authenticated){DGDiagnostic(@"session.profile",@"state=authenticated");[self finishProfile:result error:nil];return;}
-        if(state==douglass::AccountState::expired){DGDiagnostic(@"session.profile",@"state=expired");[self finishProfile:@{@"loggedIn":@NO,@"authConfirmed":@YES} error:nil];return;}
-        if(state==douglass::AccountState::signedOut){DGDiagnostic(@"session.profile",@"state=signed_out");NSMutableDictionary *confirmed=[result mutableCopy];confirmed[@"authConfirmed"]=@YES;[self finishProfile:confirmed error:nil];return;}
-        DGDiagnostic(@"session.profile",[NSString stringWithFormat:@"state=unconfirmed attempt=%lu",(unsigned long)attempt]);
-        if(attempt<2){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)((attempt+1)*NSEC_PER_SEC)),dispatch_get_main_queue(),^{DGBridge *self=weak;if(!self||token!=self->_profileToken)return;DGSessionRestore(^{DGBridge *self=weak;if(self&&token==self->_profileToken)[self lookupProfile:token attempt:attempt+1];});});}
-        else [self finishProfile:nil error:@"账号状态暂未确认，请稍后重试或打开安全验证"];
-    }];
+- (void)lookupProfile:(NSInteger)attempt quiet:(BOOL)quiet completion:(DGResult)completion {
+    if (_failure && attempt == 1) [self reloadWebPreservingAccountCheck];
+    NSUInteger generation = _generation;
+    __weak DGBridge *weak = self;
+    DGSessionRestore(^{
+      DGBridge *bridge = weak;
+      if (!bridge || generation != bridge->_generation) { completion(nil, @"账号连接正在恢复"); return; }
+      [bridge request:@"profile" parameters:@{@"_profileRaw": @YES, @"_quietVerification": @(quiet)}
+          completion:^(NSDictionary *result, NSString *error) {
+        const auto state=douglass::assessAccount(!error && result != nil,[result[@"loggedIn"]boolValue],String(result[@"uid"]),[result[@"authenticationExpired"]boolValue],DGSessionMayBeSignedIn());
+        if (state == douglass::AccountState::authenticated) {
+            DGDiagnostic(@"session.profile", @"state=authenticated");
+            completion(result, nil);
+        } else if (state == douglass::AccountState::expired || state == douglass::AccountState::signedOut) {
+            DGDiagnostic(@"session.profile", state == douglass::AccountState::expired ? @"state=expired" : @"state=signed_out");
+            completion(@{@"loggedIn": @NO, @"authConfirmed": @YES,
+                         @"authenticationExpired": @(state == douglass::AccountState::expired)}, nil);
+        } else {
+            DGDiagnostic(@"session.profile", [NSString stringWithFormat:@"state=unconfirmed attempt=%ld", (long)attempt]);
+            completion(nil, error ?: @"账号状态暂未确认");
+        }
+      }];
+    });
 }
 - (void)finishReadFlight:(uint64_t)ticket result:(NSDictionary *)result error:(NSString *)error{
     if(!_readFlights.finish(ticket))return;
@@ -158,7 +185,15 @@ NSString *DGUserAgent(void) {
 }
 - (void)request:(NSString *)operation parameters:(NSDictionary *)parameters completion:(DGResult)completion {
     if(!NSThread.isMainThread){dispatch_async(dispatch_get_main_queue(),^{[self request:operation parameters:parameters completion:completion];});return;}
+    if (_signingOut) { completion(nil, @"正在退出当前账号"); return; }
     if([operation isEqualToString:@"profile"]&&![parameters[@"_profileRaw"]boolValue]){
+        if (_webReloadPending && UIApplication.sharedApplication.applicationState != UIApplicationStateBackground) {
+            _webReloadPending = NO;
+            DGSessionInvalidate();
+            [self reload];
+            [_accountState markForRefresh];
+        }
+        if (_returnedFromBackground && _accountState.needsRefresh) DGSessionInvalidate();
         [self readProfile:completion quietVerification:[parameters[@"_quietVerification"] boolValue]];
         return;
     }
@@ -224,6 +259,13 @@ NSString *DGUserAgent(void) {
                     const BOOL commentOperation=commentSend||[@[@"comments",@"replies",@"commentDelete",@"commentDigg",@"noticeReply"] containsObject:operation];
                     const BOOL quietVerification=[parameters[@"_quietVerification"] boolValue];
                     if(verificationRequired&&(commentOperation||quietVerification))message=@"抖音要求安全验证，本次操作未完成";
+                    if (![operation isEqualToString:@"profile"] && !verificationRequired &&
+                        ([native[@"authenticationExpired"] boolValue] || [native[@"accountUnconfirmed"] boolValue]) &&
+                        (self.checkingAccount || [self.accountProfile[@"loggedIn"] boolValue])) {
+                        DGSessionInvalidate();
+                        [self refreshAccount];
+                        message = @"账号状态正在重新确认，请稍后重试";
+                    }
                     deliver(native,message);
                     if(verificationRequired&&!commentSend&&!quietVerification&&![operation isEqualToString:@"suggest"]&&![parameters[@"_backgroundSearch"] boolValue]){
                         dispatch_async(dispatch_get_main_queue(),^{
@@ -236,15 +278,20 @@ NSString *DGUserAgent(void) {
                 });
             }];
     };
-    if (_ready) execute(nil); else [_waiters addObject:[execute copy]];
+    if (_ready) execute(nil);
+    else if ([operation isEqualToString:@"profile"]) [_waiters insertObject:[execute copy] atIndex:0];
+    else [_waiters addObject:[execute copy]];
 }
 - (void)signOut:(void (^)(void))completion {
+    _signingOut = YES;
     DGSessionForget();
     ++_generation; _ready = NO;_failure=nil;[self cancelReadFlights:@"已退出当前账号"];
-    [self finishProfile:nil error:@"已退出当前账号"];
+    [_accountState resetSignedOut:YES];
     [_web stopLoading];
     [self flush:@"已退出当前账号"];
     [WKWebsiteDataStore.defaultDataStore removeDataOfTypes:WKWebsiteDataStore.allWebsiteDataTypes modifiedSince:NSDate.distantPast completionHandler:^{
+        self->_signingOut = NO;
+        self->_webReloadPending = NO;
         [self reload];
         completion();
     }];

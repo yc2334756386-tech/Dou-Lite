@@ -48,6 +48,16 @@ void DGSwiftExportDiagnosticLog(UIViewController *host);
 UIImageView *DGSwiftMakeGalleryThumbnail(void (^ready)(UIImage *image));
 CGFloat DGSwiftGalleryRailHeight(void);
 CGSize DGSwiftGalleryThumbnailSize(NSInteger index, CGFloat position);
+NSArray<UIImage *> *DGSwiftSeasonalParticles(void);
+CGFloat DGSwiftMaximumSnowSlope(void);
+CGFloat DGSwiftSnowSlope(double gravity);
+UIColor *DGSwiftReplyLinkColor(void);
+void DGSwiftClearReplyDrop(UITableViewCell *cell);
+NSString *DGSwiftValueText(id _Nullable value);
+UIImageView *DGSwiftMakeImage(NSUInteger maximumPixelSize, UIImage * _Nullable placeholder, void (^ _Nullable ready)(UIImage *image));
+BOOL DGSwiftInboxConversationUnread(NSDictionary *record);
+BOOL DGSwiftInboxBadgesEnabled(void);
+void DGSwiftUnstyleSurface(UIView *view);
 
 NS_ASSUME_NONNULL_END
 

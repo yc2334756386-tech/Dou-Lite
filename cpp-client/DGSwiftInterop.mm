@@ -3,6 +3,7 @@
 #import "DGAppNews.h"
 #import "DGDiagnostics.h"
 #import "DGFeedCache.h"
+#import "DGInboxCache.h"
 #import "DGMedia.h"
 #import "DGNavigationResume.h"
 #import "DGPreferences.h"
@@ -89,11 +90,21 @@ UIVisualEffectView *DGSwiftMakeGlass(CGFloat radius) {
 }
 
 UIImageView *DGSwiftMakePreviewImage(NSUInteger maximumPixelSize, UIImage *placeholder) {
+    return DGSwiftMakeImage(maximumPixelSize, placeholder, nil);
+}
+
+UIImageView *DGSwiftMakeImage(NSUInteger maximumPixelSize, UIImage *placeholder, void (^ready)(UIImage *)) {
     DGImage *imageView = [DGImage new];
     imageView.maximumPixelSize = maximumPixelSize;
     imageView.placeholderImage = placeholder;
+    imageView.imageReady = ready;
     return imageView;
 }
+
+NSString *DGSwiftValueText(id value) { return Text(String(value)); }
+BOOL DGSwiftInboxConversationUnread(NSDictionary *record) { return DGInboxConversationUnread(record); }
+BOOL DGSwiftInboxBadgesEnabled(void) { return DGInboxBadgesEnabled(); }
+void DGSwiftUnstyleSurface(UIView *view) { DGUnstyleSurface(view); }
 
 void DGSwiftSetPreviewImage(UIImageView *imageView, NSString *url) {
     [(DGImage *)imageView remote:url];

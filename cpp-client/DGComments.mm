@@ -7,6 +7,7 @@
 #import "DGCommentUpload.h"
 #import "DGImagePipeline.h"
 #import "DGFeedCache.h"
+#import "DGSwiftInterop.h"
 #import "DouLiteSwift-Swift.h"
 #import "DGSpiderEffect.h"
 #import <objc/runtime.h>
@@ -662,53 +663,8 @@ static UIColor *DGReplyLinkColor(void) {
 }
 @end
 
-@interface DGReplyFooterCell : UITableViewCell
-@property(nonatomic,copy) void (^loadAction)(void);
-@property(nonatomic,copy) void (^collapseAction)(void);
-- (void)loading:(BOOL)loading more:(BOOL)more error:(BOOL)error count:(NSUInteger)count;
-@end
-@implementation DGReplyFooterCell {
-    UIButton *_load,*_collapse;
-    UIActivityIndicatorView *_spinner;
-}
-- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)identifier {
-    if((self=[super initWithStyle:style reuseIdentifier:identifier])) {
-        self.backgroundColor=UIColor.clearColor; self.selectionStyle=UITableViewCellSelectionStyleNone;
-        _load=[UIButton buttonWithType:UIButtonTypeSystem]; _load.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeft;
-        _load.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightMedium]; _load.tintColor=DGReplyLinkColor();
-        _spinner=[[UIActivityIndicatorView alloc]initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
-        _spinner.hidesWhenStopped=YES;_spinner.userInteractionEnabled=NO;
-        _spinner.frame=CGRectMake(0,2,26,26);[_load addSubview:_spinner];
-        [_load addTarget:self action:@selector(load) forControlEvents:UIControlEventTouchUpInside];
-        _collapse=[UIButton buttonWithType:UIButtonTypeSystem]; [_collapse setTitle:@"收起 ︿" forState:UIControlStateNormal];
-        _collapse.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightMedium]; _collapse.tintColor=UIColor.secondaryLabelColor;
-        [_collapse addTarget:self action:@selector(collapse) forControlEvents:UIControlEventTouchUpInside];
-        _load.translatesAutoresizingMaskIntoConstraints=NO; _collapse.translatesAutoresizingMaskIntoConstraints=NO;
-        [self.contentView addSubview:_load]; [self.contentView addSubview:_collapse];
-        [NSLayoutConstraint activateConstraints:@[
-            [_load.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:105],
-            [_load.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:2],
-            [_load.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-11],
-            [_load.heightAnchor constraintGreaterThanOrEqualToConstant:30],
-            [_load.trailingAnchor constraintLessThanOrEqualToAnchor:_collapse.leadingAnchor constant:-8],
-            [_collapse.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-20],
-            [_collapse.centerYAnchor constraintEqualToAnchor:_load.centerYAnchor],[_collapse.widthAnchor constraintEqualToConstant:56]]];
-    } return self;
-}
-- (void)loading:(BOOL)loading more:(BOOL)more error:(BOOL)error count:(NSUInteger)count {
-    NSString *title=loading?@"":error?@"加载失败，轻点重试":more?@"继续展开回复 ﹀":count?@"已显示全部回复":@"暂无可显示的回复";
-    if(loading)[_spinner startAnimating];else [_spinner stopAnimating];
-    [_load setTitle:title forState:UIControlStateNormal]; _load.enabled=!loading&&(more||error);
-}
-- (void)load { if(self.loadAction)self.loadAction(); }
-- (void)collapse { if(self.collapseAction)self.collapseAction(); }
-- (void)prepareForReuse {
-    [super prepareForReuse];
-    DGClearReplyDrop(self);
-    self.loadAction=nil;
-    self.collapseAction=nil;
-}
-@end
+UIColor *DGSwiftReplyLinkColor(void) { return DGReplyLinkColor(); }
+void DGSwiftClearReplyDrop(UITableViewCell *cell) { DGClearReplyDrop(cell); }
 
 namespace {
 using DGReplyRow=douglass::CommentReplyRow;
@@ -772,59 +728,6 @@ static NSArray<NSDictionary *> *DGCommentMentionLinks(const Comment &comment) {
     }];
     return links.copy;
 }
-
-@interface DGCommentEmojiCell : UICollectionViewCell
-@property(nonatomic,readonly) UIImage *emojiImage;
-- (void)displayEmoji:(NSDictionary *)item;
-@end
-
-@implementation DGCommentEmojiCell {
-    DGImage *_icon;
-    UILabel *_fallback;
-}
-- (instancetype)initWithFrame:(CGRect)frame {
-    if((self=[super initWithFrame:frame])){
-        _fallback=Label(9,UIFontWeightMedium);
-        _fallback.textColor=UIColor.secondaryLabelColor;
-        _fallback.textAlignment=NSTextAlignmentCenter;
-        _fallback.adjustsFontSizeToFitWidth=YES;
-        _icon=[DGImage new];
-        _icon.maximumPixelSize=96;
-        _icon.contentMode=UIViewContentModeScaleAspectFit;
-        _icon.userInteractionEnabled=NO;
-        [self.contentView addSubview:_fallback];
-        [self.contentView addSubview:_icon];
-        __weak UILabel *fallback=_fallback;
-        _icon.imageReady=^(UIImage *image){fallback.hidden=YES;};
-        self.isAccessibilityElement=YES;
-        self.accessibilityTraits=UIAccessibilityTraitButton;
-    }
-    return self;
-}
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    _fallback.frame=CGRectInset(self.contentView.bounds,2,0);
-    _icon.bounds=CGRectMake(0,0,27,27);
-    _icon.center=CGPointMake(CGRectGetMidX(self.contentView.bounds),CGRectGetMidY(self.contentView.bounds));
-}
-- (void)prepareForReuse {
-    [super prepareForReuse];
-    [_icon remote:@""];
-}
-- (void)displayEmoji:(NSDictionary *)item {
-    _fallback.text=Text(String(item[@"name"]));
-    self.accessibilityLabel=_fallback.text;
-    [_icon remote:Text(String(item[@"url"]))];
-    _fallback.hidden=_icon.image!=nil;
-}
-- (UIImage *)emojiImage {return _icon.image;}
-@end
-
-@interface DGCommentEmojiAttachment : NSTextAttachment
-@property(nonatomic,copy) NSString *code;
-@end
-@implementation DGCommentEmojiAttachment
-@end
 
 @interface DGCommentDraft : NSObject
 @property(nonatomic,copy) NSAttributedString *text;

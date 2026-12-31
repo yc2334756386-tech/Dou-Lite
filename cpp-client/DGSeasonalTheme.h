@@ -7,7 +7,3 @@ void DGRefreshSeasonalTheme(void);
 void DGApplySeasonalThemeConfiguration(NSDictionary *configuration);
 douglass::SeasonalTheme DGCurrentSeasonalTheme(void);
 UIImage *DGSeasonalBadgeImage(void);
-
-@interface DGSeasonalSnowView : UIView
-- (void)setSnowIntensity:(NSInteger)intensity fullScreen:(BOOL)fullScreen;
-@end

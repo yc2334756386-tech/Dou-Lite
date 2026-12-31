@@ -6,11 +6,20 @@
 
 <p align="center">在 iPhone 和 iPad 上刷视频，主打极简流畅的第三方抖音客户端。</p>
 
-<p align="center"><a href="https://github.com/yc2334756386-tech/Dou-Lite/releases/download/v0.24.2/DouGlass-0.24.2-unsigned.ipa"><strong>下载 0.24.2 未签名 IPA</strong></a> · <a href="https://github.com/yc2334756386-tech/Dou-Lite/releases/tag/v0.24.2">发行说明与校验文件</a> · <a href="CHANGELOG.md">完整更新日志</a> · <a href="PRIVACY.md">隐私说明</a></p>
+<p align="center"><a href="https://github.com/yc2334756386-tech/Dou-Lite/releases/download/v0.25.0/DouGlass-0.25.0-unsigned.ipa"><strong>下载 0.25.0 未签名 IPA</strong></a> · <a href="https://github.com/yc2334756386-tech/Dou-Lite/releases/tag/v0.25.0">发行说明与校验文件</a> · <a href="CHANGELOG.md">完整更新日志</a> · <a href="PRIVACY.md">隐私说明</a></p>
 
 Dou Lite 是基于 [DouDuo](https://github.com/81199000/DouDuo) 独立维护的 iOS 和 iPadOS 客户端，保留推荐、关注、搜索、点赞和收藏。安装需要 iOS 或 iPadOS 18 及以上，系统液态玻璃需要 26 及以上。
 
-**GitHub 下载太慢？** 试试[点击这里下载](https://yuyunapi.online/downloads/v0.24.2/DouGlass-0.24.2-unsigned.ipa)。
+**GitHub 下载太慢？** 试试[点击这里下载](https://yuyunapi.online/downloads/v0.25.0/DouGlass-0.25.0-unsigned.ipa)。
+
+## 0.25.0 更新日志
+
+- 大规模将 Objective-C++ 代码重构为 Swift。
+- 优化缓存逻辑，保留当前作品之前的五条作品。
+- 大幅缩短 Dou Lite 冷启动时确认账号状态的时间。
+- 修复 Dou Lite 长时间挂在后台后，切回前台无法识别账号状态的问题。
+
+最后祝大家 2027 年家财万贯，永远幸福！
 
 ## 0.24.2 更新日志
 
@@ -82,12 +91,12 @@ Dou Lite 是基于 [DouDuo](https://github.com/81199000/DouDuo) 独立维护的 
 
 ## 下载与安装
 
-1. 下载 `DouGlass-0.24.2-unsigned.ipa`，可用同页的 `SHA256.txt` 校验文件。 [0.24.2 发行页](https://github.com/yc2334756386-tech/Dou-Lite/releases/tag/v0.24.2)
+1. 下载 `DouGlass-0.25.0-unsigned.ipa`，可用同页的 `SHA256.txt` 校验文件。 [0.25.0 发行页](https://github.com/yc2334756386-tech/Dou-Lite/releases/tag/v0.25.0)
 2. 使用适合自己设备的签名方式安装。IPA 为 arm64 未签名包。
 3. 需要账号的功能请在应用内打开的抖音官方页面完成登录和验证。
 
 ## 源码与许可
 
-项目使用 C++20 实现播放策略、搜索索引和交互逻辑，并通过 Objective-C++ 接入 iOS 系统框架。 [0.24.2 源码](https://github.com/yc2334756386-tech/Dou-Lite/tree/source-0.24.2)
+项目使用 C++20 实现播放策略、搜索索引和交互逻辑。Swift 和 Objective-C++ 负责接入 iOS 系统框架。 [0.25.0 源码](https://github.com/yc2334756386-tech/Dou-Lite/tree/source-0.25.0)
 
 Dou Lite 基于 DouDuo 的 MIT 版本独立维护，与抖音无隶属关系。 [上游项目](https://github.com/81199000/DouDuo) · [LICENSE](LICENSE) · [NOTICE](NOTICE.md)

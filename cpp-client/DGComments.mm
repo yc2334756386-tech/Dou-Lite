@@ -7,7 +7,7 @@
 #import "DGCommentUpload.h"
 #import "DGImagePipeline.h"
 #import "DGFeedCache.h"
-#import "DGPhotoPicker.h"
+#import "DouLiteSwift-Swift.h"
 #import "DGSpiderEffect.h"
 #import <objc/runtime.h>
 #include <unordered_map>

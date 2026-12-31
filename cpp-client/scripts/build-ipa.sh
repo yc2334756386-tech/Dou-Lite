@@ -80,6 +80,7 @@ echo "Translation units: ${#OBJECTS[@]} Clang objects, ${#OBJCXX_SOURCES[@]} Obj
 xcrun --sdk iphoneos swiftc -target arm64-apple-ios18.0 -sdk "$SDK" \
   -module-name "$SWIFT_MODULE" -swift-version 5 -parse-as-library -O -whole-module-optimization \
   -import-objc-header "$CLIENT/DGSwiftInterop.h" \
+  -Xcc -I -Xcc "$TZ_SOURCE" \
   -emit-objc-header -emit-objc-header-path "$OUTPUT/$SWIFT_MODULE-Swift.h" \
   -emit-object "${SWIFT_SOURCES[@]}" -o "$SWIFT_OBJECT"
 xcrun --sdk iphoneos clang++ \

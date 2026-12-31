@@ -6,7 +6,7 @@
 #import "DGPlaybackResume.h"
 #import "DGPreferences.h"
 #import "DGAnimation.h"
-#import "DGPhotoNavigator.h"
+#import "DouLiteSwift-Swift.h"
 #import <UIKit/UIGestureRecognizerSubclass.h>
 #import "DGAmbient.h"
 #import "DouLiteSwift-Swift.h"

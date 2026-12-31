@@ -36,8 +36,43 @@ void DGSwiftHaptic(void);
 void DGSwiftSessionDiagnostic(NSString *event, NSString *details);
 NSArray<NSNumber *> *DGSwiftAnimationPoints(void);
 UIViewPropertyAnimator *DGSwiftAnimate(NSTimeInterval duration, void (^changes)(void));
+void DGSwiftDiagnosticEvent(NSString *event, NSString * _Nullable details);
+NSString *DGSwiftFeedScope(void);
+void DGSwiftConfigurePageTransition(UIViewController *controller);
+BOOL DGSwiftAnimationActive(void);
+void DGSwiftAfterAnimations(void (^action)(void));
+void DGSwiftInstallRightEdgeBack(UIViewController *owner, UIView *view, BOOL (^canReturn)(void), void (^returnAction)(void));
+BOOL DGSwiftDiagnosticsEnabled(void);
+void DGSwiftReadRecentDiagnosticLog(void (^completion)(NSString *tail));
+void DGSwiftExportDiagnosticLog(UIViewController *host);
+UIImageView *DGSwiftMakeGalleryThumbnail(void (^ready)(UIImage *image));
+CGFloat DGSwiftGalleryRailHeight(void);
+CGSize DGSwiftGalleryThumbnailSize(NSInteger index, CGFloat position);
+
 NS_ASSUME_NONNULL_END
 
+#ifdef __cplusplus
+}
+#endif
+
+@interface DGSwiftGalleryScrubber : NSObject
+@property(nonatomic, readonly) CGFloat position;
+@property(nonatomic, readonly) BOOL canAdvanceAtEdge;
+- (void)beginAt:(NSInteger)index fingerX:(CGFloat)x width:(CGFloat)width count:(NSInteger)count NS_SWIFT_NAME(begin(at:fingerX:width:count:));
+- (void)move:(CGFloat)x;
+- (BOOL)advanceEdge:(CFTimeInterval)elapsed;
+- (NSInteger)finish;
+- (CGFloat)thumbnailX:(NSInteger)index;
+- (NSInteger)indexAt:(CGFloat)x NS_SWIFT_NAME(index(at:));
+@end
+
+#import "DGNavigationResume.h"
+#import "TZImagePickerController.h"
+#import "TZPhotoPickerController.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+void DGSwiftFinishPhotoPreviewBack(TZPhotoPreviewController * _Nonnull preview);
 #ifdef __cplusplus
 }
 #endif

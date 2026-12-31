@@ -1,5 +1,7 @@
 #import "DGDiagnostics.h"
 #import "DGCommon.h"
+#import "DGSwiftInterop.h"
+#import "DouLiteSwift-Swift.h"
 #import <mach/mach.h>
 #include <atomic>
 #include <fcntl.h>
@@ -140,57 +142,19 @@ NSString *ReadRecentLog() {
     return [chunks componentsJoinedByString:@""];
 }
 }
-@interface DGLogViewer:UIViewController
-@end
-@implementation DGLogViewer {
-    UITextView *_contents;UILabel *_summary;NSTimer *_timer;
-    NSString *_lastText;BOOL _reading;
-}
-- (void)viewDidLoad {
-    [super viewDidLoad];self.title=@"诊断日志";DGStyleSurface(self.view,NO,1);
-    self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc]initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(close)];
-    UIBarButtonItem *refresh=[[UIBarButtonItem alloc]initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh target:self action:@selector(refreshNow)];
-    UIBarButtonItem *save=[[UIBarButtonItem alloc]initWithBarButtonSystemItem:UIBarButtonSystemItemAction target:self action:@selector(exportLog)];
-    refresh.accessibilityLabel=@"刷新日志";save.accessibilityLabel=@"导出完整日志";self.navigationItem.rightBarButtonItems=@[save,refresh];
-    _summary=Label(12,UIFontWeightMedium);_summary.textColor=UIColor.secondaryLabelColor;_summary.numberOfLines=2;
-    _contents=[UITextView new];DGStyleSurface(_contents,YES,1);_contents.textColor=UIColor.labelColor;
-    _contents.font=[UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];_contents.editable=NO;_contents.selectable=YES;
-    _contents.textContainerInset=UIEdgeInsetsMake(12,12,16,12);_contents.alwaysBounceVertical=YES;
-    [self.view addSubview:_summary];[self.view addSubview:_contents];
-}
-- (void)viewDidLayoutSubviews {
-    [super viewDidLayoutSubviews];CGRect safe=self.view.safeAreaLayoutGuide.layoutFrame;
-    _summary.frame=CGRectMake(safe.origin.x+16,safe.origin.y+6,MAX(0,safe.size.width-32),40);
-    _contents.frame=CGRectMake(safe.origin.x+8,safe.origin.y+50,MAX(0,safe.size.width-16),MAX(0,safe.size.height-52));
-}
-- (void)viewDidAppear:(BOOL)animated {
-    [super viewDidAppear:animated];[self refreshNow];
-    __weak DGLogViewer *weak=self;_timer=[NSTimer scheduledTimerWithTimeInterval:3 repeats:YES block:^(NSTimer *timer){[weak refreshIfFollowing];}];
-}
-- (void)viewWillDisappear:(BOOL)animated{[super viewWillDisappear:animated];[_timer invalidate];_timer=nil;}
-- (void)dealloc{[_timer invalidate];}
-- (void)refreshIfFollowing {
-    if(!DGDiagnosticEnabled()||_contents.dragging||_contents.decelerating||_contents.selectedRange.length||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
-    if(_contents.contentOffset.y+_contents.bounds.size.height>=_contents.contentSize.height-36)[self refreshNow];
-}
-- (void)refreshNow {
-    _summary.text=DGDiagnosticEnabled()?@"记录中 · 显示最近日志 · 导出可查看完整记录":@"记录已关闭 · 仍可查看和导出已保存日志";
-    if(_reading)return;_reading=YES;
-    __weak DGLogViewer *weak=self;
-    dispatch_async(LogQueue(),^{
-        NSString *tail=ReadRecentLog();
-        dispatch_async(dispatch_get_main_queue(),^{
-            DGLogViewer *self=weak;if(!self)return;self->_reading=NO;
-            if(![self->_lastText isEqualToString:tail]){self->_lastText=tail;self->_contents.text=tail.length?tail:@"暂无日志。可在更多设置启用日志。";}
-            if(tail.length&&!self->_contents.dragging&&!self->_contents.selectedRange.length)[self->_contents scrollRangeToVisible:NSMakeRange(tail.length-1,1)];
-        });
+BOOL DGSwiftDiagnosticsEnabled(void) { return DGDiagnosticEnabled(); }
+
+void DGSwiftReadRecentDiagnosticLog(void (^completion)(NSString *)) {
+    dispatch_async(LogQueue(), ^{
+        NSString *tail = ReadRecentLog();
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(tail); });
     });
 }
-- (void)exportLog{DGDiagnosticExport(self);}
-- (void)close{[self dismissViewControllerAnimated:YES completion:^{[NSNotificationCenter.defaultCenter postNotificationName:@"DGResumePlayback" object:nil];}];}
-@end
+
+void DGSwiftExportDiagnosticLog(UIViewController *host) {
+    DGDiagnosticExport(host);
+}
+
 void DGDiagnosticShow(UIViewController *host) {
-    if(!host||host.presentedViewController)return;
-    DGNavigationController *nav=[[DGNavigationController alloc]initWithRootViewController:[DGLogViewer new]];
-    DGConfigurePageTransition(nav);[host presentViewController:nav animated:YES completion:nil];
+    [DGDiagnosticViewer showFrom:host];
 }

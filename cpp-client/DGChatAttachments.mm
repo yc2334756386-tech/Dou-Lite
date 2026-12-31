@@ -1,6 +1,6 @@
 #import "DGChatAttachments.h"
 #import "DGCommon.h"
-#import "DGPhotoPicker.h"
+#import "DouLiteSwift-Swift.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 @interface DGChatAttachments () <UIImagePickerControllerDelegate,UINavigationControllerDelegate,UIDocumentPickerDelegate,UIAdaptivePresentationControllerDelegate>

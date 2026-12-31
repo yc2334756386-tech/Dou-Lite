@@ -2,6 +2,7 @@
 #import "DGDiagnostics.h"
 #include "CachePolicy.hpp"
 #include "PlaybackResources.hpp"
+#include <memory>
 NSNotificationName const DGListVideoCached=@"DGListVideoCached";
 
 namespace {
@@ -40,7 +41,7 @@ BOOL LooksLikeVideo(NSURL *file){
  NSString *_scope,*_current;
  NSURL *_folder;
  douglass::VideoCacheQueue _queue;
- douglass::ByteCacheBudget _recent{VideoCacheBudget::diskLimit,douglass::PlaybackWindow::capacity};
+ std::unique_ptr<douglass::ByteCacheBudget> _recent;
  NSMutableDictionary<NSString *,NSDictionary *> *_records;
  douglass::VideoCacheBudget _budget;
  NSMutableSet<NSString *> *_failed,*_staging;
@@ -52,6 +53,7 @@ BOOL LooksLikeVideo(NSURL *file){
 - (instancetype)initForWorkList:(BOOL)workList {
  if((self=[super init])){
   _workList=workList;_tasks=[NSMutableDictionary dictionary];
+  if(!workList)_recent=std::make_unique<douglass::ByteCacheBudget>(VideoCacheBudget::diskLimit,douglass::PlaybackWindow::capacity);
   NSURLSessionConfiguration *config=NSURLSessionConfiguration.ephemeralSessionConfiguration;
   config.URLCache=nil;config.HTTPCookieStorage=nil;config.HTTPShouldSetCookies=NO;
   config.timeoutIntervalForRequest=25;config.timeoutIntervalForResource=60;config.HTTPMaximumConnectionsPerHost=workList?1:3;
@@ -74,7 +76,7 @@ BOOL LooksLikeVideo(NSURL *file){
  NSURL *root=_workList?[Root().URLByDeletingLastPathComponent URLByAppendingPathComponent:@"WorkLists" isDirectory:YES]:Root();
  _scope=scope.copy;_folder=[root URLByAppendingPathComponent:scope isDirectory:YES];
  _queue.clear();_records=[NSMutableDictionary dictionary];_budget.reset();_failed=[NSMutableSet set];_staging=[NSMutableSet set];
- _recent.clear();
+ if(_recent)_recent->clear();
  NSData *manifest=_workList?nil:[NSData dataWithContentsOfURL:[_folder URLByAppendingPathComponent:@"unwatched.json"]];
  NSDictionary *saved=manifest.length?[NSJSONSerialization JSONObjectWithData:manifest options:0 error:nil]:nil;
  NSMutableSet *cachedFiles=[NSMutableSet set];
@@ -145,14 +147,14 @@ BOOL LooksLikeVideo(NSURL *file){
 }
 - (void)select:(NSString *)identifier {
  _current=identifier.copy;
- _recent.touch(String(identifier));
+ if(_recent)_recent->touch(String(identifier));
 }
 - (void)consume:(NSString *)identifier {
  if(!identifier.length)return;
  const auto key=String(identifier);
  if(!_queue.erase(key))return;
  if(_budget.contains(key)){
-  const auto recent=_recent.insert(key,_budget.sizeOf(key));
+  const auto recent=_recent->insert(key,_budget.sizeOf(key));
   if(!recent.accepted){
    _budget.remove(key);
    Remove([self file:identifier]);
@@ -168,7 +170,7 @@ BOOL LooksLikeVideo(NSURL *file){
 }
 - (NSURL *)urlFor:(NSString *)identifier {
  const auto key=String(identifier);
- _recent.touch(key);
+ if(_recent)_recent->touch(key);
  return _budget.contains(key)?[self file:identifier]:nil;
 }
 - (NSURL *)urlFor:(NSString *)identifier source:(NSString *)source {

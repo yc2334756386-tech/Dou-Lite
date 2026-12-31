@@ -124,7 +124,7 @@ info={
   'CFBundleInfoDictionaryVersion':'6.0',
   'CFBundleName':'Dou Lite',
   'CFBundlePackageType':'APPL',
-  'CFBundleShortVersionString':'0.24.2',
+  'CFBundleShortVersionString':'0.25.0',
   'UIBackgroundModes':['audio'],
   'NSPhotoLibraryAddUsageDescription':'保存你选择的视频、图集和评论图片到相册',
   'NSPhotoLibraryUsageDescription':'选择要随评论或私信发送的照片、GIF 和视频',
@@ -151,7 +151,7 @@ with open(app/'Info.plist','wb') as f: plistlib.dump(info,f,fmt=plistlib.FMT_BIN
 PY
 chmod 755 "$APP/DouGlass"
 cd "$OUTPUT"
-rm -f DouGlass-0.24.2-unsigned.ipa
-COPYFILE_DISABLE=1 /usr/bin/zip -qry DouGlass-0.24.2-unsigned.ipa Payload
-shasum -a 256 DouGlass-0.24.2-unsigned.ipa > SHA256.txt
-printf 'Built unsigned IPA: %s\n' "$OUTPUT/DouGlass-0.24.2-unsigned.ipa"
+rm -f DouGlass-0.25.0-unsigned.ipa
+COPYFILE_DISABLE=1 /usr/bin/zip -qry DouGlass-0.25.0-unsigned.ipa Payload
+shasum -a 256 DouGlass-0.25.0-unsigned.ipa > SHA256.txt
+printf 'Built unsigned IPA: %s\n' "$OUTPUT/DouGlass-0.25.0-unsigned.ipa"

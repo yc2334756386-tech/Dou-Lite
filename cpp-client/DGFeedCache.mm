@@ -165,7 +165,9 @@ BOOL LooksLikeVideo(NSURL *file){
   }
  }
  [_records removeObjectForKey:identifier];
- [_tasks[identifier] cancel];[_tasks removeObjectForKey:identifier];
+ NSURLSessionTask *task=_tasks[identifier];
+ [_tasks removeObjectForKey:identifier];
+ if(task)dispatch_async(Transfers(),^{[task cancel];});
  [self persist];DGDiagnostic(@"cache.consume",[NSString stringWithFormat:@"queued=%lu ready=%lu",(unsigned long)_queue.works().size(),(unsigned long)_budget.count()]);[self pump];
 }
 - (NSURL *)urlFor:(NSString *)identifier {
@@ -193,7 +195,12 @@ BOOL LooksLikeVideo(NSURL *file){
   if(_budget.remove(String(identifier)))Remove([self file:identifier]);
   [_failed removeObject:identifier];
  }
- for(NSString *identifier in _tasks.allKeys){if([_records[identifier] isEqual:records[identifier]])continue;[_tasks[identifier] cancel];[_tasks removeObjectForKey:identifier];}
+ for(NSString *identifier in _tasks.allKeys){
+  if([_records[identifier] isEqual:records[identifier]])continue;
+  NSURLSessionTask *task=_tasks[identifier];
+  [_tasks removeObjectForKey:identifier];
+  dispatch_async(Transfers(),^{[task cancel];});
+ }
  _records=records;
  [self setIdle:enableTransfers];
 }
@@ -214,7 +221,7 @@ BOOL LooksLikeVideo(NSURL *file){
 }
 - (void)pump {
  if(!_idle||!_folder||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
- const NSUInteger concurrency=_workList?1:3;
+ const NSUInteger concurrency=_workList?1:2;
  if(_budget.bytes()>=VideoCacheBudget::diskLimit)return;
  for(const Work &work:_queue.works()){
   if(_tasks.count>=concurrency||_staging.count>=concurrency)break;

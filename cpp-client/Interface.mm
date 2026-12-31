@@ -94,6 +94,8 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     BOOL _pendingClose,_loading,_foreground,_inactive,_failed,_ownsBridge,_staticFeed,_positioned,_relayout,_visible,_commentTransition,_closingComments;
     NSInteger _selected,_current;
     NSUInteger _generation,_warmGeneration,_feedRequest,_refreshFeedback;
+    BOOL _maintenanceQueued;
+    CFTimeInterval _pagingSettledAt;
     NSUInteger _manualFeedRetries;
     BOOL _pagingMotion,_pagingPlaybackQueued,_cachedBootstrap,_manualRecommendationRefresh;
     NSInteger _pagingOrigin;
@@ -117,6 +119,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
     CFTimeInterval _workPageRetryAt;
     NSTimer *_discoveryPrefetchTimer;
     void (^_deferredFeedUpdate)(void);
+    void (^_deferredWorkPage)(void);
     NSMutableSet<NSString *> *_detailRequested;
     NSMutableDictionary<NSString *,NSDictionary *> *_resolvedDetails;
     NSCache<NSString *,NSNumber *> *_originalLookups;
@@ -543,7 +546,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   if([cell isPlaybackActive])[cell active:NO];
  }
 }
-- (void)resume{dispatch_async(dispatch_get_main_queue(),^{[self activate];[self updateSeasonalDecorations];[self applyDeferredFeedUpdate];[self presentAppNews];});}
+- (void)resume{dispatch_async(dispatch_get_main_queue(),^{[self activate];[self updateSeasonalDecorations];[self schedulePlaybackMaintenance];[self presentAppNews];});}
 - (void)workStateChanged:(NSNotification *)notification {
     NSDictionary *state=notification.userInfo;std::string identifier=String(state[@"id"]);if(identifier.empty())return;
     if(const auto found=_feed.indexOf(identifier)){
@@ -846,7 +849,11 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   };
   // Appending below the current item can refill an exhausted feed while a swipe is settling.
   const BOOL holdingAtTail=recommendation&&!error&&(!replace||preserve)&&[self remainingRecommendations]<=1;
-  if((self->_pagingMotion&&!holdingAtTail)||!self->_foreground||self->_inactive||DGAppNewsIsPresented())self->_deferredFeedUpdate=apply;else apply();
+  if((self->_pagingMotion&&!holdingAtTail)||self->_collection.tracking||
+     !self->_foreground||self->_inactive||DGAppNewsIsPresented()){
+   self->_deferredFeedUpdate=apply;
+   [self schedulePlaybackMaintenance];
+  }else apply();
  }];
 }
 - (BOOL)canReplenishRecommendation {
@@ -1055,7 +1062,6 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 }
 - (void)activate {
  if(_relayout||!_foreground||_inactive||_pagingMotion||DGAppNewsIsPresented())return;
- [self applyResolvedDetails];
  CGFloat height=_collection.bounds.size.height;if(height<=0)return;
  const NSInteger previous=_current;
  _current=std::clamp((NSInteger)llround(_collection.contentOffset.y/height),(NSInteger)0,
@@ -1082,13 +1088,6 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  if(selected&&_current<(NSInteger)_feed.works.size()&&_ownsBridge){
   NSString *selectedID=Text(_feed.works[_current].id);DGCacheSelectWork(selectedID);
   if(_restoredWork.length&&![_restoredWork isEqualToString:selectedID])_restoredWork=nil;
-  if(!_feed.works[_current].isLive&&(![_checkpointWork isEqualToString:selectedID]||![_checkpointScope isEqualToString:DGCurrentFeedScope()])){
-   NSUInteger generation=_generation;__weak DGFeed *weak=self;
-   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,160*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-    DGFeed *self=weak;if(!self||self->_generation!=generation||self->_pagingMotion||self->_inactive||self->_current<0||self->_current>=(NSInteger)self->_feed.works.size())return;
-    if(self->_feed.works[self->_current].id==String(selectedID)&&(![self->_checkpointWork isEqualToString:selectedID]||![self->_checkpointScope isEqualToString:DGCurrentFeedScope()]))[self savePlaybackCheckpoint];
-   });
-  }
  }
  if(selected&&_current<(NSInteger)_feed.works.size()){
   const Work &work=_feed.works[_current];
@@ -1111,8 +1110,10 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
 }
 - (void)beginPaging {
  if(_pagingMotion)return;
- [self recordRenderedWorkAt:_current];
  _pagingPriority=DGBeginAnimationPriority(30);
+ DGCacheSetIdle(NO);
+ [self cancelNearbyPhotoRequests];
+ [self recordRenderedWorkAt:_current];
  _pagingMotion=YES;_pagingOrigin=_current;
  _pagingPlaybackCell=(DGFeedCell *)[_collection cellForItemAtIndexPath:[NSIndexPath indexPathForItem:_current inSection:0]];
  _pagingOriginCell=_pagingPlaybackCell;
@@ -1128,9 +1129,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   [_pagingClock addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
   DGDiagnostic(@"swipe.begin",[NSString stringWithFormat:@"page=%ld",(long)_current]);
  }
- DGCacheSetIdle(NO);
  for(DGFeedCell *cell in _collection.visibleCells)[cell pagingInMotion:YES];
- [self replenishRecommendation];
 }
 - (void)playDominantPage {
  if(!_pagingMotion||_relayout||!_foreground||_inactive||!_visible||_showingMessages||_comments||self.presentedViewController||DGAppNewsIsPresented()||DGMusicPlayer())return;
@@ -1187,6 +1186,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  _pagingPrevious=link.timestamp;
 }
 - (void)finishPaging {
+ if(_pagingMotion)_pagingSettledAt=CACurrentMediaTime();
  DGEndAnimationPriority(_pagingPriority);_pagingPriority=0;
  const CGFloat height=_collection.bounds.size.height;
  const NSInteger last=MAX(0,(NSInteger)_feed.works.size()-1);
@@ -1230,15 +1230,16 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
    }
   });
  }
- [self applyDeferredFeedUpdate];
+ [self schedulePlaybackMaintenance];
 }
 - (void)applyDeferredFeedUpdate {
  if(!_deferredFeedUpdate||!_foreground||_inactive||_pagingMotion||DGAppNewsIsPresented())return;
  void (^apply)(void)=_deferredFeedUpdate;
  _deferredFeedUpdate=nil;
  dispatch_async(dispatch_get_main_queue(),^{
-  if(self->_inactive||!self->_foreground||self->_pagingMotion||DGAppNewsIsPresented()){
+  if(self->_inactive||!self->_foreground||self->_pagingMotion||self->_collection.tracking||DGAppNewsIsPresented()){
    if(!self->_deferredFeedUpdate)self->_deferredFeedUpdate=apply;
+   [self schedulePlaybackMaintenance];
   }else apply();
  });
 }
@@ -1258,44 +1259,51 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  _feed.more=loader!=nil;
 }
 - (void)loadNextWorkPage {
- if(!_workPageLoader||!_feed.more||_loading||_inactive||!_foreground||
+ if(!_workPageLoader||!_feed.more||_loading||_deferredWorkPage||_inactive||!_foreground||
     CACurrentMediaTime()<_workPageRetryAt)return;
  _loading=YES;
+ const NSUInteger generation=_generation;
  __weak DGFeed *weak=self;
  _workPageLoader(^(NSArray<NSDictionary *> *records,BOOL more){
   DGFeed *feed=weak;
-  if(!feed)return;
+  if(!feed||generation!=feed->_generation)return;
   feed->_loading=NO;
-  const NSUInteger first=feed->_feed.works.size();
-  std::vector<Work> works;
-  auto incoming=[NSMutableArray arrayWithCapacity:records.count];
-  auto identifiers=[NSMutableSet setWithCapacity:records.count];
-  for(NSDictionary *record in records){
-   Work work=ReadWorkSummary(record);
-   if(!work.playable()||feed->_feed.indexOf(work.id))continue;
-   NSString *identifier=Text(work.id);
-   if([identifiers containsObject:identifier])continue;
-   [identifiers addObject:identifier];
-   [incoming addObject:record];
-   works.push_back(std::move(work));
-  }
-  feed->_feed.append(std::move(works),more,false);
-  if(!incoming.count){
-   feed->_workPageRetryAt=CACurrentMediaTime()+2;
-   if(more)dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),dispatch_get_main_queue(),^{
-    DGFeed *player=weak;
-    if(player&&player->_visible&&!player->_pagingMotion&&
-       (NSInteger)player->_feed.works.size()-player->_current-1<=10)[player loadNextWorkPage];
-   });
-   return;
-  }
-  [feed->_records addObjectsFromArray:incoming];
-  NSMutableArray *paths=[NSMutableArray arrayWithCapacity:incoming.count];
-  for(NSUInteger index=first;index<feed->_feed.works.size();++index)
-   [paths addObject:[NSIndexPath indexPathForItem:index inSection:0]];
-  [feed->_collection insertItemsAtIndexPaths:paths];
-  if(feed->_visible&&!feed->_pagingMotion)[feed warmAfterSettling];
+  feed->_deferredWorkPage=^{
+   DGFeed *owner=weak;
+   if(owner&&generation==owner->_generation)[owner appendNextWorkPage:records more:more];
+  };
+  [feed schedulePlaybackMaintenance];
  });
+}
+- (void)appendNextWorkPage:(NSArray<NSDictionary *> *)records more:(BOOL)more {
+ const NSUInteger first=_feed.works.size();
+ std::vector<Work> works;
+ NSMutableArray *incoming=[NSMutableArray arrayWithCapacity:records.count];
+ NSMutableSet *identifiers=[NSMutableSet setWithCapacity:records.count];
+ for(NSDictionary *record in records){
+  Work work=ReadWorkSummary(record);
+  if(!work.playable()||_feed.indexOf(work.id))continue;
+  NSString *identifier=Text(work.id);
+  if([identifiers containsObject:identifier])continue;
+  [identifiers addObject:identifier];
+  [incoming addObject:record];
+  works.push_back(std::move(work));
+ }
+ _feed.append(std::move(works),more,false);
+ if(!incoming.count){
+  _workPageRetryAt=CACurrentMediaTime()+2;
+ __weak DGFeed *weak=self;
+  if(more)dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+   [weak schedulePlaybackMaintenance];
+  });
+  return;
+ }
+ [_records addObjectsFromArray:incoming];
+ NSMutableArray *paths=[NSMutableArray arrayWithCapacity:incoming.count];
+ for(NSUInteger index=first;index<_feed.works.size();++index)
+  [paths addObject:[NSIndexPath indexPathForItem:index inSection:0]];
+ [_collection insertItemsAtIndexPaths:paths];
+ [self warmAfterSettling];
 }
 - (void)feedPanState:(UIPanGestureRecognizer *)gesture{
  if(gesture.state!=UIGestureRecognizerStateEnded&&gesture.state!=UIGestureRecognizerStateCancelled&&gesture.state!=UIGestureRecognizerStateFailed)return;
@@ -1309,7 +1317,7 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
  if(!decelerate){[self finishPaging];[self activate];[self presentAppNews];}
 }
 - (void)scrollViewDidEndScrollingAnimation:(UIScrollView *)scrollView{[self finishPaging];[self activate];}
-- (void)prefetchNearbyWorks:(BOOL)rendered prefetchRecommendation:(BOOL)prefetchRecommendation {
+- (void)prefetchNearbyWorksWithRecommendations:(BOOL)prefetchRecommendation {
  const auto window=douglass::PlaybackWindow::around(_current,_records.count);
  if(window.first==window.end)return;
  const auto current=static_cast<std::size_t>(_current);
@@ -1323,8 +1331,8 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   --row;
   [works addObject:[_history readyAt:row]?:_records[row]];
  }
- DGListCachePrefetch(works,rendered,prefetchRecommendation);
- [self prefetchNearbyPhotoPosters:works rendered:rendered];
+ DGListCachePrefetch(works,YES,prefetchRecommendation);
+ [self prefetchNearbyPhotoPosters:works rendered:YES];
 }
 - (void)prefetchNearbyPhotoPosters:(NSArray<NSDictionary *> *)works rendered:(BOOL)rendered {
  NSMutableOrderedSet<NSString *> *posters=[NSMutableOrderedSet orderedSet];
@@ -1349,47 +1357,90 @@ static NSDictionary *DGWithRelationship(NSDictionary *record,const std::string &
   _nearbyPhotoRequests[url]=@(ticket);
  }
 }
+- (void)cancelNearbyPhotoRequests {
+ NSArray<NSNumber *> *tickets=_nearbyPhotoRequests.allValues;
+ [_nearbyPhotoRequests removeAllObjects];
+ for(NSNumber *ticket in tickets)DGCancelImageRequest(ticket.unsignedLongLongValue);
+}
 - (void)finishPhotoPoster:(NSString *)url {
  [_nearbyPhotoRequests removeObjectForKey:url];
 }
 - (void)warmListAfterPreparation:(NSNotification *)notification {
  if(!_visible||_inactive||_pagingMotion)return;
- if([notification.name isEqualToString:DGListVideoCached]){
-  const auto row=_feed.indexOf(String(notification.object));
-  if(!row||*row<=(std::size_t)_current||*row>(std::size_t)_current+douglass::PlaybackWindow::upcoming)return;
- }
+ NSString *identifier=[notification.name isEqualToString:DGListVideoCached]?notification.object:notification.userInfo[@"workID"];
+ const auto row=_feed.indexOf(String(identifier));
+ const auto window=douglass::PlaybackWindow::preparedAround(_current,_feed.works.size());
+ if(!row||*row==(std::size_t)_current||*row<window.first||*row>=window.end)return;
  [self warmAfterSettling];
+}
+- (void)schedulePlaybackMaintenance {
+ if(_maintenanceQueued||_inactive||!_foreground||!_visible||_pagingMotion||_showingMessages)return;
+ _maintenanceQueued=YES;
+ const NSUInteger generation=_generation;
+ const CFTimeInterval delay=MAX(.12,_pagingSettledAt+.30-CACurrentMediaTime());
+ __weak DGFeed *weak=self;
+ dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+  DGFeed *self=weak;
+  if(!self)return;
+  self->_maintenanceQueued=NO;
+  if(self->_inactive||!self->_foreground||!self->_visible||self->_pagingMotion||self->_showingMessages||
+     DGAppNewsIsPresented())return;
+  if(generation!=self->_generation||CACurrentMediaTime()-self->_pagingSettledAt<.30||
+     self->_collection.tracking||self->_collection.decelerating||DGAnimationPriorityActive()){
+   [self schedulePlaybackMaintenance];
+   return;
+  }
+  const CFTimeInterval started=DGDiagnosticEnabled()?CACurrentMediaTime():0;
+  [self runPlaybackMaintenance];
+  if(started){
+   const CFTimeInterval now=CACurrentMediaTime();
+   DGDiagnostic(@"playback.maintenance",[NSString stringWithFormat:@"page=%ld ms=%.1f after_swipe_ms=%.0f",
+       (long)self->_current,(now-started)*1000,self->_pagingSettledAt?(started-self->_pagingSettledAt)*1000:0]);
+  }
+ });
+}
+- (void)runPlaybackMaintenance {
+ void (^page)(void)=_deferredWorkPage;
+ _deferredWorkPage=nil;
+ if(page)page();
+ [self applyDeferredFeedUpdate];
+ [self applyResolvedDetails];
+ [self retainNearbyWorkModels];
+ DGFeedCell *active=(DGFeedCell *)[_collection cellForItemAtIndexPath:[NSIndexPath indexPathForItem:_current inSection:0]];
+ const BOOL rendered=[active hasRenderedMedia];
+ const BOOL photo=_current>=0&&_current<(NSInteger)_feed.works.size()&&_feed.works[_current].photo();
+ if(_ownsBridge&&active&&_current>=0&&_current<(NSInteger)_feed.works.size()&&
+    !_feed.works[_current].isLive&&(![_checkpointWork isEqualToString:Text(_feed.works[_current].id)]||
+     ![_checkpointScope isEqualToString:DGCurrentFeedScope()]))[self savePlaybackCheckpoint];
+ if(rendered||photo)[self requestCurrentMusicArtwork];
+ const BOOL recommends=!_staticFeed&&[_operation isEqualToString:@"feed"];
+ if(recommends){
+  NSMutableArray *upcoming=[NSMutableArray array];
+  for(NSUInteger row=_current+1;row<_records.count&&upcoming.count<50;row++)[upcoming addObject:_records[row]];
+  DGCacheIngest(upcoming);
+ }
+ if(rendered||photo)[self prefetchNearbyWorksWithRecommendations:recommends];
+ if(!recommends&&!_staticFeed&&_feed.more&&!_failed&&!_loading&&
+    (NSInteger)_records.count-_current-1<=6)[self loadFeed:NO];
+ if(_staticFeed&&(NSInteger)_feed.works.size()-_current-1<=10)[self loadNextWorkPage];
 }
 - (void)warmAfterSettling {
  if(_inactive||!_foreground)return;
+ [self schedulePlaybackMaintenance];
  NSUInteger request=++_warmGeneration,generation=_generation;__weak DGFeed *weak=self;
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,60*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
   DGFeed *self=weak;if(!self||request!=self->_warmGeneration||generation!=self->_generation||!self->_foreground||self->_inactive||!self->_visible||self->_showingMessages||self->_pagingMotion||DGAppNewsIsPresented())return;
-  DGFeedCell *active=(DGFeedCell *)[self->_collection cellForItemAtIndexPath:[NSIndexPath indexPathForItem:self->_current inSection:0]];
-  BOOL photo=self->_current>=0&&self->_current<(NSInteger)self->_feed.works.size()&&self->_feed.works[self->_current].photo();
+  if(self->_collection.tracking||self->_collection.decelerating){
+   [self warmAfterSettling];
+   return;
+  }
   // Preparing the next source must not wait for this source's first decoded frame
   // or an unrelated menu/comment animation. Only heavy image/GPU work is deferred.
-  [self retainNearbyWorkModels];
   [self resolveBriefWorkAtIndex:self->_current+1];
   [self ensureWorkAtIndex:self->_current-1];[self ensureWorkAtIndex:self->_current+1];
   [self ensureWorkAtIndex:self->_current+2];
   [self resolveGalleryMotionAtIndex:self->_current+1 priority:NO];
   DGWarmWorks(self->_feed.works,self->_current);
-  BOOL rendered=photo||[active hasRenderedMedia];
-  if(DGDiagnosticEnabled())DGDiagnostic(@"feed.preload",[NSString stringWithFormat:@"page=%ld rendered=%d next_source=%d animation=%d",(long)self->_current,rendered,self->_current+1<(NSInteger)self->_feed.works.size()&&!self->_feed.works[self->_current+1].play.empty(),DGAnimationPriorityActive()]);
-  if(rendered&&!DGAnimationPriorityActive())[self requestCurrentMusicArtwork];
-  BOOL recommends=!self->_staticFeed&&[self->_operation isEqualToString:@"feed"];
-  if(recommends){
-   NSMutableArray *upcoming=[NSMutableArray array];for(NSUInteger i=MAX(0,self->_current+1);i<self->_records.count&&upcoming.count<50;i++)[upcoming addObject:self->_records[i]];
-   DGCacheIngest(upcoming);
-  }
-  [self prefetchNearbyWorks:rendered prefetchRecommendation:recommends];
-  if(!recommends&&!self->_staticFeed&&self->_feed.more&&!self->_failed&&!self->_loading){
-   NSInteger ahead=(NSInteger)self->_records.count-self->_current-1;
-   if(ahead<=6)[self loadFeed:NO];
-  }
-  if(self->_staticFeed&&(NSInteger)self->_feed.works.size()-self->_current-1<=10)
-   [self loadNextWorkPage];
  });
 }
 - (void)collectionView:(UICollectionView *)collectionView willDisplayCell:(UICollectionViewCell *)cell forItemAtIndexPath:(NSIndexPath *)path {

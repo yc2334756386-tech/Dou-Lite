@@ -10,6 +10,12 @@ PlaybackWindow PlaybackWindow::around(std::size_t center, std::size_t count) noe
             center + 1 + std::min(upcoming, count - center - 1)};
 }
 
+PlaybackWindow PlaybackWindow::preparedAround(std::size_t center, std::size_t count) noexcept {
+    auto window = around(center, count);
+    if (window.end != 0) window.first = center > 0 ? center - 1 : 0;
+    return window;
+}
+
 bool PreparedPlaybackState::acquire() noexcept {
     if(retired_||leases_==std::numeric_limits<std::size_t>::max())return false;
     ++leases_;

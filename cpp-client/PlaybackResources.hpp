@@ -14,10 +14,12 @@ struct PlaybackWindow {
     static constexpr std::size_t previous = 5;
     static constexpr std::size_t upcoming = 2;
     static constexpr std::size_t capacity = previous + 1 + upcoming;
+    static constexpr std::size_t preparedCapacity = 1 + 1 + upcoming;
 
     std::size_t first = 0;
     std::size_t end = 0;
     static PlaybackWindow around(std::size_t center, std::size_t count) noexcept;
+    static PlaybackWindow preparedAround(std::size_t center, std::size_t count) noexcept;
 };
 
 // State has one owner thread. Async native completions must present their ticket.
@@ -57,7 +59,7 @@ public:
     std::vector<ID> remove(ID id);
     std::vector<ID> forWork(const std::string &work) const;
     Counts counts() const noexcept;
-    static constexpr std::size_t retainedLimit=PlaybackWindow::capacity;
+    static constexpr std::size_t retainedLimit=PlaybackWindow::preparedCapacity;
 private:
     struct Entry {
         std::string key,work;

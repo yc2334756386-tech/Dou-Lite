@@ -86,7 +86,8 @@ static BOOL DGPrewarmAllowed=NO;
       if(!prepared||!prepared->lifecycle->finishWarm(generation,ok))return;
       if(DGDiagnosticEnabled())DGDiagnostic(@"playback.preroll",[NSString stringWithFormat:@"ms=%.0f result=%d",
           (CACurrentMediaTime()-started)*1000,prepared.warmed]);
-      if(prepared.warmed)[NSNotificationCenter.defaultCenter postNotificationName:@"DGPreparedVideoWarmed" object:prepared];
+      if(prepared.warmed)[NSNotificationCenter.defaultCenter postNotificationName:@"DGPreparedVideoWarmed"
+          object:prepared userInfo:@{@"workID":prepared.workIdentifier?:@""}];
      });
     }];
 }
@@ -225,12 +226,16 @@ void DGWarmWorks(const std::vector<Work>&works,NSInteger index){
   return;
  }
  DGPrewarmAllowed=YES;
- const auto window=douglass::PlaybackWindow::around(index,works.size());
+ const auto window=douglass::PlaybackWindow::preparedAround(index,works.size());
  std::vector<std::string> nearby;
  nearby.reserve(window.end-window.first);
  for(auto row=window.first;row<window.end;++row)nearby.push_back(works[row].id);
  ReleaseResources(ResourcePolicy.retainWindow(nearby));
- for(auto row=static_cast<std::size_t>(index)+1;row<window.end;++row){
+ // Prefer the next work, then prepare the nearest previous work for a quick return.
+ const auto current=static_cast<std::size_t>(index);
+ const auto order={current+1,window.first,current+2};
+ for(auto row:order){
+  if(row==current||row>=window.end)continue;
   const Work &work=works[row];
   if(work.photo()||work.isLive||work.play.empty())continue;
   DGPrepared *prepared=Obtain(work);

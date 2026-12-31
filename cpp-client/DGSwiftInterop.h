@@ -34,6 +34,8 @@ NSString *DGSwiftWebUserAgent(void);
 CGFloat DGSwiftFeedNotificationTop(UIViewController *host);
 void DGSwiftHaptic(void);
 void DGSwiftSessionDiagnostic(NSString *event, NSString *details);
+NSArray<NSNumber *> *DGSwiftAnimationPoints(void);
+UIViewPropertyAnimator *DGSwiftAnimate(NSTimeInterval duration, void (^changes)(void));
 NS_ASSUME_NONNULL_END
 
 #ifdef __cplusplus

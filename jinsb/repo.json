@@ -1,18 +1,18 @@
 {
- "name": "Fluidity 动画与壁纸",
- "description": "将 lara 的 Fluidity 动画速度与壁纸缩放移植到 jinsb，两者合并在一个插件中；壁纸缩放在打开与关闭应用时都生效。",
- "packages": [
-  {
-   "id": "com.pandora.fluidity",
-   "name": "Fluidity 动画与壁纸",
-   "version": "2.0.1",
-   "author": "Pandora",
-   "description": "调整应用打开/关闭动画速度，并在打开应用时缩放壁纸、同步缩放时机。",
-   "section": "主屏幕",
-   "file": "packages/com.pandora.fluidity-2.0.1.json",
-   "sha256": "a3990e6d87fc855b211ff6d42b1b28bf522b19dd7365f0e8acdb7a2905039ece",
-   "icon": "icons/com.pandora.fluidity.png"
-  }
- ],
- "icon": "icon.png"
+  "name": "动画速率与壁纸缩放",
+  "description": "单独调节打开和关闭 App 的动画速度。点开 App 时缩放壁纸。中途打断时系统从当时显示的大小接手。",
+  "packages": [
+    {
+      "id": "com.pandora.fluidity.animationspeed",
+      "name": "动画速率与壁纸缩放",
+      "version": "1.2.14",
+      "author": "Pandora",
+      "description": "单独调节打开和关闭 App 的动画速度。点开 App 时缩放壁纸。中途打断时系统从当时显示的大小接手。",
+      "section": "主屏幕",
+      "file": "packages/com.pandora.fluidity.animationspeed-1.2.14.json",
+      "sha256": "4286867fdc45993b11604147e73d7477e22d32985bc2d40b42b8e855994fa561",
+      "icon": "icons/com.pandora.fluidity.animationspeed-1.2.14.png"
+    }
+  ],
+  "icon": "icon.png"
 }

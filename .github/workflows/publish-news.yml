@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/publish-news.yml
       - .github/scripts/publish-news.sh
+      - jinsb/**
   release:
     types: [published, edited, deleted]
   workflow_dispatch:

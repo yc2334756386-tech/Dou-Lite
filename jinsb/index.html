@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Fluidity for JinSB</title>
+  <title>Fluidity 动画与壁纸 for JinSB</title>
 <style>
   :root { color-scheme: light dark }
   body { font: 1rem/1.6 system-ui,sans-serif; margin: 10vh auto 0; padding: 0 1.5rem; max-width: 38rem }
@@ -10,21 +10,22 @@
   .muted { opacity: .65 }
 </style>
 <main>
-  <h1>Fluidity for JinSB</h1>
-  <p>适用于 jinsb 的动画速度与壁纸缩放插件源，移植自 lara 的 Fluidity 调节。</p>
+  <h1>Fluidity 动画与壁纸</h1>
+  <p>适用于 JinSB 的动画速度与壁纸缩放插件源，移植自 lara 的 Fluidity 调节。两组功能已经合并在一个插件中。</p>
   <p><a href="./repo.json">repo.json</a> <span class="muted">·</span> <a href="https://github.com/yc2334756386-tech/Dou-Lite">GitHub</a></p>
 
   <h2>在 jinsb 里添加</h2>
   <ol>
     <li>打开 jinsb 的源管理，添加源。</li>
     <li>填写 <code>https://yuyunapi.online/jinsb</code>（jinsb 会自动加载 <code>repo.json</code>）。</li>
-    <li>安装 <strong>Fluidity Animation Speed</strong> 和/或 <strong>Fluidity Wallpaper Zoom</strong>。</li>
+    <li>安装 <strong>Fluidity 动画与壁纸 2.0.0</strong>。如果装过旧的两个独立包，请先卸载。</li>
   </ol>
 
   <h2>包含</h2>
   <ul>
-    <li><strong>Fluidity Animation Speed 1.0.0</strong> — 调节 App 打开/关闭动画速度，可同步主屏幕和壁纸动画。</li>
-    <li><strong>Fluidity Wallpaper Zoom 1.0.1</strong> — 壁纸缩放 1.00x–1.50x，并加入 1x–6x 的 <strong>Zoom speed</strong>；默认 3x 把壁纸缩放响应从 0.75s 缩短到 0.25s，让缩放跟打开动画一起结束。</li>
+    <li><strong>Fluidity 动画与壁纸 2.0.0</strong> — 一个包内含动画速度和壁纸缩放两组设置，均可独立开关。</li>
+    <li>动画速度 0.15×–3.00×，步进 0.01；壁纸缩放 1.00×–1.50×，步进 0.01；壁纸缩放速度 1×–6×，步进 0.1。</li>
+    <li>默认 3× 会把壁纸缩放响应从 0.75 秒缩短到 0.25 秒，让缩放跟打开动画一起结束。</li>
   </ul>
 
   <p class="muted">源码以 GPL-3.0 提供。安装前请确认插件版本与你的 iOS/jinsb 版本兼容。</p>

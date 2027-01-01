@@ -50,7 +50,12 @@ cat > "$site/index.html" <<EOF
 <p>$tag</p>
 <p><a href="$download">下载 IPA</a></p>
 <p><a href="https://github.com/$GITHUB_REPOSITORY">GitHub 项目主页</a></p>
+<p><a href="/jinsb/">JinSB 插件源</a></p>
 </main>
 </html>
 EOF
 printf '未找到此文件\n' > "$site/404.html"
+if [[ -d "$GITHUB_WORKSPACE/jinsb" ]]; then
+  mkdir -p "$site/jinsb"
+  cp -R "$GITHUB_WORKSPACE/jinsb/." "$site/jinsb/"
+fi

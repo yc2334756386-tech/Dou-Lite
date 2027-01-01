@@ -1,0 +1,33 @@
+{
+ "id": "com.pandora.fluidity.wallpaperzoom",
+ "name": "Fluidity Wallpaper Zoom",
+ "version": "1.0.1",
+ "author": "Pandora",
+ "description": "Zoom the wallpaper during the app-open animation, with an adjustable zoom response so it finishes with the animation.",
+ "section": "Home Screen",
+ "prefs": [
+  {
+   "key": "zoom",
+   "title": "Wallpaper zoom",
+   "kind": "slider",
+   "default": 1.2,
+   "min": 1,
+   "max": 1.5,
+   "step": 0.05
+  },
+  {
+   "key": "zoomSpeed",
+   "title": "Zoom speed",
+   "kind": "slider",
+   "default": 3,
+   "min": 1,
+   "max": 6,
+   "step": 0.5
+  },
+  {
+   "kind": "note",
+   "title": "1.00x is stock. 3.00x makes the wallpaper zoom finish with the app animation; 1.00x keeps the slow stock response."
+  }
+ ],
+ "script": "// Fluidity Wallpaper Zoom for jinsb.\n// Ported from lara's FluidityAnimationController (GPL-3.0).\n//\n// wallpaperScaleInApplication drives the wallpaper scale used by the app-open\n// switcher animation. The two modifier classes get the same scale through\n// their wallpaperScale getter, which is what lara does by copying the base\n// class implementation.\n//\n// The scale itself is animated with wallpaperScaleSettings.response. Its stock\n// value is 0.75s, which is much longer than the app-open animation, so the zoom\n// looks like it starts near the end. We shorten that response while enabled.\n\nconst VERSION = \"1.0.1\";\nconst SCALE_KEY = \"wallpaperScaleInApplication\";\nconst MODIFIERS = [\n  \"SBFullScreenToHomeIconZoomSwitcherModifier\",\n  \"SBHomeScreenZoomSwitcherModifier\",\n];\n\nlet settings = null;\nlet scaleSettings = null;\nlet stockResponse = 0.75;\nlet on = true;\nlet hooksReady = false;\nlet hookTries = 0;\n\nfunction factor() {\n  if (!on) return 1;\n  const number = Number(pref(\"zoom\"));\n  if (!isFinite(number)) return 1.2;\n  return Math.min(1.5, Math.max(1, number));\n}\n\nfunction zoomSpeed() {\n  const number = Number(pref(\"zoomSpeed\"));\n  if (!isFinite(number)) return 3;\n  return Math.min(6, Math.max(1, number));\n}\n\nfunction apply() {\n  if (!settings) return;\n  settings.call(\"setValue:forKey:\", factor(), SCALE_KEY);\n  if (!scaleSettings) return;\n\n  const response = on ? stockResponse / zoomSpeed() : stockResponse;\n  try {\n    scaleSettings.call(\"setResponse:\", response);\n  } catch (_) {\n    scaleSettings.call(\"setValue:forKey:\", response, \"response\");\n  }\n}\n\nfunction setup() {\n  const domain = cls(\"SBAppSwitcherDomain\");\n  const root = domain && domain.rootSettings();\n  settings = root && root.animationSettings();\n  if (!settings) {\n    log(\"Fluidity Wallpaper Zoom: SpringBoard settings unavailable\");\n    return false;\n  }\n\n  scaleSettings = settings.call(\"wallpaperScaleSettings\");\n\n  try {\n    const freshClass = cls(\"SBFluidSwitcherAnimationSettings\");\n    const fresh = freshClass && freshClass.alloc().initWithDefaultValues();\n    const freshScale = fresh && fresh.call(\"wallpaperScaleSettings\");\n    const response = freshScale ? Number(freshScale.call(\"response\")) : NaN;\n    if (isFinite(response) && response > 0) stockResponse = response;\n  } catch (_) {\n    // Keep the known iOS 27 default.\n  }\n  return true;\n}\n\nfunction installHooks() {\n  if (hooksReady) return;\n\n  let count = 0;\n  for (const name of MODIFIERS) {\n    if (!cls(name)) continue;\n    hook(name, \"wallpaperScale\", (self, orig) => {\n      if (!on) return orig();\n      // The base _SBFullScreenAppFloorSwitcherModifier returns\n      // wallpaperScaleInApplication directly. These two modifiers gate that\n      // value on animation direction / home state, so return it unconditionally\n      // while the tweak is on.\n      return factor();\n    });\n    count++;\n  }\n\n  if (count > 0) {\n    hooksReady = true;\n    log(\"Fluidity Wallpaper Zoom: hooked\", count, \"modifier(s)\");\n  } else if (++hookTries < 5) {\n    after(1, installHooks);\n  } else {\n    log(\"Fluidity Wallpaper Zoom: modifier classes unavailable\");\n  }\n}\n\nonPrefs(() => { apply(); });\nonSwitch(value => {\n  on = !!value;\n  apply();\n});\n\nafter(1, () => {\n  if (!setup()) return;\n  apply();\n  installHooks();\n  log(\"Fluidity Wallpaper Zoom\", VERSION, \"ready;\", factor(), \"x\", zoomSpeed(), \"speed\");\n});\n"
+}

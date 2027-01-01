@@ -1,0 +1,29 @@
+{
+ "name": "Fluidity for JinSB",
+ "description": "Fluidity animation speed and wallpaper zoom, ported from lara.",
+ "packages": [
+  {
+   "id": "com.pandora.fluidity.animationspeed",
+   "name": "Fluidity Animation Speed",
+   "version": "1.0.0",
+   "author": "Pandora",
+   "description": "Adjust app open and close animation speed. Optionally sync the Home Screen and wallpaper animation.",
+   "section": "Home Screen",
+   "file": "packages/com.pandora.fluidity.animationspeed-1.0.0.json",
+   "sha256": "36667f6aa56e25f5e350c6619b4a9ea45c4cae38b4d39ecb7b531eaf6969b2d5",
+   "icon": "icons/com.pandora.fluidity.animationspeed.png"
+  },
+  {
+   "id": "com.pandora.fluidity.wallpaperzoom",
+   "name": "Fluidity Wallpaper Zoom",
+   "version": "1.0.1",
+   "author": "Pandora",
+   "description": "Zoom the wallpaper during the app-open animation, with an adjustable zoom response so it finishes with the animation.",
+   "section": "Home Screen",
+   "file": "packages/com.pandora.fluidity.wallpaperzoom-1.0.1.json",
+   "sha256": "f5b91f1eb720b65fbb1c34c740b127aae39c39bebfb377b58b921d882b1e7ec4",
+   "icon": "icons/com.pandora.fluidity.wallpaperzoom.png"
+  }
+ ],
+ "icon": "icon.png"
+}
